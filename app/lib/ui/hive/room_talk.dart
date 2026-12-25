@@ -55,6 +55,8 @@ class _RoomTalkState extends State<RoomTalk> {
   final _old = <String>{};
   late List<RoomEntry> _entries;
   bool _away = false;
+  Future<bool>? _paging;
+  bool _pageFailed = false;
 
   @override
   void initState() {
@@ -68,6 +70,10 @@ class _RoomTalkState extends State<RoomTalk> {
   @override
   void didUpdateWidget(RoomTalk old) {
     super.didUpdateWidget(old);
+    if (old.room.id != widget.room.id || old.room.source.watch != widget.room.source.watch) {
+      _paging = null;
+      _pageFailed = false;
+    }
     final before = _entries.length;
     final anchor = _away && _settled > 0 ? _entries[_settled - 1].id : null;
     _entries = roomEntries(widget.room, widget.model.events);
@@ -88,17 +94,23 @@ class _RoomTalkState extends State<RoomTalk> {
     super.dispose();
   }
 
-  void _loadEarlier() {
+  Future<void> _loadEarlier({bool retry = false}) async {
     final room = widget.room, watch = room.source.watch;
-    if (watch != null && watch.hasEarlier(room.id)) {
-      unawaited(hiveTry(context, () => watch.loadEarlier(room.id)));
-    }
+    if (_paging != null || (_pageFailed && !retry) || watch == null || !watch.hasEarlier(room.id)) return;
+    final request = _paging = hiveTry(context, () => watch.loadEarlier(room.id));
+    final success = await request;
+    if (!mounted || _paging != request) return;
+    // Even an invisible page can advance the cursor and leave the room too short to scroll.
+    setState(() {
+      _paging = null;
+      _pageFailed = !success;
+    });
   }
 
   void _scrolled() {
     final position = _scroll.position, up = position.pixels - position.minScrollExtent;
     if (position.extentAfter < 160 && position.userScrollDirection == ScrollDirection.reverse) {
-      _loadEarlier();
+      unawaited(_loadEarlier());
     }
     // Further off than a line: the person is reading.
     final away = _away ? up > 8 : up > 72;
@@ -153,9 +165,10 @@ class _RoomTalkState extends State<RoomTalk> {
   @override
   Widget build(BuildContext context) {
     final entries = _entries, settled = _settled, since = entries.length - settled;
-    if (widget.room.source.watch?.hasEarlier(widget.room.id) == true) {
+    final earlier = widget.room.source.watch?.hasEarlier(widget.room.id) == true;
+    if (earlier && !_pageFailed && _paging == null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && _scroll.hasClients && _scroll.position.maxScrollExtent == 0) _loadEarlier();
+        if (mounted && _scroll.hasClients && _scroll.position.maxScrollExtent == 0) unawaited(_loadEarlier());
       });
     }
     final unread = entries
@@ -205,6 +218,15 @@ class _RoomTalkState extends State<RoomTalk> {
                   padding: EdgeInsets.fromLTRB(18, 0, 18, since > 0 ? 0 : 14),
                   sliver: list(settled, (index) => settled - 1 - index),
                 ),
+                if (earlier && _pageFailed)
+                  SliverToBoxAdapter(
+                    child: Center(
+                      child: TextButton(
+                        onPressed: () => _loadEarlier(retry: true),
+                        child: Text(context.l10n.commonRetry),
+                      ),
+                    ),
+                  ),
                 RoomSlackHead(_slack, extent: 26),
               ],
             ),

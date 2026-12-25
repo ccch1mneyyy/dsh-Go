@@ -11,7 +11,15 @@ function seedOf(entries, end) {
   for (let i = 0; i < end; i++) {
     const [, e] = entries[i];
     // A subagent can outlive the turn and the tool call that launched it.
-    if (e.type === 'subagent.start') open.set(`agent/${e.agentId}`, [i]);
+    if (e.type === 'subagent.start') {
+      const key = `agent/${e.agentId}`;
+      // Claude promotes a provisional call id to a task id on the same lane.
+      const provisional = e.parentCallId == null ? key : `agent/${e.parentCallId}`;
+      const lane = open.get(key) ?? open.get(provisional) ?? [];
+      if (provisional !== key) open.delete(provisional);
+      lane.push(i);
+      open.set(key, lane);
+    }
     if (e.type === 'subagent.progress') open.get(`agent/${e.agentId}`)?.push(i);
     if (e.type === 'subagent.end') open.delete(`agent/${e.agentId}`);
     if (e.parentCallId != null) continue;

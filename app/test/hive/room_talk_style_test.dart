@@ -59,15 +59,22 @@ Finder _said(String line) =>
     find.descendant(of: find.byType(RoomTalk), matching: find.textContaining(RegExp('^$line(  .+)?\$')));
 
 class _PagingWatch extends HiveWatch {
-  _PagingWatch() : super(AgentChannel(() => throw const DshClosedException('a sample')));
+  _PagingWatch({this.pages = 1, this.fail = false})
+    : super(AgentChannel(() => throw const DshClosedException('a sample')));
 
+  int pages;
+  bool fail;
   final loads = <String>[];
 
   @override
-  bool hasEarlier(String id) => loads.isEmpty;
+  bool hasEarlier(String id) => pages > 0;
 
   @override
-  Future<void> loadEarlier(String id) async => loads.add(id);
+  Future<void> loadEarlier(String id) async {
+    loads.add(id);
+    if (fail) throw const DshClosedException('offline');
+    pages--;
+  }
 }
 
 void main() {
@@ -79,6 +86,40 @@ void main() {
     final sources = hiveSampleAcross(watch: watch);
     await _open(tester, room: 'r9', sources: () => sources);
     expect(watch.loads, ['r9']);
+  });
+
+  testWidgets('failed short room waits for retry then fills through invisible pages', (tester) async {
+    final watch = _PagingWatch(pages: 2, fail: true);
+    addTearDown(watch.dispose);
+    await _open(
+      tester,
+      room: 'r9',
+      sources: () => hiveSampleAcross(watch: watch),
+    );
+    await tester.pump(const Duration(seconds: 10));
+    expect(watch.loads, ['r9']);
+    watch.fail = false;
+    await tester.tap(_inTalk('重试'));
+    await pumpFrames(tester, 10);
+    expect(watch.loads, ['r9', 'r9', 'r9']);
+    expect(_inTalk('重试'), findsNothing);
+  });
+
+  testWidgets('replacing the room watch resumes automatic paging after failure', (tester) async {
+    final failed = _PagingWatch(fail: true), replacement = _PagingWatch();
+    addTearDown(failed.dispose);
+    addTearDown(replacement.dispose);
+    var watch = failed;
+    await _open(
+      tester,
+      room: 'r9',
+      sources: () => hiveSampleAcross(watch: watch),
+    );
+    watch = replacement;
+    ProviderScope.containerOf(tester.element(find.byType(RoomTalk)), listen: false).invalidate(hiveSourcesProvider);
+    await pumpFrames(tester, 10);
+    expect(failed.loads, ['r9']);
+    expect(replacement.loads, ['r9']);
   });
 
   testWidgets('scrolling towards older messages requests the previous page from the room holder', (tester) async {

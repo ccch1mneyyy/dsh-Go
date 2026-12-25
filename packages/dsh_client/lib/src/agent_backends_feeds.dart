@@ -141,13 +141,17 @@ class _SessionFeed {
 
   void _take(List<FeedEntry> entries, FeedChange change) {
     if (change.reset) {
-      _prefix.clear();
-      _window = null;
       _copy.restart(change.epoch, change.floor ?? 0);
       _state = null;
       if (_told == null) _resetPending = true;
     }
+    final floor = _copy.floor;
     _copy.accept(entries);
+    // Local eviction breaks the join with older pages even without a Host reset.
+    if (change.reset || _copy.floor > floor) {
+      _prefix.clear();
+      _window = null;
+    }
     _aim ??= change.head;
     for (final entry in entries) {
       if (asMap(entry.body) case final event? when event['type'] == 'host.state') _state = event;

@@ -116,6 +116,7 @@ void main() {
       },
     };
     final attached = await channel.attach(key);
+    final pagedSocket = host.socket;
     expect(attached.events, hasLength(31));
     expect(attached.events.first['title'], 'saved');
     expect(attached.events[1]['text'], startsWith('message 371 '));
@@ -130,8 +131,9 @@ void main() {
     final page = await channel.historyBefore(key, attached.window!);
     expect(page.events.last['text'], startsWith('message 370 '));
     expect(texts((await pushed).events), ['live']);
-    host.socket.drop();
-    await settle();
+    final down = channel.pushes.firstWhere((push) => push is AgentChannelDown);
+    pagedSocket.drop();
+    expect(await down, isA<AgentChannelDown>());
     final again = await channel.attach(key);
     expect(again.window?.before, 341);
     expect(again.events, hasLength(61));
@@ -143,6 +145,32 @@ void main() {
     final reset = await channel.attach(key);
     expect(reset.window, isNull);
     expect(texts(reset.events), ['replacement']);
+  });
+
+  test('local trimming drops the disconnected history prefix and cursor', () async {
+    final host = _Host();
+    for (var i = 1; i <= 400; i++) {
+      host.say(i);
+    }
+    host.attachFields = {
+      'window': {'epoch': host.node.feed('s/$key').epoch, 'before': 371},
+    };
+    final channel = host.channel();
+    final attached = await channel.attach(key);
+    await channel.historyBefore(key, attached.window!);
+    expect((await channel.attach(key)).window?.before, 341);
+
+    const last = 371 + 20001;
+    final caughtUp = channel.pushes.firstWhere(
+      (push) => push is AgentEventsPush && texts(push.events).contains(last),
+    );
+    for (var i = 401; i <= last; i++) {
+      host.say(i);
+    }
+    await caughtUp;
+    final again = await channel.attach(key);
+    expect(again.window, isNull);
+    expect(texts(again.events), List.generate(20001, (i) => 372 + i));
   });
 
   test('attaching brings the log, then what follows, each once', () async {

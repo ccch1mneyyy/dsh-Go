@@ -76,6 +76,24 @@ for (const [name, Hub, commands, run] of [['host', HostHub, hostCommands, hostRu
     assert.equal((await f.call({ op: 'agent-history', key, epoch: 'old', before: 30 })).ok, false);
   });
 
+  test(`${name}: window preserves promotion progress but drops completed re-keyed lanes`, async t => {
+    const f = fixture(t, Hub, commands, run), key = await f.open('codex', 'lanes');
+    const active = [
+      { type: 'subagent.start', agentId: 'live', parentCallId: 'tool' },
+      { type: 'subagent.progress', agentId: 'live', lastTool: 'read', summary: 'working', usage: { total: 12 } },
+      { type: 'subagent.start', agentId: 'live', parentCallId: 'tool', background: true },
+    ];
+    f.sessions.get(key).emit([
+      { type: 'subagent.start', agentId: 'call', parentCallId: 'call' },
+      { type: 'subagent.start', agentId: 'task', parentCallId: 'call' },
+      { type: 'subagent.end', agentId: 'task' },
+      ...active,
+      ...Array.from({ length: 31 }, (_, i) => ({ type: 'user.message', id: `u${i}`, text: 'same' })),
+    ]);
+    const { window } = ok(await f.call({ op: 'attach', key, feed: true, window: 30 }));
+    assert.deepEqual(window.seed.filter(e => e.type.startsWith('subagent.')).map(({ seq, ...event }) => event), active);
+  });
+
   test(`${name}: unnumbered messages page by position with pending state from before the cut`, async t => {
     const f = fixture(t, Hub, commands, run), key = await f.open('codex', 'messages');
     f.sessions.get(key).emit([
