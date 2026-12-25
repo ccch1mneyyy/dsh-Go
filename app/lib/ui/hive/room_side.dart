@@ -215,12 +215,20 @@ class RoomSide extends StatelessWidget {
           ],
           if (watch != null) ...[
             const SizedBox(height: 18),
-            if (!view.paused && busy)
+            if (!view.paused && busy) ...[
               RoomDeleteButton(
                 icon: AppIcons.stop,
                 label: l10n.roomStopAll,
                 onTap: () => unawaited(hiveTry(context, () => watch.stopRoom(room.id))),
               ),
+              Padding(
+                padding: const EdgeInsetsDirectional.fromSTEB(20, 2, 20, 8),
+                child: Text(
+                  l10n.roomStopHint,
+                  style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+                ),
+              ),
+            ],
             RoomDeleteButton(
               key: const ValueKey('room-delete-button'),
               label: l10n.roomDelete,

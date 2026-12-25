@@ -16154,7 +16154,11 @@ class L10nEn extends L10n {
   }
 
   @override
-  String get roomPaused => 'Everybody stopped. Say something and they go on';
+  String get roomPaused => 'Stopped. No automatic retry.';
+
+  @override
+  String get roomStopHint =>
+      'Replies that didn’t start or finish aren’t retried automatically. Check what was done before sending a new request.';
 
   @override
   String get roomAddTask => 'Add a task';

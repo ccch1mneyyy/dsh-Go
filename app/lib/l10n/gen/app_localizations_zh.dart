@@ -15433,7 +15433,10 @@ class L10nZh extends L10n {
   }
 
   @override
-  String get roomPaused => '都停下了，说句话就接着做';
+  String get roomPaused => '已停止，不会自动重试';
+
+  @override
+  String get roomStopHint => '未开始或被中断的回复不会自动补发。请先查看已有结果，需要时再发新消息。';
 
   @override
   String get roomAddTask => '加一件事';

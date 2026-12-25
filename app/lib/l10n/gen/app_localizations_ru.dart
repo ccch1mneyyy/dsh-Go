@@ -16833,7 +16833,11 @@ class L10nRu extends L10n {
   }
 
   @override
-  String get roomPaused => 'Все остановились. Напишите что-нибудь, чтобы продолжить';
+  String get roomPaused => 'Остановлено. Без автоповтора.';
+
+  @override
+  String get roomStopHint =>
+      'Ожидающие и прерванные ответы не будут запущены повторно автоматически. Проверьте, что уже сделано, прежде чем отправлять новый запрос.';
 
   @override
   String get roomAddTask => 'Добавить задачу';

@@ -15494,7 +15494,10 @@ class L10nKo extends L10n {
   }
 
   @override
-  String get roomPaused => '모두 멈춰 있어요. 말을 걸면 이어서 진행해요';
+  String get roomPaused => '중지됨 · 자동 재시도 없음';
+
+  @override
+  String get roomStopHint => '아직 시작하지 않았거나 중단된 답변은 자동으로 다시 시도하지 않아요. 먼저 진행된 내용을 확인하고, 필요하면 새 메시지를 보내세요.';
 
   @override
   String get roomAddTask => '작업 추가';

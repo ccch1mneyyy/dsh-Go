@@ -398,7 +398,7 @@ class _Stop extends StatelessWidget {
       stadium: true,
       grouped: true,
       child: IconButton(
-        tooltip: context.l10n.roomStopAll,
+        tooltip: '${context.l10n.roomStopAll}\n${context.l10n.roomStopHint}',
         padding: EdgeInsets.zero,
         iconSize: 14,
         color: Theme.of(context).colorScheme.onSurfaceVariant,

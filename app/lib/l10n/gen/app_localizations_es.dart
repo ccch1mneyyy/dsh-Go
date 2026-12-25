@@ -16345,7 +16345,11 @@ class L10nEs extends L10n {
   }
 
   @override
-  String get roomPaused => 'Todos se detuvieron. Di algo para continuar';
+  String get roomPaused => 'Detenido. No hay reintento automático.';
+
+  @override
+  String get roomStopHint =>
+      'Las respuestas pendientes o interrumpidas no se reintentan automáticamente. Revisa lo que ya se hizo antes de enviar una nueva petición.';
 
   @override
   String get roomAddTask => 'Añadir tarea';
