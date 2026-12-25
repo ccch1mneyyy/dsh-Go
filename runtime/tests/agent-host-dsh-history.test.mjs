@@ -4,7 +4,8 @@ import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'n
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { constants, zstdCompressSync } from 'node:zlib';
+import { pipeline } from 'node:stream/promises';
+import { constants, createZstdDecompress, zstdCompressSync } from 'node:zlib';
 import { frameAlignedZstd } from '../agent-host/lib/agents/zstd-frames.js';
 import { AgentHub } from '../agent-host/lib/agents/hub.js';
 
@@ -135,4 +136,31 @@ test('the compatibility writer preserves all input bytes and never crosses a fra
     }
     assert.equal(frame, frames.length);
   }
+});
+
+// Force the compatibility path even on Node versions with native multiframe support.
+test('frame-aligned writes are consumed by the strict streaming Zstandard decoder', async () => {
+  const first = Buffer.alloc(380000);
+  for (let i = 0; i < first.length; i++) first[i] = (i * 37 + (i >>> 8)) & 255;
+  const last = Buffer.from('最后一帧');
+  const skippable = Buffer.from([0x5f, 0x2a, 0x4d, 0x18, 4, 0, 0, 0, 0x28, 0xb5, 0x2f, 0xfd]);
+  const frames = [zstdCompressSync(''), skippable,
+    zstdCompressSync(first, { params: { [constants.ZSTD_c_checksumFlag]: 1 } }),
+    zstdCompressSync(last)];
+  const decode = async (input, size) => {
+    const source = (async function* () {
+      for (let i = 0; i < input.length; i += size) yield input.subarray(i, i + size);
+    })();
+    const chunks = [];
+    await pipeline(source, frameAlignedZstd, createZstdDecompress({ rejectGarbageAfterEnd: true }),
+      async output => { for await (const bytes of output) chunks.push(bytes); });
+    return Buffer.concat(chunks);
+  };
+  const all = Buffer.concat(frames);
+  for (const size of [7, 31, all.length]) {
+    assert.deepEqual(await decode(all, size), Buffer.concat([first, last]));
+  }
+  const corrupt = Buffer.from(frames[2]);
+  corrupt[corrupt.length - 1] ^= 1; // invalidate checksum, not the frame boundary
+  await assert.rejects(decode(Buffer.concat([frames[0], skippable, corrupt, frames[3]]), 7));
 });
