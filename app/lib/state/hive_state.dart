@@ -83,37 +83,183 @@ final _hiveDefaultsProvider = Provider.autoDispose.family<void, _HiveHostClient>
   unawaited(ref.read(hiveWatchProvider(target.client)).keepDefaults(defaults).then((_) {}, onError: (Object _) {}));
 });
 
-/// Keeps this phone's cross-device [HiveNode] bridge alive while connected to a paired
-/// computer, relay, or agent-host/joinHive SSH host with [AppSettings.hiveAcross] enabled,
-/// so both sides keep seeing each other in Hive even when [HivePage] is not open on the phone.
+typedef _PairedHiveIdentity = ({String key, int relayRevision});
+
+_PairedHiveIdentity? _pairedHiveIdentity(ComputersState computers, HostRef host) {
+  final computer = computers.byId(host.id);
+  return computer == null ? null : (key: computer.key, relayRevision: computers.relayRevision(host.id));
+}
+
+DshClient? _pairedHiveClient(HostRef host, HostConnection? connection) {
+  if (connection == null ||
+      connection.isLocal ||
+      connection.kind != HostKind.computer ||
+      connection.hostId != host.id ||
+      !connection.client.canReachAgentBackends) {
+    return null;
+  }
+  return connection.client;
+}
+
+bool _terminalHiveLink(HostLinkStatus? status) =>
+    status?.phase == HostLinkPhase.failed && status?.error?.retryable != true;
+
+class _PairedHiveLease {
+  _PairedHiveLease(this.identity, this.client);
+  final _PairedHiveIdentity identity;
+  DshClient? client;
+  ProviderSubscription<AsyncValue<HostConnection?>>? connection;
+  ProviderSubscription<AsyncValue<HostLinkStatus>>? status;
+
+  void close() {
+    connection?.close();
+    status?.close();
+    client = null;
+  }
+}
+
+/// Session-only ownership of existing paired links. A lease must be installed
+/// while an exact, successful chat connection already exists. It cannot dial a
+/// new host by itself. Its identity is the same key and credential revision that
+/// computerRoadProvider uses. Revoke synchronously on configuration changes:
+/// merely watching the autoDispose remote provider in a rebuilding bridge can
+/// re-open a changed gateway before Riverpod processes that bridge's rebuild.
+class _PairedHiveLeases {
+  _PairedHiveLeases(this.container);
+  final ProviderContainer container;
+  final _leases = <HostRef, _PairedHiveLease>{};
+  final changes = StreamController<void>.broadcast();
+
+  Iterable<DshClient> get clients => _leases.values.map((lease) => lease.client).whereType<DshClient>();
+
+  void keep(HostRef host, _PairedHiveIdentity identity, DshClient client) {
+    final existing = _leases[host];
+    if (existing != null && existing.identity == identity) {
+      existing.client = client;
+      return;
+    }
+    // The bridge has already checked that this exact active provider is ready;
+    // subscribe to this same instance before the chat removes its observer.
+    _leases.remove(host)?.close();
+    final lease = _PairedHiveLease(identity, client);
+    _leases[host] = lease;
+    lease.connection = container.listen(remoteConnectionProvider(host), (_, next) {
+      if (!identical(_leases[host], lease)) return;
+      final error = next.error;
+      if (next.hasError && (error is! HostLinkError || !error.retryable)) {
+        _drop(host);
+        return;
+      }
+      final client = next.hasError ? null : _pairedHiveClient(host, next.value);
+      if (!identical(client, lease.client)) {
+        lease.client = client;
+        changes.add(null);
+      }
+    });
+    lease.status = container.listen(hostLinkStatusProvider(host), (_, next) {
+      if (identical(_leases[host], lease) && _terminalHiveLink(next.value)) _drop(host);
+    });
+  }
+
+  void _drop(HostRef host) {
+    final lease = _leases.remove(host);
+    if (lease == null) return;
+    lease.close();
+    changes.add(null);
+  }
+
+  void prune(ComputersState computers) {
+    for (final host in _leases.keys.toList()) {
+      if (_leases[host]!.identity != _pairedHiveIdentity(computers, host)) _drop(host);
+    }
+  }
+
+  void clear() {
+    for (final host in _leases.keys.toList()) {
+      _drop(host);
+    }
+  }
+
+  void dispose() {
+    clear();
+    unawaited(changes.close());
+  }
+}
+
+final _pairedHiveLeasesProvider = Provider.autoDispose<_PairedHiveLeases>((ref) {
+  final leases = _PairedHiveLeases(ref.container);
+  ref.listen(computersProvider, (_, next) => leases.prune(next));
+  ref.listen(settingsProvider.select((s) => s.loaded && s.hiveAcross), (_, enabled) {
+    if (!enabled) leases.clear();
+  });
+  ref.onDispose(leases.dispose);
+  return leases;
+});
+
+/// The phone's cross-device bridge belongs to Hive, not the selected chat.
+/// Keep links already established to paired computers during this enabled Hive
+/// session, even when the chat switches to the phone. A saved computer alone is
+/// not a reason to dial it in the background. Relay/SSH keep their active-only
+/// eligibility rules.
 final hiveAcrossBridgeProvider = Provider.autoDispose<void>((ref) {
   if (isDesktop) return;
   final across = ref.watch(settingsProvider.select((s) => s.loaded && s.hiveAcross));
   if (!across) return;
+  final leases = ref.watch(_pairedHiveLeasesProvider);
+  final changed = leases.changes.stream.listen((_) {
+    if (ref.mounted) ref.invalidateSelf();
+  });
+  ref.onDispose(() => unawaited(changed.cancel()));
+  final computers = ref.watch(computersProvider);
   final active = ref.watch(activeHostProvider);
-  final activeConn = ref.watch(activeConnectionProvider.select((c) => c.value));
-  final remote = activeConn?.client;
-  if (remote == null || activeConn!.isLocal || !remote.canReachAgentBackends) return;
-  if (active.kind == HostKind.computer && !active.isThisComputer) {
-    if (activeConn.kind != HostKind.computer) return;
-  } else if (active.kind == HostKind.relay) {
-    if (activeConn.kind != HostKind.relay) return;
-  } else if (active.kind == HostKind.ssh) {
-    if (activeConn.kind != HostKind.ssh) return;
-    final sshConfig = ref.watch(hostsProvider.select((s) => s.sshById(active.id)));
-    final explicitJoinOrAgentsOnly = sshConfig != null && (sshConfig.joinHive || sshConfig.dshMode == SshDshMode.none);
-    final sshOn =
-        explicitJoinOrAgentsOnly ||
-        (remote.agentHost != null &&
-            ((ref.watch(_hiveSshAgentHostIdsProvider).value?.contains(active.id) ?? false) ||
-                (ref.exists(agentHostProvider(active)) &&
-                    ref.watch(agentHostProvider(active).select((v) => v.on || v.service != null)))));
-    if (!sshOn) return;
-  } else {
-    return;
+  final activeResult = ref.watch(activeConnectionProvider);
+  final activeConn = activeResult.value;
+  final clients = <DshClient>{};
+  if (activeConn != null &&
+      !activeConn.isLocal &&
+      activeConn.client.canReachAgentBackends &&
+      activeConn.kind == active.kind) {
+    final remote = activeConn.client;
+    if (active.kind == HostKind.computer && !active.isThisComputer) {
+      final identity = _pairedHiveIdentity(computers, active);
+      if (identity != null &&
+          _pairedHiveClient(active, activeConn) != null &&
+          !activeResult.isLoading &&
+          !activeResult.hasError) {
+        final status = ref.watch(hostLinkStatusProvider(active)).value;
+        if (!_terminalHiveLink(status)) {
+          final direct = ref.exists(remoteConnectionProvider(active))
+              ? ref.read(remoteConnectionProvider(active))
+              : null;
+          if (direct == null) {
+            clients.add(remote);
+          } else if (!direct.isLoading && !direct.hasError && identical(direct.value?.client, remote)) {
+            leases.keep(active, identity, remote);
+            clients.add(remote);
+          }
+        }
+      }
+    } else if (active.kind == HostKind.relay) {
+      clients.add(remote);
+    } else if (active.kind == HostKind.ssh) {
+      final sshConfig = ref.watch(hostsProvider.select((s) => s.sshById(active.id)));
+      final explicitJoinOrAgentsOnly =
+          sshConfig != null && (sshConfig.joinHive || sshConfig.dshMode == SshDshMode.none);
+      final sshOn =
+          explicitJoinOrAgentsOnly ||
+          (remote.agentHost != null &&
+              ((ref.watch(_hiveSshAgentHostIdsProvider).value?.contains(active.id) ?? false) ||
+                  (ref.exists(agentHostProvider(active)) &&
+                      ref.watch(agentHostProvider(active).select((v) => v.on || v.service != null)))));
+      if (sshOn) clients.add(remote);
+    }
   }
-  // Listen (not watch) so view ticks do not rebuild the shell or bridge provider.
-  ref.listen(_hiveViewProvider(remote), (_, _) {});
+  clients.addAll(leases.clients);
+  // Listen (not watch) so view ticks do not rebuild the shell or bridge.
+  for (final remote in clients) {
+    ref.listen(_hiveViewProvider(remote), (_, _) {});
+  }
+  if (clients.isEmpty) return;
   final local = ref.watch(localConnectionProvider.select((c) => c.value?.client));
   if (local != null && local.canReachAgentBackends) {
     ref.listen(_hiveViewProvider(local), (_, _) {});

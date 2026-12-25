@@ -126,6 +126,13 @@ export class Peers {
     return this.#away(key) ? this.others.describe(key) : this.#driver(key)?.describe(key);
   }
 
+  /** A session the local driver lists as a live peer. `describe` alone also
+   * knows remote addresses and internal native agents that are not peers. */
+  localSession(key) {
+    if (!key || this.#away(key)) return undefined;
+    return this.#driver(key)?.sessions().find(session => session.key === key);
+  }
+
   join(key) {
     return this.#driver(key)?.join?.(key);
   }

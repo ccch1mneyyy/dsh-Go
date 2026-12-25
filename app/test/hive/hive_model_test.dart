@@ -147,6 +147,47 @@ class _FixedRemote extends RemoteConnectionController {
   Future<HostConnection?> build() async => _connection;
 }
 
+// Use a real loopback Hive socket, but count the lifetime of the connection
+// provider itself. Opening a new instance is a dial; disposing releases it.
+class _TrackedHiveRemote extends RemoteConnectionController {
+  _TrackedHiveRemote(super.host, this.server, this.opens, this.closes, {this.beforeReady});
+
+  final _HiveWsServer server;
+  final List<String> opens;
+  final List<String> closes;
+  final Future<void>? Function(int revision)? beforeReady;
+  DshClient? _client;
+
+  @override
+  Future<HostConnection?> build() async {
+    // Match the real computerRoadProvider: credential revision or key changes
+    // invalidate the underlying connection and would dial a new gateway if a
+    // stale bridge still observed it.
+    final (key, revision) = ref.watch(computersProvider.select((s) => (s.byId(host.id)?.key, s.relayRevision(host.id))));
+    if (key == null) return null;
+    final client = _client = server.client();
+    opens.add(host.id);
+    ref.onDispose(() {
+      closes.add(host.id);
+      final owned = _client;
+      _client = null;
+      if (owned != null) unawaited(owned.close());
+    });
+    final gate = beforeReady?.call(revision);
+    if (gate != null) await gate;
+    return HostConnection(client: client, name: host.id, isLocal: false, kind: HostKind.computer, hostId: host.id);
+  }
+
+  void replaceClient() {
+    final old = state.value!.client;
+    final next = _client = server.client();
+    state = AsyncData(HostConnection(client: next, name: host.id, isLocal: false, kind: HostKind.computer, hostId: host.id));
+    unawaited(old.close());
+  }
+
+  void fail(HostLinkError error) => state = AsyncError(error, StackTrace.current);
+}
+
 class _FixedLocal extends LocalConnectionController {
   _FixedLocal(this._connection);
 
@@ -183,6 +224,17 @@ class _FixedComputers extends ComputersController {
 
   @override
   ComputersState build() => ComputersState(computers: _computers, loaded: true);
+  void setComputers(List<PairedComputer> computers) => state = ComputersState(
+    computers: computers,
+    loaded: true,
+    relayRevisions: {for (final c in computers) c.id: state.relayRevision(c.id)},
+  );
+
+  void reviseRelay(String id) => state = ComputersState(
+    computers: state.computers,
+    loaded: true,
+    relayRevisions: {...state.relayRevisions, id: state.relayRevision(id) + 1},
+  );
 }
 
 class _FixedHosts extends HostsController {
@@ -591,6 +643,295 @@ void main() {
     expect(container.read(hiveSourcesProvider).map((s) => s.name).toList(), ['这台电脑']);
   });
 
+  test('mobile Hive bridge retains an already-connected paired computer when chat returns to local (#4392)', () async {
+    SharedPreferences.setMockInitialValues({});
+    debugDesktop = false;
+    final phone = await _HiveWsServer.start('phone-4392');
+    final pc1 = await _HiveWsServer.start('pc1-4392');
+    final pc2 = await _HiveWsServer.start('pc2-4392');
+    addTearDown(() async {
+      await phone.close();
+      await pc1.close();
+      await pc2.close();
+    });
+    phone.publishHere(
+      id: 'phone',
+      name: 'Phone',
+      phone: true,
+      agents: const [
+        {'id': 'dsh', 'label': 'DSH'},
+      ],
+    );
+    pc1.publishHere(
+      id: 'pc1',
+      name: 'PC 1',
+      agents: const [
+        {'id': 'desktop', 'label': 'Desktop'},
+      ],
+    );
+    pc2.publishHere(
+      id: 'pc2',
+      name: 'PC 2',
+      agents: const [
+        {'id': 'qwen', 'label': 'Qwen'},
+      ],
+    );
+    final localClient = phone.client();
+    final observers = <HiveWatch>[];
+    for (final server in [phone, pc1, pc2]) {
+      final client = server.client();
+      final observer = HiveWatch(client.openAgentChannel());
+      addTearDown(() async {
+        await observer.dispose();
+        await client.close();
+      });
+      expect(await observer.start(), isTrue);
+      observers.add(observer);
+    }
+    addTearDown(localClient.close);
+    final (phoneWatch, pc1Watch, pc2Watch) = (observers[0], observers[1], observers[2]);
+    const first = PairedComputer(id: 'pc-1-key', name: 'PC 1', key: 'test-key-1');
+    const second = PairedComputer(id: 'pc-2-key', name: 'PC 2', key: 'test-key-2');
+    const firstHost = HostRef.computer('pc-1-key');
+    const secondHost = HostRef.computer('pc-2-key');
+    final settings = _FixedSettings(true);
+    final active = _FixedActiveHost(HostRef.local);
+    final computers = _FixedComputers(const [first, second]);
+    final opens = <String>[], closes = <String>[];
+    final secondReady = Completer<void>();
+    final rotatedReady = Completer<void>();
+    var secondStatus = const HostLinkStatus(HostLinkPhase.connected);
+    final statuses = StreamController<HostLinkStatus>.broadcast();
+    addTearDown(statuses.close);
+    void setSecondStatus(HostLinkStatus value) {
+      secondStatus = value;
+      statuses.add(value);
+    }
+
+    final container = ProviderContainer(
+      overrides: [
+        settingsProvider.overrideWith(() => settings),
+        activeHostProvider.overrideWith(() => active),
+        localConnectionProvider.overrideWith(() => _FixedLocal(HostConnection(client: localClient, isLocal: true))),
+        computersProvider.overrideWith(() => computers),
+        // Exercise the real activeConnectionProvider and its autoDispose remote
+        // dependency. Only the physical gateway dial and socket are local fakes.
+        hostLinkProvider(firstHost).overrideWithValue(null),
+        hostLinkProvider(secondHost).overrideWithValue(null),
+        hostLinkStatusProvider(secondHost).overrideWith(
+          (ref) => Stream.multi((controller) {
+            controller.add(secondStatus);
+            final sub = statuses.stream.listen(controller.add);
+            controller.onCancel = sub.cancel;
+          }),
+        ),
+        remoteConnectionProvider(firstHost).overrideWith(() => _TrackedHiveRemote(firstHost, pc1, opens, closes)),
+        remoteConnectionProvider(secondHost)
+            .overrideWith(() => _TrackedHiveRemote(secondHost, pc2, opens, closes, beforeReady: (revision) => revision == 2 ? rotatedReady.future : secondReady.future)),
+      ],
+    );
+    var containerDisposed = false;
+    addTearDown(() { if (!containerDisposed) container.dispose(); });
+    final sub = container.listen(hiveAcrossBridgeProvider, (_, _) {});
+    var shellClosed = false;
+    addTearDown(() { if (!shellClosed) sub.close(); });
+    Set<String> visible(HiveWatch watch) => watch.view.neighbours.map((n) => n.id).toSet();
+    Future<void> waitForStep(String step, bool Function() ready) async {
+      try {
+        await _waitFor(ready);
+      } catch (_) {
+        fail(
+          '$step: opens=$opens closes=$closes phone=${visible(phoneWatch)} pc1=${visible(pc1Watch)} pc2=${visible(pc2Watch)}',
+        );
+      }
+    }
+
+    await Future<void>.delayed(const Duration(milliseconds: 150));
+    expect(opens, isEmpty, reason: 'enabling Hive while local does not dial saved but unvisited computers');
+    active.select(firstHost);
+    await waitForStep('first mesh', () => visible(pc1Watch).contains('phone') && visible(phoneWatch).contains('pc1'));
+    expect(opens, [first.id]);
+    active.select(HostRef.local);
+    await Future<void>.delayed(const Duration(milliseconds: 250));
+    expect(closes, isEmpty, reason: 'switching chat back to phone must not dispose the established paired Hive link');
+    expect(opens, [first.id], reason: 'continuity is retention, not a cold re-dial');
+    expect(phone.node.reaches(pc1.node.id), isTrue);
+    expect(pc1.node.reaches(phone.node.id), isTrue);
+    expect(visible(phoneWatch), {'pc1'});
+    expect(visible(pc1Watch), {'phone'});
+    // Fresh feed updates, not merely the retained node cards, must cross in both directions.
+    phone.publishHere(
+      id: 'phone',
+      name: 'Phone updated',
+      phone: true,
+      agents: const [
+        {'id': 'dsh', 'label': 'DSH new'},
+      ],
+    );
+    pc1.publishHere(
+      id: 'pc1',
+      name: 'PC updated',
+      agents: const [
+        {'id': 'desktop', 'label': 'Desktop new'},
+      ],
+    );
+    await waitForStep(
+      'fresh feeds',
+      () =>
+          pc1Watch.view.neighbours.any((n) => n.id == 'phone' && n.name == 'Phone updated') &&
+          phoneWatch.view.neighbours.any((n) => n.id == 'pc1' && n.name == 'PC updated'),
+    );
+    // B is selected but not connected. Leaving before its first ready must
+    // cancel that attempt, never convert A's retained value into a B lease.
+    active.select(secondHost);
+    await waitForStep('second pending open', () => opens.contains(second.id));
+    active.select(HostRef.local);
+    await waitForStep('second pending release', () => closes.contains(second.id));
+    secondReady.complete();
+    expect(visible(phoneWatch), {'pc1'});
+    expect(opens, [first.id, second.id]);
+    active.select(secondHost);
+    await waitForStep(
+      'both computers',
+      () => visible(phoneWatch).containsAll({'pc1', 'pc2'}) && visible(pc2Watch).containsAll({'phone', 'pc1'}),
+    );
+    expect(opens, [first.id, second.id, second.id]);
+    expect(closes, [second.id]);
+    active.select(HostRef.local);
+    // Existing retryable transitions are kept by the original transport, not
+    // interpreted as a user revocation or a request to create another dial.
+    setSecondStatus(const HostLinkStatus(HostLinkPhase.reconnecting));
+    await Future<void>.delayed(const Duration(milliseconds: 150));
+    expect(closes, [second.id]);
+    expect(opens, [first.id, second.id, second.id]);
+    setSecondStatus(const HostLinkStatus(HostLinkPhase.connected));
+    // A transport may publish a replacement client on its existing connection.
+    // Follow that client (not the old closed WebSocket) while chat remains local.
+    final retainedRemote = container.read(remoteConnectionProvider(secondHost).notifier) as _TrackedHiveRemote;
+    final oldBridgeSocket = pc2._sockets.last;
+    final socketsBefore = pc2._sockets.length;
+    retainedRemote.replaceClient();
+    await waitForStep('replacement real WebSocket', () =>
+      oldBridgeSocket.readyState == WebSocket.closed && pc2._sockets.length == socketsBefore + 1 && pc2.node.reaches(phone.node.id));
+    pc2.publishHere(id: 'pc2', name: 'PC 2 recovered', agents: const [{'id': 'qwen', 'label': 'Qwen new'}]);
+    await waitForStep('client replacement while local', () =>
+      visible(pc2Watch).containsAll({'phone', 'pc1'}) &&
+      phoneWatch.view.neighbours.any((n) => n.id == 'pc2' && n.name == 'PC 2 recovered'));
+    expect(opens, [first.id, second.id, second.id]);
+    expect(closes, [second.id]);
+    // Unpairing one visited computer withdraws just that bridge; adding it to
+    // the saved list again is not permission to dial it in the background.
+    computers.setComputers(const [second]);
+    await waitForStep('unpair first', () => closes.contains(first.id) && !visible(phoneWatch).contains('pc1'));
+    expect(visible(phoneWatch), {'pc2'});
+    expect(visible(pc2Watch), {'phone'});
+    computers.setComputers(const [first, second]);
+    await Future<void>.delayed(const Duration(milliseconds: 150));
+    expect(opens, [first.id, second.id, second.id]);
+    // Editing relay credentials invalidates an inactive bridge's identity. It
+    // must close without the provider opening a fresh gateway under that lease.
+    computers.reviseRelay(second.id);
+    await waitForStep(
+      'credential revision',
+      () => closes.length == 3 && visible(phoneWatch).isEmpty && visible(pc2Watch).isEmpty,
+    );
+    expect(opens, [first.id, second.id, second.id]);
+    expect(phone.node.reaches(pc2.node.id), isFalse);
+    active.select(secondHost);
+    await waitForStep(
+      'reselect after revision',
+      () => visible(phoneWatch).contains('pc2') && visible(pc2Watch).contains('phone'),
+    );
+    active.select(HostRef.local);
+    await Future<void>.delayed(const Duration(milliseconds: 150));
+    // A terminal trust failure revokes the inactive lease. A later status
+    // recovery cannot restore that connection without choosing the host again.
+    setSecondStatus(
+      const HostLinkStatus(
+        HostLinkPhase.failed,
+        error: HostLinkError(HostLinkErrorKind.hostKeyMismatch, 'synthetic trust failure'),
+      ),
+    );
+    await waitForStep(
+      'terminal revoke',
+      () => closes.length == 4 && visible(phoneWatch).isEmpty && visible(pc2Watch).isEmpty,
+    );
+    setSecondStatus(const HostLinkStatus(HostLinkPhase.connected));
+    await Future<void>.delayed(const Duration(milliseconds: 150));
+    expect(opens, [first.id, second.id, second.id, second.id]);
+    active.select(secondHost);
+    await waitForStep(
+      'reselect after terminal',
+      () => visible(phoneWatch).contains('pc2') && visible(pc2Watch).contains('phone'),
+    );
+    active.select(HostRef.local);
+    await Future<void>.delayed(const Duration(milliseconds: 150));
+    // The connection's own nonretryable error, without a terminal status event,
+    // is independently sufficient to drop the inactive lease.
+    final failedRemote = container.read(remoteConnectionProvider(secondHost).notifier) as _TrackedHiveRemote;
+    failedRemote.fail(const HostLinkError(HostLinkErrorKind.authFailed, 'synthetic connection failure'));
+    await waitForStep('connection error revoke', () => closes.length == 5 && visible(phoneWatch).isEmpty && visible(pc2Watch).isEmpty);
+    expect(opens, [first.id, second.id, second.id, second.id, second.id]);
+    active.select(secondHost);
+    await waitForStep('reselect after connection error', () => visible(phoneWatch).contains('pc2') && visible(pc2Watch).contains('phone'));
+    active.select(HostRef.local);
+    await Future<void>.delayed(const Duration(milliseconds: 150));
+    // Turning the feature off releases every retained paired connection;
+    // re-enabling while local is not an instruction to dial them.
+    settings.setAcross(false);
+    await waitForStep(
+      'feature disabled inactive',
+      () => closes.length == 6 && visible(phoneWatch).isEmpty && visible(pc2Watch).isEmpty,
+    );
+    expect(phone.node.reaches(pc2.node.id), isFalse);
+    settings.setAcross(true);
+    await Future<void>.delayed(const Duration(milliseconds: 150));
+    expect(opens, [first.id, second.id, second.id, second.id, second.id, second.id]);
+    active.select(secondHost);
+    await waitForStep(
+      'feature reenabled explicit',
+      () => visible(phoneWatch).contains('pc2') && visible(pc2Watch).contains('phone'),
+    );
+    expect(opens, [first.id, second.id, second.id, second.id, second.id, second.id, second.id]);
+    // Disabling Hive while still actively using PC 2 disconnects the mesh,
+    // not the independently active chat connection.
+    settings.setAcross(false);
+    await waitForStep('feature disabled active', () => visible(phoneWatch).isEmpty && visible(pc2Watch).isEmpty);
+    expect(closes, [second.id, first.id, second.id, second.id, second.id, second.id]);
+    expect(container.read(activeConnectionProvider).value?.hostId, second.id);
+    // Leaving HomeShell (the one subscriber) while a lease is inactive also
+    // releases it exactly once. Neither a late status nor a container disposal
+    // may resurrect it or close a different connection.
+    settings.setAcross(true);
+    await waitForStep('lease reacquired by current chat only', () => visible(phoneWatch).contains('pc2') && visible(pc2Watch).contains('phone'));
+    // An active chat may intentionally reopen after its credential revision
+    // changes. While that new identity is still loading, leaving chat must not
+    // retain the old value as though the new identity had succeeded.
+    computers.reviseRelay(second.id);
+    await waitForStep('active credential rotation loading', () => opens.length == 8 && closes.length == 7);
+    expect(container.read(activeConnectionProvider).isLoading, isTrue);
+    active.select(HostRef.local);
+    await waitForStep('abandon unready new identity', () => closes.length == 8 && visible(phoneWatch).isEmpty && visible(pc2Watch).isEmpty);
+    rotatedReady.complete();
+    await Future<void>.delayed(const Duration(milliseconds: 150));
+    expect(opens.length, 8, reason: 'leaving a loading identity did not turn it into a retained dial');
+    active.select(secondHost);
+    await waitForStep('explicit new credential identity', () => opens.length == 9 && visible(phoneWatch).contains('pc2') && visible(pc2Watch).contains('phone'));
+    active.select(HostRef.local);
+    await Future<void>.delayed(const Duration(milliseconds: 150));
+    sub.close();
+    shellClosed = true;
+    await waitForStep('release shell lease', () => closes.length == 9 && visible(phoneWatch).isEmpty && visible(pc2Watch).isEmpty);
+    setSecondStatus(const HostLinkStatus(HostLinkPhase.connected));
+    await Future<void>.delayed(const Duration(milliseconds: 150));
+    container.dispose();
+    containerDisposed = true;
+    setSecondStatus(const HostLinkStatus(HostLinkPhase.failed, error: HostLinkError(HostLinkErrorKind.authFailed, 'late synthetic status')));
+    await Future<void>.delayed(const Duration(milliseconds: 150));
+    expect(opens, [first.id, ...List.filled(8, second.id)]);
+    expect(closes, [second.id, first.id, ...List.filled(7, second.id)]);
+  });
+
   test('mobile hiveAcrossBridgeProvider keeps local + paired computer HiveNode bridge alive without HivePage open', () async {
     SharedPreferences.setMockInitialValues({});
     debugDesktop = false;
@@ -629,8 +970,12 @@ void main() {
       overrides: [
         settingsProvider.overrideWith(() => settings),
         activeHostProvider.overrideWith(() => _FixedActiveHost(const HostRef.computer('pc-key'))),
+        hostLinkProvider(const HostRef.computer('pc-key')).overrideWithValue(null),
+        computersProvider.overrideWith(
+          () => _FixedComputers(const [PairedComputer(id: 'pc-key', name: 'StudyPC', key: 'test-key')]),
+        ),
         activeConnectionProvider.overrideWithValue(
-          AsyncData(HostConnection(client: pcClient, name: 'StudyPC', isLocal: false, kind: HostKind.computer)),
+          AsyncData(HostConnection(client: pcClient, name: 'StudyPC', isLocal: false, kind: HostKind.computer, hostId: 'pc-key')),
         ),
         localConnectionProvider.overrideWith(
           () => _FixedLocal(HostConnection(client: localClient, isLocal: true)),
