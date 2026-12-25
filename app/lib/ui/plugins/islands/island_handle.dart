@@ -130,6 +130,12 @@ class IslandHandle extends ChangeNotifier {
   int? get webViewId => _webViewId;
   int? _webViewId;
 
+  bool _started = false;
+
+  /// Check only after pending startup has settled. An Android controller
+  /// whose identifier was never available cannot be explicitly retired.
+  bool get retirementIdentityKnown => !_platform.requiresRetirementAcknowledgement || !_started || _webViewId != null;
+
   /// When the load started, for the PoC's timings.
   final Stopwatch clock = Stopwatch();
 
@@ -192,6 +198,7 @@ class IslandHandle extends ChangeNotifier {
 
   /// Creates the WebView, takes it over on the platform side, loads.
   Future<bool> start({bool Function()? mayLoad}) async {
+    _started = true;
     clock.start();
     controller = WebViewController(onPermissionRequest: (request) => unawaited(request.deny()));
     await Future.wait<void>(
@@ -222,12 +229,13 @@ class IslandHandle extends ChangeNotifier {
     );
     _webViewId = _identifierOf(controller);
     final id = _webViewId;
+    if (!retirementIdentityKnown) return false;
     // Closed (e.g. evicted by the budget) before the id existed: close() had
     // nothing to destroy then, so the WebView is ours to destroy now.
     if (_phase == IslandPhase.closed) {
       if (id != null) {
         if (views > 0) await SchedulerBinding.instance.endOfFrame;
-        await _platform.destroy(id);
+        await _platform.destroyForRetirement(id);
       }
       return false;
     }
@@ -467,7 +475,7 @@ class IslandHandle extends ChangeNotifier {
     try {
       if (id != null) {
         if (views > 0) await SchedulerBinding.instance.endOfFrame;
-        await _platform.destroy(id);
+        await _platform.destroyForRetirement(id);
       }
     } finally {
       // Closing the request channel keeps old messages out immediately. A

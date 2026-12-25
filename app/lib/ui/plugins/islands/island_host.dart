@@ -14,6 +14,14 @@ import 'island_messages.dart';
 import 'island_platform.dart';
 import 'island_theme.dart';
 
+// A pending WebView can have several admitted callers, each with its own
+// still-current check. Its retirement waits for the single native startup.
+class _IslandStartup {
+  final settled = Completer<bool>();
+  final admissions = <bool Function()>{};
+  bool loaded = false;
+}
+
 /// The pool of live islands and the memory policy that runs it (§7):
 /// how many may live, which go first, warm reuse, background, memory
 /// pressure and renderer loss. Notifies when the live set, visibility or
@@ -35,7 +43,7 @@ class IslandHost extends ChangeNotifier {
 
   final _live = <String, IslandHandle>{};
   // Ownership of opening/retiring is by handle, not just a reusable spec key.
-  final _starting = <IslandHandle, Future<bool>>{};
+  final _starting = <IslandHandle, _IslandStartup>{};
   final _retiring = <IslandHandle, Future<bool>>{};
   final _retiredWebViewIds = <int>{};
   // IDs of this loss, including those that finish retirement before another
@@ -43,6 +51,10 @@ class IslandHost extends ChangeNotifier {
   final _rendererLossIds = <int>{};
   int _rendererEpoch = 0;
   bool _rendererRetiring = false;
+  // A failed earlier cleanup cannot become confirmed just because its Future
+  // has left the retirement table. Keep automatic recovery conservative for
+  // this pool's lifetime; explicit user reopening remains available.
+  bool _unconfirmedCleanup = false;
   bool _restoreOnForeground = false;
   bool _reopenRequested = false;
 
@@ -115,17 +127,26 @@ class IslandHost extends ChangeNotifier {
     if (!current()) return null;
     final warm = _live[spec.key];
     if (warm != null && warm.phase != IslandPhase.closed && warm.phase != IslandPhase.failed && warm.url == url) {
-      attachView(warm);
-      if (!current() || !identical(_live[spec.key], warm)) {
-        detachView(warm);
-        return null;
+      final opening = _starting[warm];
+      opening?.admissions.add(current);
+      try {
+        attachView(warm);
+        if (!current() || !identical(_live[spec.key], warm)) {
+          detachView(warm);
+          return null;
+        }
+        setVisible(warm, visible);
+        // A warm-but-starting handle has not yet loaded. A second admitted
+        // view shares that work, without inheriting the first view's admission.
+        if (opening != null) await opening.settled.future;
+        if (!current() || !identical(_live[spec.key], warm) || (opening != null && !opening.loaded)) {
+          detachView(warm);
+          return null;
+        }
+        return warm;
+      } finally {
+        opening?.admissions.remove(current);
       }
-      setVisible(warm, visible);
-      if (!current() || !identical(_live[spec.key], warm)) {
-        detachView(warm);
-        return null;
-      }
-      return warm;
     }
     if (warm != null) await _close(warm);
     if (!current() || !supported) return null;
@@ -165,32 +186,42 @@ class IslandHost extends ChangeNotifier {
           ..views = 1
           ..visible = visible
           ..lastSeen = DateTime.now();
-    final start = Completer<bool>();
-    _starting[handle] = start.future;
+    final start = _IslandStartup()..admissions.add(current);
+    _starting[handle] = start;
     _live[spec.key] = handle;
     if (!visible || _background) unawaited(handle.pause());
     notifyListeners();
     var startupOk = true;
-    var loadStarted = false;
     bool ownsHandle() => identical(_live[spec.key], handle);
+    bool canLoad() => ownsHandle() && start.admissions.toList().any((admitted) => admitted());
     try {
-      // A synchronous observer may already have retired this handle or
-      // revoked the owner's admission while we were registering it.
-      if (current() && ownsHandle()) {
-        loadStarted = await handle.start(mayLoad: () => current() && ownsHandle());
+      // A listener may revoke the first owner but admit another view before
+      // native attach finishes. Only the live pool and at least one current
+      // admission may authorize the single load.
+      if (canLoad()) {
+        start.loaded = await handle.start(mayLoad: canLoad);
       }
     } catch (_) {
       startupOk = false;
       unawaited(_close(handle));
       rethrow;
     } finally {
-      start.complete(startupOk);
+      start.admissions.remove(current);
+      start.settled.complete(startupOk);
       _starting.remove(handle);
     }
     // No late acquisition from a renderer or owner that has since retired.
     if (!ownsHandle()) return null;
-    if (!current() || !loadStarted) {
+    if (!start.loaded) {
       unawaited(_close(handle, because: IslandFailure.evicted));
+      return null;
+    }
+    if (!current()) {
+      if (handle.views > 1) {
+        detachView(handle);
+      } else {
+        unawaited(_close(handle, because: IslandFailure.evicted));
+      }
       return null;
     }
     return handle;
@@ -290,7 +321,7 @@ class IslandHost extends ChangeNotifier {
     if (!identical(_live[handle.spec.key], handle)) return Future.value(true);
     final retiring = Completer<bool>();
     _retiring[handle] = retiring.future;
-    final starting = _starting[handle];
+    final starting = _starting[handle]?.settled.future;
     _hiddenTimers.remove(handle.spec.key)?.cancel();
     _live.remove(handle.spec.key);
     notifyListenersIfLive();
@@ -303,7 +334,7 @@ class IslandHost extends ChangeNotifier {
           handle.close(because: because).then((_) => true, onError: (Object _) => false),
           if (starting != null) starting,
         ]);
-        ok = result.every((finished) => finished);
+        ok = result.every((finished) => finished) && handle.retirementIdentityKnown;
       } catch (_) {
         // Keep the renderer closed if cleanup failed, rather than auto retry.
       } finally {
@@ -312,6 +343,7 @@ class IslandHost extends ChangeNotifier {
           if (_rendererLost) _rendererLossIds.add(id);
           if (_retiredWebViewIds.length > 256) _retiredWebViewIds.remove(_retiredWebViewIds.first);
         }
+        if (!ok) _unconfirmedCleanup = true;
         _retiring.remove(handle);
         retiring.complete(ok);
       }
@@ -347,7 +379,7 @@ class IslandHost extends ChangeNotifier {
     _rendererLost = true;
     _rendererEpoch++;
     _rendererRetiring = true; // before any observer or _close can call reopen
-    _restoreOnForeground = _background && event.cause == IslandRendererCause.nonCrash;
+    _restoreOnForeground = _background && event.cause == IslandRendererCause.nonCrash && !_unconfirmedCleanup;
     final pending = <Future<bool>>[
       ..._retiring.values,
       for (final handle in [..._live.values]) _close(handle, because: IslandFailure.renderer),
@@ -414,7 +446,7 @@ class IslandHost extends ChangeNotifier {
       t.cancel();
     }
     for (final h in [..._live.values]) {
-      unawaited(h.close());
+      unawaited(_close(h));
     }
     _live.clear();
     super.dispose();

@@ -10,6 +10,8 @@ import 'package:dsh_app/ui/theme/theme.dart';
 import 'package:dsh_client/dsh_client.dart' show ClientInventoryTier;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:webview_flutter_platform_interface/webview_flutter_platform_interface.dart';
 
@@ -607,6 +609,66 @@ void main() {
     await f.ready(tester);
   });
 
+  check('a remaining admitted view keeps a shared pending startup when another leaves', (tester, f) async {
+    const spec = IslandSpec(host: HostRef.local, form: IslandForm.page, slot: 'settings.section', cell: 'models');
+    final gate = Completer<void>();
+    f.platform.attachGate = gate;
+    var admittedA = true;
+    final first = f.host.acquire(
+      spec,
+      url: _url,
+      theme: IslandTheme.fromTheme(buildLightTheme()),
+      mayAcquire: () => admittedA,
+    );
+    await f.settle(tester);
+    expect(f.platform.delayedAttaches, 1);
+    expect(f.web.controllers, hasLength(2));
+    final second = f.host.acquire(spec, url: _url, theme: IslandTheme.fromTheme(buildLightTheme()));
+    await f.settle(tester);
+    final shared = f.host.live.singleWhere((h) => h.spec == spec);
+    expect(shared.views, 2);
+    admittedA = false;
+    gate.complete();
+    await f.settle(tester);
+    expect(await first, isNull);
+    final remaining = await second;
+    expect(remaining, same(shared));
+    expect(f.host.live, contains(shared));
+    expect(shared.views, 1);
+    expect(f.web.controllers.last.loads, hasLength(1));
+    expect(f.platform.destroyed, isNot(contains(2)));
+    f.host.detachView(shared);
+  });
+
+  check('a shared pending startup does not load once both admissions are gone', (tester, f) async {
+    const spec = IslandSpec(host: HostRef.local, form: IslandForm.page, slot: 'settings.section', cell: 'models');
+    final gate = Completer<void>();
+    f.platform.attachGate = gate;
+    var allowed = true;
+    final first = f.host.acquire(
+      spec,
+      url: _url,
+      theme: IslandTheme.fromTheme(buildLightTheme()),
+      mayAcquire: () => allowed,
+    );
+    await f.settle(tester);
+    final second = f.host.acquire(
+      spec,
+      url: _url,
+      theme: IslandTheme.fromTheme(buildLightTheme()),
+      mayAcquire: () => allowed,
+    );
+    await f.settle(tester);
+    expect(f.host.live.singleWhere((h) => h.spec == spec).views, 2);
+    allowed = false;
+    gate.complete();
+    await f.settle(tester);
+    expect(await first, isNull);
+    expect(await second, isNull);
+    expect(f.web.controllers.last.loads, isEmpty);
+    expect(f.platform.destroyed, contains(2));
+  });
+
   check('cleanup failure never auto retries, and still waits for pending start', (tester, f) async {
     final gate = Completer<void>();
     f.platform.attachGate = gate;
@@ -638,6 +700,29 @@ void main() {
     expect(f.host.rendererLost, isFalse);
     expect(f.web.controllers, hasLength(3));
     await f.ready(tester);
+  });
+
+  check('earlier unconfirmed cleanup cannot become confirmed at the next renderer loss', (tester, f) async {
+    final handle = await f.host.acquire(
+      const IslandSpec(host: HostRef.local, form: IslandForm.page, slot: 'settings.section', cell: 'models'),
+      url: _url,
+      theme: IslandTheme.fromTheme(buildLightTheme()),
+    );
+    expect(handle, isNotNull);
+    f.host.detachView(handle!);
+    f.platform.failDestroyId = 2;
+    await f.host.closeWhere((h) => identical(h, handle), IslandFailure.evicted);
+    await f.settle(tester);
+    expect(f.platform.destroyed, [2]);
+    expect(f.host.live, isNot(contains(handle)));
+    f.hide(tester);
+    await f.settle(tester);
+    f.gone(crashed: false);
+    await f.settle(tester);
+    f.show(tester);
+    await f.settle(tester);
+    expect(f.host.rendererLost, isTrue);
+    expect(f.web.controllers, hasLength(2));
   });
 
   check('synchronous loss during eviction does not register a stranded owner', (tester, f) async {
@@ -706,6 +791,160 @@ void main() {
     expect(f.host.rendererLost, isFalse);
     expect(f.web.controllers, hasLength(2));
     await f.ready(tester);
+  });
+
+  for (final (name, reply) in <(String, Object?)>[
+    ('confirmed', true),
+    ('unconfirmed', false),
+    ('legacy/no acknowledgement', null),
+    ('channel failure', PlatformException(code: 'cleanup')),
+    ('missing method', MissingPluginException()),
+  ]) {
+    testWidgets('Android retirement channel: $name', (tester) async {
+      final before = WebViewPlatform.instance;
+      final web = _IDWeb();
+      WebViewPlatform.instance = web;
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      const channel = MethodChannel('dsh/test/retirement');
+      final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      var destroys = 0;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        switch (call.method) {
+          case 'device':
+            return {'totalMem': 8 << 30};
+          case 'attach':
+            return true;
+          case 'destroy':
+            destroys++;
+            if (reply is Exception) throw reply;
+            return reply;
+          default:
+            return null;
+        }
+      });
+      final host = IslandHost(platform: MethodChannelIslandPlatform(channel, 'android'), assets: TestIslandAssets());
+      try {
+        await tester.pump();
+        final handle = await host.acquire(
+          const IslandSpec(host: HostRef.local, form: IslandForm.page, slot: 'settings.section', cell: 'models'),
+          url: _url,
+          theme: IslandTheme.fromTheme(buildLightTheme()),
+        );
+        expect(handle, isNotNull);
+        expect(handle!.webViewId, 1);
+        // The real view detaches during renderer-loss notification. This
+        // standalone warm handle has no widget to release its view lease.
+        host.detachView(handle);
+        expect(handle.views, 0);
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+        await tester.pump();
+        await messenger.handlePlatformMessage(
+          channel.name,
+          channel.codec.encodeMethodCall(const MethodCall('rendererGone', {'id': 1, 'crashed': false})),
+          (_) {},
+        );
+        for (var i = 0; i < 5; i++) await tester.pump(const Duration(milliseconds: 10));
+        expect(destroys, 1);
+        expect(host.rendererLost, isTrue);
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        for (var i = 0; i < 5; i++) await tester.pump(const Duration(milliseconds: 10));
+        expect(host.rendererLost, reply != true);
+      } finally {
+        host.dispose();
+        await tester.pump();
+        messenger.setMockMethodCallHandler(channel, null);
+        debugDefaultTargetPlatformOverride = null;
+        if (before != null) WebViewPlatform.instance = before;
+      }
+    });
+  }
+
+  for (final (label, reply) in <(String, Object?)>[
+    ('false', false),
+    ('channel error', PlatformException(code: 'cleanup')),
+  ]) {
+    testWidgets('disposing a pool with Android $label cleanup leaves no uncaught error', (tester) async {
+      final before = WebViewPlatform.instance;
+      WebViewPlatform.instance = _IDWeb();
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      const channel = MethodChannel('dsh/test/dispose-retirement');
+      final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      var destroys = 0;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'device') return {'totalMem': 8 << 30};
+        if (call.method == 'attach') return true;
+        if (call.method == 'destroy') {
+          destroys++;
+          if (reply is Exception) throw reply;
+          return reply;
+        }
+        return null;
+      });
+      final host = IslandHost(platform: MethodChannelIslandPlatform(channel, 'android'), assets: TestIslandAssets());
+      try {
+        await tester.pump();
+        final handle = await host.acquire(
+          const IslandSpec(host: HostRef.local, form: IslandForm.page, slot: 'settings.section', cell: 'models'),
+          url: _url,
+          theme: IslandTheme.fromTheme(buildLightTheme()),
+        );
+        expect(handle?.webViewId, 1);
+        host.detachView(handle!);
+        host.dispose();
+        for (var i = 0; i < 5; i++) await tester.pump(const Duration(milliseconds: 10));
+        expect(destroys, 1);
+        expect(tester.takeException(), isNull);
+      } finally {
+        messenger.setMockMethodCallHandler(channel, null);
+        debugDefaultTargetPlatformOverride = null;
+        if (before != null) WebViewPlatform.instance = before;
+      }
+    });
+  }
+
+  testWidgets('Android unidentified controller is not loaded or considered retired', (tester) async {
+    final before = WebViewPlatform.instance;
+    final web = FakeWebViewPlatform(); // no webViewIdentifier in the platform fixture
+    WebViewPlatform.instance = web;
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    const channel = MethodChannel('dsh/test/unidentified-retirement');
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async => call.method == 'device' ? {'totalMem': 8 << 30} : null);
+    final host = IslandHost(platform: MethodChannelIslandPlatform(channel, 'android'), assets: TestIslandAssets());
+    try {
+      await tester.pump();
+      final acquired = await host.acquire(
+        const IslandSpec(host: HostRef.local, form: IslandForm.page, slot: 'settings.section', cell: 'models'),
+        url: _url,
+        theme: IslandTheme.fromTheme(buildLightTheme()),
+      );
+      expect(acquired, isNull);
+      expect(web.controllers.single.loads, isEmpty);
+      await tester.pump();
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      await tester.pump();
+      await messenger.handlePlatformMessage(
+        channel.name,
+        channel.codec.encodeMethodCall(const MethodCall('rendererGone', {'id': 1, 'crashed': false})),
+        (_) {},
+      );
+      await tester.pump();
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      expect(host.rendererLost, isTrue);
+    } finally {
+      host.dispose();
+      await tester.pump();
+      messenger.setMockMethodCallHandler(channel, null);
+      debugDefaultTargetPlatformOverride = null;
+      if (before != null) WebViewPlatform.instance = before;
+    }
   });
 
   testWidgets('a late owner release or visibility update after host disposal is harmless', (tester) async {

@@ -13,6 +13,19 @@ void main() {
     messenger.setMockMethodCallHandler(_channel, null);
   });
 
+  test('other WebView callers keep best-effort cleanup compatibility', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    final platform = MethodChannelIslandPlatform(_channel, 'android');
+    for (final reply in [true, false, null]) {
+      messenger.setMockMethodCallHandler(_channel, (_) async => reply);
+      await expectLater(platform.destroy(1), completes);
+    }
+    messenger.setMockMethodCallHandler(_channel, (_) async => throw PlatformException(code: 'cleanup'));
+    await expectLater(platform.destroy(1), completes);
+    messenger.setMockMethodCallHandler(_channel, null);
+    await expectLater(platform.destroy(1), completes);
+  });
+
   for (final (target, os, nonCrashKnown, crashKnown) in [
     (TargetPlatform.android, 'android', true, true),
     (TargetPlatform.linux, 'ohos', false, true),
