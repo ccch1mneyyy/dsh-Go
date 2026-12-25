@@ -327,6 +327,7 @@ Libraries.dev metal-fx, translated to Flutter GLSL.
 | 用途 | 同上，全局 `YAML`（`YAML.parse`／`YAML.stringify`） |
 
 - `app/assets/tavern/yaml-2.9.1.min.js`：同 Zod 的做法，入口 `import YAML from 'yaml'; globalThis.YAML = YAML;`。SHA256 `ccdebd91f1f455d059da218b7f794aaa794705781740e67e94cd0dba0419df29`
+- `runtime/agent-host/lib/desktop-profile-yaml.mjs`：Desktop Hive 配置读取复用上述发行文件，由 `runtime/lib/vendor-desktop-profile-yaml.mjs` 加入模块作用域与 ISC 许可原文，无需联网安装。
 - `app/assets/licenses/yaml-2.9.1-LICENSE.txt`：包内 `LICENSE` 原样，SHA256 `5bba27375d93e9119f76c1015f7672cf9ad5f70952296e0842fb2243d6376869`
 - 来源：registry.npmjs.org 的 `yaml-2.9.1.tgz`，与 npm 公布的 integrity `sha512-3NxN8+78OdzbT7C/WjGsyfPAtJaN3FNDsWxv7Y7mcDsT/oOmgW8BpyQQFFBnvZE3j9Y2Sdz1ULFLezL7Eb2yFw==` 一致（2026-11-20 核对）
 
