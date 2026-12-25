@@ -15,6 +15,7 @@ import '../../state/settings_state.dart';
 import '../chat/composer.dart';
 import '../chat/widgets/chat_card.dart';
 import '../chat/widgets/quote_chip.dart';
+import '../common/approval_explanation.dart';
 import '../common/status_dot.dart';
 import '../features/feature_kit.dart';
 import '../shell/page_frame.dart';
@@ -405,10 +406,9 @@ class _GroupApprovalCardState extends State<GroupApprovalCard> {
         if (reason.isNotEmpty)
           Padding(
             padding: const EdgeInsets.fromLTRB(ChatCard.inset, 0, ChatCard.inset, 4),
-            child: Text(
+            child: ApprovalExplanation(
               reason,
-              maxLines: 3,
-              overflow: TextOverflow.ellipsis,
+              key: ValueKey(widget.approval.id),
               style: theme.textTheme.bodySmall?.copyWith(color: dsh.textTertiary),
             ),
           ),

@@ -10,6 +10,7 @@ import 'package:flutter/material.dart';
 import '../../../feel/feel.dart';
 import '../../../l10n/host_text.dart';
 import '../../../l10n/l10n.dart';
+import '../../common/approval_explanation.dart';
 import '../../common/fluid_bits.dart';
 import '../../common/risk_notice.dart';
 import '../../theme/app_icons.dart';
@@ -190,10 +191,9 @@ class _ApprovalCardState extends State<ApprovalCard> {
               ],
               if (reason != null) ...[
                 const SizedBox(height: 8),
-                Text(
+                ApprovalExplanation(
                   reason,
-                  maxLines: 3,
-                  overflow: TextOverflow.ellipsis,
+                  key: ValueKey(widget.request.eventId),
                   style: theme.textTheme.bodySmall?.copyWith(color: dsh.textTertiary),
                 ),
               ],
