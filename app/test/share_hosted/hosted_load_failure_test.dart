@@ -7,6 +7,7 @@ import 'package:dsh_app/share_hosted/hosted_links_state.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'hosted_client_test.dart' show FakeHost;
@@ -41,7 +42,11 @@ class _Rig {
 
   final _FirstRead firstRead;
   final host = FakeHost();
-  final store = const SecureHostedLinkStore();
+  // The legacy reset control still demonstrates a successful absent read.
+  // Only that explicit test injection opts in: normal consumers use the shared policy.
+  late final store = firstRead == _FirstRead.nativeReset
+      ? const SecureHostedLinkStore(FlutterSecureStorage(aOptions: AndroidOptions(resetOnError: true)))
+      : const SecureHostedLinkStore();
   late final client = HostedShareClient(client: host.client, origin: 'https://go.example');
   final containers = <ProviderContainer>[];
   String? stored;
@@ -54,8 +59,9 @@ class _Rig {
       throw StateError('unexpected secure storage key');
     }
     final options = args['options'] as Map;
-    if (options['resetOnError'] != 'true') {
-      throw StateError('this fixture keeps the default resetOnError option');
+    final expectedReset = firstRead == _FirstRead.nativeReset ? 'true' : 'false';
+    if (options['resetOnError'] != expectedReset) {
+      throw StateError('unexpected resetOnError policy for ${firstRead.name}');
     }
     switch (call.method) {
       case 'read':

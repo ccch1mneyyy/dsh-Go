@@ -401,7 +401,10 @@ const companionVoiceKeys = VoiceSettingsKeys(
 
 /// One set of voice settings; null until read (then nothing speaks).
 abstract class VoiceOutputSettingsController extends Notifier<CompanionVoiceSettings?> {
-  static const _secure = FlutterSecureStorage(mOptions: AppSecureStorage.macKeychain);
+  static const _secure = FlutterSecureStorage(
+    aOptions: AppSecureStorage.androidOptions,
+    mOptions: AppSecureStorage.macKeychain,
+  );
 
   VoiceSettingsKeys get keys;
 

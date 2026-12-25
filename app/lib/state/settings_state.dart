@@ -218,7 +218,7 @@ class SettingsController extends Notifier<AppSettings> {
         try {
           apiKey = await _secure.read(key: _apiKeyKey) ?? '';
         } catch (_) {
-          // Keystore unavailable or corrupted; the user can re-enter the key.
+          // Keystore unavailable or corrupted; an empty key does not mean the store is repaired.
         }
         return (apiKey: apiKey, providerIds: const <String>{}, picked: null, typed: null);
       }

@@ -13,14 +13,21 @@ bool credentialsUnreadable(Object? error) =>
 
 /// Secret-storage operations and explicit OH credential recovery.
 ///
-/// OH uses the app's HUKS channel. Other platforms and explicit test injections
-/// keep the original flutter_secure_storage implementation and options, except
-/// that on iOS an item stays on this device instead of following a backup to the
-/// next one, and a Mac uses the login keychain ([macKeychain]).
+/// OH uses the app's HUKS channel. Other platforms keep flutter_secure_storage,
+/// with an Android policy that reports errors without the automatic reset, iOS
+/// items kept on this device, and the Mac login keychain ([macKeychain]).
+/// Explicit test injections keep their own options.
 class AppSecureStorage {
   /// The login keychain. The plugin's default, the data protection keychain, only takes items from an
   /// app signed with a provisioning profile and refuses every write (-34018) from one that is not.
   static const macKeychain = MacOsOptions(usesDataProtectionKeychain: false);
+
+  /// Keep normal migration enabled, but disable the plugin's destructive reset
+  /// fallback after migration or cipher errors. In flutter_secure_storage 11.2.0 the
+  /// migration fallback can delete all keys and recursively reinitialize even
+  /// when the device rejects each new cipher. Every Android consumer of the
+  /// shared namespace must use this same policy.
+  static const androidOptions = AndroidOptions(resetOnError: false);
 
   const AppSecureStorage([this._injected]) : _platform = null;
 
@@ -34,6 +41,7 @@ class AppSecureStorage {
   FlutterSecureStorage get _fallback =>
       _injected ??
       const FlutterSecureStorage(
+        aOptions: androidOptions,
         iOptions: IOSOptions(accessibility: KeychainAccessibility.unlocked_this_device),
         mOptions: macKeychain,
       );
