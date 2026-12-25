@@ -57,6 +57,8 @@ function fixture(t) {
   writeFileSync(join(pkg, 'dist', 'index.js'), FAKE_SDK);
   if (process.platform === 'win32') writeFileSync(join(bin, 'pi.cmd'), '@exit /b 95\r\n');
   else symlinkSync(join(pkg, 'dist', 'bundle', 'cli.js'), join(bin, 'pi'));
+  // The mocked ACP backend still needs its separate discoverable launcher.
+  writeFileSync(join(bin, process.platform === 'win32' ? 'pi-acp.cmd' : 'pi-acp'), '', { mode: 0o755 });
   const names = ['PATH', 'HOME', 'USERPROFILE', 'DSH_HOME', 'PI_CODING_AGENT_DIR'];
   const saved = Object.fromEntries(names.map(name => [name, process.env[name]]));
   Object.assign(process.env, { PATH: bin, HOME: join(root, 'home'), USERPROFILE: join(root, 'home'), DSH_HOME: join(root, 'dsh'), PI_CODING_AGENT_DIR: agentDir });
@@ -64,7 +66,7 @@ function fixture(t) {
   const dataRoot = join(root, 'agents');
   const hub = new AgentHub({ dataRoot, load: async () => ({
     ...vendor, claudeBackend: backend('claude'), codexBackend: backend('codex'),
-    ACP_PRESETS: [{ key: 'agy' }, { key: 'pi' }], createAcpBackend: spec => backend(`acp:${spec.key}`),
+    ACP_PRESETS: [{ key: 'agy' }, { key: 'pi', command: 'pi-acp' }], createAcpBackend: spec => backend(`acp:${spec.key}`),
   }) });
   const commands = createAgentCommands(hub);
   t.after(async () => {

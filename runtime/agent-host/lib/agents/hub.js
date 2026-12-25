@@ -36,6 +36,7 @@ import { CliEnvironmentManager, dshCliEnv, fallbackLocateExecutable, normalizeEn
 import { CliPaths } from './cli-paths.js';
 import { WslScanner, indexWslMatches } from './wsl-scan.js';
 import { installationOf, installAgent } from './agent-install.js';
+import { locatePiComponents, piCommandsFound, piDetection } from './pi-components.js';
 import { CustomAcpAgents, customAgentRow } from './custom-acp.js';
 import { cleanAgentDiagnostic } from './diagnostics.js';
 import { activeApiKey, agyApiKeyEnv, API_KEY_BACKENDS, listApiKeys, removeApiKey, saveApiKey, useApiKey } from './api-keys.js';
@@ -198,12 +199,14 @@ export class AgentHub {
     },
     bundledClaude: () => bundledClaude(this.#dataRoot),
     resolveOverride: id => this.#cliPaths.getSync(id),
-    resolveEnv: () => {
+    resolveEnv: id => {
+      if (id === 'acp:pi') return this.#piEnv();
       const rawPath = process.env[pathKeyOf(process.env)] ?? '';
       const delta = rawPath === '' ? {} : this.#cliEnv.cachedDelta();
       return Object.keys(delta).length > 0 ? normalizeEnv(process.env, delta) : process.env;
     },
     locateExecutable: () => (typeof this.#vendor?.locateExecutable === 'function' ? this.#vendor.locateExecutable : undefined),
+    discoverExecutables: () => this.#vendor?.discoverExecutables,
   });
   #reaper;
   #load;
@@ -497,7 +500,21 @@ export class AgentHub {
     }
   }
 
-  #locateFast(backend, module, envSnapshot) {
+  // ACP launch receives process.env merged with the live spec.env proxy. Use
+  // that same environment, not unpropagated variables from a login-shell probe.
+  #piEnv() {
+    return normalizeEnv(process.env, this.#specs.get('acp:pi')?.env ?? this.#cliEnvDelta());
+  }
+
+  #piComponents(module, cwd) {
+    return locatePiComponents(module, {
+      env: this.#piEnv(),
+      cwd, adapterCommand: this.#commandFor('acp:pi'), executableOverride: this.#cliPaths.getSync('acp:pi'),
+    });
+  }
+
+  #locateFast(backend, module, envSnapshot, cwd) {
+    if (backend.id === 'acp:pi') return piDetection(this.#piComponents(module, cwd));
     const located = this.#locateForBackend(backend.id, module, envSnapshot);
     if (located?.missingOverride) {
       const msg = `Configured executable not found: ${located.missingOverride}`;
@@ -649,7 +666,7 @@ export class AgentHub {
       let detection = cached?.detection;
       if (selected && !cacheFresh) {
         if (fast) {
-          detection = this.#locateFast(backend, module, envSnapshot);
+          detection = this.#locateFast(backend, module, envSnapshot, cwd);
         } else {
           detection = await this.#detect(backend, host, { refresh, cwd, locale: lang, envSnapshot, module });
         }
@@ -760,9 +777,11 @@ export class AgentHub {
     this.#detecting.add(detecting);
     const timeoutMs = this.#phone && kindOf(backend.id) === 'acp' ? PHONE_ACP_DETECT_TIMEOUT_MS : DETECT_TIMEOUT_MS;
     return withTimeout(detecting, timeoutMs, TIMED_OUT).then(result => {
-      if (result !== TIMED_OUT) return result;
+      if (result !== TIMED_OUT) return backend.id === 'acp:pi'
+        ? piDetection(this.#piComponents(module, host.cwd), result)
+        : result;
       const located = this.#locateForBackend(backend.id, module, envSnapshot);
-      return {
+      const detection = {
         installed: false,
         status: 'broken',
         hint: 'detection timed out',
@@ -780,6 +799,7 @@ export class AgentHub {
           offPath: false,
         } : {}),
       };
+      return backend.id === 'acp:pi' ? piDetection(this.#piComponents(module, host.cwd), detection) : detection;
     });
   }
 
@@ -871,7 +891,8 @@ export class AgentHub {
   }
 
   #installedOnDisk(id) {
-    if (id === 'claude' || id === 'codex' || id === 'acp:agy' || id === 'acp:pi') return this.#login.installed(id);
+    if (id === 'acp:pi') return piCommandsFound(this.#piComponents(this.#vendor));
+    if (id === 'claude' || id === 'codex' || id === 'acp:agy') return this.#login.installed(id);
     const command = this.#cliPaths.getSync(id) ?? this.#specs.get(id)?.command;
     if (!command) return false;
     const env = this.#cliEnv.cachedEnv();
@@ -1136,9 +1157,14 @@ export class AgentHub {
   }
 
   async #installBackend(backend, module, job) {
-    const envSnapshot = await this.#cliEnv.resolve().catch(() => undefined);
+    const pi = backend.id === 'acp:pi';
+    // The user may have installed one component since the last scan. Decide
+    // what to install from a fresh host-environment and filesystem inventory.
+    if (pi) module.invalidateScanCache?.();
+    const envSnapshot = await this.#cliEnv.resolve({ refresh: pi }).catch(() => undefined);
     const result = await installAgent(backend.id, module, this.#dataRoot, {
-      env: envSnapshot?.env,
+      env: envSnapshot?.env ?? this.#cliEnv.cachedEnv(),
+      ...(pi ? { piComponents: this.#piComponents(module, process.cwd()) } : {}),
       signal: this.#stopInstall.signal,
       installTimeoutMs: this.#installTimeoutMs,
       verify: async () => {

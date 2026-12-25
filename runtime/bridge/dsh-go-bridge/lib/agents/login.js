@@ -9,13 +9,14 @@
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { accessSync, closeSync, constants, existsSync, openSync, readSync, realpathSync, statSync } from 'node:fs';
-import { basename, dirname, isAbsolute, join, normalize, sep } from 'node:path';
+import { dirname, isAbsolute, join, normalize, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { stripVTControlCharacters } from 'node:util';
 import { bundledClaude } from './claude-sdk.js';
 import { injectNodeDir, pathKeyOf, splitPathEnv } from './cli-env.js';
 import { AgentError } from './errors.js';
 import { cleanAgentDiagnostic } from './diagnostics.js';
+import { locatePiCli } from './pi-components.js';
 
 const DEVICE_URL = 'https://auth.openai.com/codex/device';
 const LOGIN_TIMEOUT_MS = 15 * 60_000; // how long Codex 0.177.4's device code lives
@@ -137,7 +138,7 @@ function launchableFromFile(file, shimEntry) {
 }
 
 /** A CLI's executable; npm's Windows shim runs through its JS entry, never a shell. */
-function hostCommand(name, label, shimEntry, { overridePath, env, locateExecutable } = {}) {
+function hostCommand(name, label, shimEntry, { overridePath, env, locateExecutable, accept = () => true } = {}) {
   const isWin = process.platform === 'win32';
   if (overridePath) {
     const candidates = isWin && !/\.(?:exe|cmd|bat|ps1|[cm]?js)$/i.test(overridePath)
@@ -145,7 +146,7 @@ function hostCommand(name, label, shimEntry, { overridePath, env, locateExecutab
       : [overridePath];
     for (const file of candidates) {
       const resolved = launchableFromFile(file, shimEntry);
-      if (resolved) return resolved;
+      if (resolved && accept(file, resolved)) return resolved;
     }
     throw new AgentError('not-installed', `configured ${label} executable was not found: ${overridePath}`);
   }
@@ -157,7 +158,7 @@ function hostCommand(name, label, shimEntry, { overridePath, env, locateExecutab
       for (const candidate of [found?.shimTarget, found?.executablePath]) {
         if (!candidate) continue;
         const resolved = launchableFromFile(candidate, shimEntry);
-        if (resolved) return resolved;
+        if (resolved && accept(candidate, resolved)) return resolved;
       }
     } catch { /* fall through to manual PATH scan */ }
   }
@@ -166,7 +167,7 @@ function hostCommand(name, label, shimEntry, { overridePath, env, locateExecutab
     if (isWin && /(?:^|[\\/])microsoft[\\/]windowsapps(?:[\\/]|$)/i.test(directory)) continue;
     for (const file of names.map(each => join(directory, each))) {
       const resolved = launchableFromFile(file, shimEntry);
-      if (resolved) return resolved;
+      if (resolved && accept(file, resolved)) return resolved;
     }
   }
   throw new AgentError('not-installed', `install ${label} on this host before signing in`);
@@ -178,20 +179,39 @@ function commandOf(backend, bundledClaude, options = {}) {
   if (backend === 'acp:agy') return hostCommand('agy', 'agy', undefined, options);
   if (backend === 'acp:pi') {
     const piShim = ['node_modules', '@earendil-works', 'pi-coding-agent', 'dist', 'bundle', 'cli.js'];
-    if (options.overridePath) {
-      const base = basename(options.overridePath).toLowerCase();
-      // `acp:pi` runs `pi-acp`, while host login drives `pi`: check sibling `pi` beside `pi-acp` first, then auto-discover `pi`.
-      if (/^pi-acp(?:\.(?:exe|cmd|bat|ps1|[cm]?js))?$/.test(base)) {
-        const dir = dirname(options.overridePath);
-        const siblingNames = process.platform === 'win32' ? ['pi.exe', 'pi.cmd', 'pi.bat'] : ['pi'];
-        for (const name of siblingNames) {
-          const resolved = launchableFromFile(join(dir, name), piShim);
-          if (resolved) return resolved;
-        }
-        return hostCommand('pi', 'pi', piShim, { ...options, overridePath: undefined });
+    // An ACP executable override names the adapter, whatever its basename.
+    // Never run that adapter (or another shim of it) as the login CLI.
+    const adapter = options.overridePath;
+    const adapterEntry = adapter ? launchableFromFile(adapter)?.at(-1) : undefined;
+    const key = file => {
+      if (!file) return undefined;
+      let value;
+      try { value = realpathSync(file); } catch { value = normalize(file); }
+      return process.platform === 'win32' ? value.toLowerCase() : value;
+    };
+    const adapterKeys = new Set([key(adapter), key(adapterEntry)].filter(Boolean));
+    const accept = (file, argv) => !adapterKeys.has(key(file)) && !adapterKeys.has(key(argv.at(-1)));
+    const base = locatePiCli({ locateExecutable: options.locateExecutable, discoverExecutables: options.discoverExecutables }, { env: options.env });
+    // Sign in to the same explicitly selected CLI as pi-acp, not another pi
+    // silently picked from PATH. Without a setting, prefer the runnable CLI.
+    if (base.cli) {
+      const resolved = launchableFromFile(base.cli.shimTarget ?? base.cli.executablePath, piShim);
+      if (resolved && accept(base.cli.executablePath, resolved)) return resolved;
+      if (resolved) throw new AgentError('not-installed', 'the configured ACP adapter is not a separate Pi CLI');
+    }
+    if (base.configured) throw new AgentError('not-installed', base.cliProblem ?? 'configured Pi CLI cannot be used for login');
+    // Login alone may use a sibling outside PATH; the backend cannot claim
+    // ready until pi-acp can reach its base command independently.
+    if (adapter) {
+      const dir = dirname(adapter);
+      const names = process.platform === 'win32' ? ['pi.cmd', 'pi.exe', 'pi.bat'] : ['pi'];
+      for (const name of names) {
+        const file = join(dir, name);
+        const resolved = launchableFromFile(file, piShim);
+        if (resolved && accept(file, resolved)) return resolved;
       }
     }
-    return hostCommand('pi', 'pi', piShim, options);
+    return hostCommand('pi', 'pi', piShim, { ...options, overridePath: undefined, accept });
   }
   try {
     return hostCommand('claude', 'Claude Code', ['node_modules', '@anthropic-ai', 'claude-code', 'cli.js'], options);
@@ -345,22 +365,25 @@ export class AgentLogin {
   #resolveOverride;
   #resolveEnv;
   #locateExecutable;
+  #discoverExecutables;
   #stop = new AbortController();
 
-  constructor({ onComplete, bundledClaude, resolveOverride, resolveEnv, locateExecutable } = {}) {
+  constructor({ onComplete, bundledClaude, resolveOverride, resolveEnv, locateExecutable, discoverExecutables } = {}) {
     this.#onComplete = onComplete;
     this.#bundledClaude = bundledClaude;
     this.#resolveOverride = resolveOverride;
     this.#resolveEnv = resolveEnv;
     this.#locateExecutable = locateExecutable;
+    this.#discoverExecutables = discoverExecutables;
   }
 
   #options(backend) {
-    const env = this.#resolveEnv?.();
+    const env = this.#resolveEnv?.(backend);
     return {
       overridePath: this.#resolveOverride?.(backend),
       env,
       locateExecutable: this.#locateExecutable?.(),
+      discoverExecutables: this.#discoverExecutables?.(),
     };
   }
 

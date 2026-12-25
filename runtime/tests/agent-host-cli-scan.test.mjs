@@ -120,6 +120,7 @@ test('readWindowsRegistryEnvironment merges HKCU + HKLM PATH with priority expan
     '    CUSTOM_TOOLS    REG_EXPAND_SZ    %USERPROFILE%\\DevTools',
     '    PNPM_HOME    REG_SZ    C:\\Users\\demo\\AppData\\Local\\pnpm',
     '    FNM_DIR    REG_SZ    C:\\Users\\demo\\fnm-root',
+    '    PI_ACP_PI_COMMAND    REG_EXPAND_SZ    %USERPROFILE%\\DevTools\\pi.exe',
   ].join('\r\n');
   const systemOut = [
     '',
@@ -141,6 +142,7 @@ test('readWindowsRegistryEnvironment merges HKCU + HKLM PATH with priority expan
   assert.deepEqual(reg.systemEntries, ['C:\\Windows\\System32', 'C:\\Program Files\\nodejs']);
   assert.deepEqual(reg.fnmDirs, ['C:\\Users\\demo\\fnm-root\\aliases\\default\\installation']);
   assert.equal(reg.extraVars.PNPM_HOME, 'C:\\Users\\demo\\AppData\\Local\\pnpm');
+  assert.equal(reg.extraVars.PI_ACP_PI_COMMAND, 'C:\\Users\\demo\\DevTools\\pi.exe');
 
   const resolved = await resolveCliEnvironment({
     platform: 'win32',
@@ -158,6 +160,7 @@ test('readWindowsRegistryEnvironment merges HKCU + HKLM PATH with priority expan
   assert.ok(entries.includes('C:\\Users\\demo\\fnm-root\\aliases\\default\\installation'));
   assert.ok(entries.includes('C:\\Program Files\\nodejs'));
   assert.equal(entries.at(-1), 'C:\\App\\data\\node');
+  assert.equal(resolved.delta.PI_ACP_PI_COMMAND, 'C:\\Users\\demo\\DevTools\\pi.exe');
 });
 
 test('readPosixLoginShellEnv whitelists shell, falls back from -ilc to -lc, and strips MOTD banners', async () => {
@@ -593,6 +596,8 @@ test('agent-host and bridge lib/agents modules remain in sync', () => {
     'login.js',
     'session-settings.js',
     'package-install.js',
+    'agent-install.js',
+    'pi-components.js',
     'claude-sdk.js',
   ];
   for (const file of identical) {
