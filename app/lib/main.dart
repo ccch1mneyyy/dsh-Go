@@ -18,6 +18,7 @@ import 'launch/launch_state.dart';
 import 'links/page_links.dart' show registerPageLink, tavernPageLink;
 import 'runtime/local_paths.dart';
 import 'state/agent_backend_state.dart' show AgentBackendChoiceController;
+import 'state/hive_room_cache.dart';
 import 'state/hosts_state.dart' show HostRef;
 import 'state/locale_state.dart';
 import 'ui/common/third_party_licenses.dart';
@@ -57,7 +58,11 @@ Future<void> _startApp([List<String> args = const []]) async {
     // No system bars to colour; the window is set up (frameless, remembered place, tray) first.
     await DesktopWindow.instance.init(startMinimized: args.contains('--minimized'));
     final container = ProviderContainer(
-      overrides: [...thisComputerOverrides(), windowControlsProvider.overrideWithValue(DesktopWindow.instance)],
+      overrides: [
+        ...thisComputerOverrides(),
+        windowControlsProvider.overrideWithValue(DesktopWindow.instance),
+        diskHiveRoomCache,
+      ],
     );
     DesktopWindow.instance.onBeforeQuit = () => container.exists(thisComputerProvider)
         ? (container.read(thisComputerProvider.notifier) as LocalComputerController).stopForQuit()
@@ -66,7 +71,7 @@ Future<void> _startApp([List<String> args = const []]) async {
   } else {
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     SystemChrome.setSystemUIOverlayStyle(dshSystemOverlay(PlatformDispatcher.instance.platformBrightness));
-    runApp(const ProviderScope(child: DshApp()));
+    runApp(ProviderScope(overrides: [diskHiveRoomCache], child: const DshApp()));
   }
   _scheduleDeferredWarmup();
 }

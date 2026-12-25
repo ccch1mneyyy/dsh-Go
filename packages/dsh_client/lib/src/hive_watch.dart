@@ -211,7 +211,21 @@ class _NeighbourWatch {
 /// Follows one Host's agents, what they say to each other and their rooms
 /// (`lib/agents/rooms.js`), over a channel of its own, and speaks in the rooms.
 class HiveWatch {
-  HiveWatch(this._channel);
+  HiveWatch(this._channel, {HiveRoomCache? cache}) : _cache = cache;
+
+  final HiveRoomCache? _cache;
+  Timer? _save;
+  String? get preferredRoom {
+    final selection = _cache?.selected;
+    return selection?.$1 == _host ? selection?.$2 : null;
+  }
+
+  void selectRoom(String id) {
+    final node = _host;
+    if (_closed || node == null || _cache == null || preferredRoom == id) return;
+    unawaited(_cache.select(node, id));
+    _tell();
+  }
 
   final AgentChannel _channel;
   final _changes = StreamController<HiveHostView>.broadcast();
@@ -276,6 +290,9 @@ class HiveWatch {
       _syncNeighbours();
       return true; // what was followed goes on by itself
     }
+    if (_save != null) _flush();
+    _rooms.clear();
+    _here = const {};
     for (final feed in _feeds.values) {
       feed.close();
     }
@@ -287,6 +304,31 @@ class HiveWatch {
     _deletedRooms.clear();
     _talk = [];
     _host = host;
+    final pending = <String>{};
+    JsonMap? saved;
+    var ready = _cache == null;
+    void followPending() {
+      if (!ready || _closed || _host != host) return;
+      void follow(String id) => _followRoom(id, saved?.remove(id));
+      if (preferredRoom case final id? when pending.remove(id)) follow(id);
+      pending.forEach(follow);
+      pending.clear();
+      _tell();
+    }
+
+    if (_cache case final cache?) {
+      unawaited(() async {
+        try {
+          // Never let a stalled disk hold up the live room feeds.
+          final result = await (cache.read(host), cache.loadSelection()).wait.timeout(const Duration(milliseconds: 250));
+          saved = result.$1;
+        } on Object {
+          saved = null;
+        }
+        ready = true;
+        followPending();
+      }());
+    }
     final previous = _supported;
     final supported = _supported = Completer<bool>();
     if (previous != null && !previous.isCompleted) previous.complete(supported.future);
@@ -301,10 +343,11 @@ class HiveWatch {
             if (body['deleted'] == true) {
               _dropRoom(room);
             } else if (!_deletedRooms.contains(room)) {
-              _followRoom(room);
+              pending.add(room);
             }
           }
         }
+        followPending();
       },
       onGone: () {
         if (!supported.isCompleted) supported.complete(false);
@@ -418,27 +461,59 @@ class HiveWatch {
     _deletedRooms.add(id);
     _feeds.remove('t/$id')?.close();
     _rooms.remove(id);
+    _dirty();
   }
 
-  void _follow(String name, void Function(List<FeedEntry>, FeedChange) take, {required void Function() onGone}) {
-    _feeds[name] = _channel._feeds.node.subscribe('$_host/$name', (entries, change) {
-      take(entries, change);
-      _tell();
-    }, onGone: onGone);
+  void _follow(
+    String name,
+    void Function(List<FeedEntry>, FeedChange) take, {
+    required void Function() onGone,
+    FeedPosition from = const FeedPosition(),
+  }) {
+    _feeds[name] = _channel._feeds.node.subscribe(
+      '$_host/$name',
+      (entries, change) {
+        take(entries, change);
+        _tell();
+      },
+      from: from,
+      onGone: onGone,
+    );
   }
 
-  void _followRoom(String id) {
+  void _followRoom(String id, [Object? saved]) {
     if (_feeds.containsKey('t/$id') || _deletedRooms.contains(id)) return;
-    final log = _rooms.putIfAbsent(id, RoomLog.new);
-    _follow('t/$id', (entries, _) {
-      // A record is known by its id: reading the feed again brings nothing twice.
-      for (final entry in entries) {
-        if (RoomRecord.fromJson(entry.body, host: () => asString(_here['id'])) case final record?) {
-          log.know(record);
-          if (record.deleted) _dropRoom(id);
+    final restored = _restoreRoom(saved, () => asString(_here['id']));
+    var log = _rooms[id] = restored?.log ?? RoomLog();
+    var after = restored?.from.after ?? 0;
+    _follow(
+      't/$id',
+      (entries, change) {
+        // An unmarked cursor can survive a rewind with the same epoch.
+        if (!change.reset && change.head != null && change.head! < after) {
+          _feeds.remove('t/$id')?.close();
+          _dirty();
+          return _followRoom(id);
         }
-      }
-    }, onGone: () {});
+        after = 0;
+        if (change.reset) log = _rooms[id] = RoomLog();
+        if (change.reset || entries.isNotEmpty) _dirty();
+        // A record is known by its id: reading the feed again brings nothing twice.
+        for (final entry in entries) {
+          if (RoomRecord.fromJson(entry.body, host: () => asString(_here['id'])) case final record?) {
+            log.know(record);
+            if (record.deleted) return _dropRoom(id);
+          }
+        }
+      },
+      from: restored?.from ?? const FeedPosition(),
+      onGone: () {
+        _feeds.remove('t/$id');
+        _rooms.remove(id);
+        _dirty();
+        _tell();
+      },
+    );
   }
 
   static HiveAsk? _askOf(Object? json) {
@@ -862,6 +937,7 @@ class HiveWatch {
   }
 
   Future<void> dispose() async {
+    if (_save != null) _flush();
     _closed = true;
     _again?.cancel();
     _again = null;

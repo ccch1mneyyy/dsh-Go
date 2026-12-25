@@ -20,6 +20,7 @@ import 'agent_settings_state.dart';
 import 'computer_introductions.dart' show ComputerIntroducer, computerIntroducerProvider;
 import 'computers_state.dart';
 import 'connection_state.dart';
+import 'hive_room_cache.dart';
 import 'hosts_state.dart';
 import 'settings_state.dart';
 import 'unified_hosts.dart';
@@ -37,7 +38,10 @@ final _passed = RegExp(r'^[^/]+/(hive$|talk$|t/|to/)');
 /// A Host's hive, followed while something shows it. The stream starts with an
 /// empty view: the device is there before its agents are known.
 final hiveWatchProvider = Provider.autoDispose.family<HiveWatch, DshClient>((ref, client) {
-  final watch = HiveWatch(client.openAgentChannel(node: ref.watch(_hiveNodeProvider)));
+  final watch = HiveWatch(
+    client.openAgentChannel(node: ref.watch(_hiveNodeProvider)),
+    cache: ref.watch(hiveRoomCacheProvider),
+  );
   ref.onDispose(() => unawaited(watch.dispose()));
   return watch;
 });
@@ -987,6 +991,8 @@ class HiveModel {
       });
     }
     rooms.sort((a, b) => b.last - a.last);
+    final preferred = rooms.indexWhere((room) => room.source.watch?.preferredRoom == room.id);
+    if (preferred > 0) rooms.insert(0, rooms.removeAt(preferred));
     events
       ..removeWhere(
         (event) =>

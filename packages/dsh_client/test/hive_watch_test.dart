@@ -17,14 +17,27 @@ class _Socket extends StreamView<dynamic> implements WebSocket {
   final _Host host;
   final StreamController<dynamic> incoming;
   HiveLink? link;
+  final roomChannels = <int>{};
 
   void send(Object? message) {
+    if (message case ['data', final int ch, final List<Object?> rows, ...] when roomChannels.contains(ch)) {
+      host.received += rows.length;
+    }
     if (!incoming.isClosed) incoming.add(jsonEncode(message));
   }
 
   @override
   void add(dynamic data) {
     final message = jsonDecode(data as String);
+    if (message case [
+      'open',
+      final int ch,
+      final String feed,
+      final Map<String, Object?> from,
+    ] when feed.contains('/t/')) {
+      roomChannels.add(ch);
+      host.opens[feed] = from;
+    }
     if (message is List<Object?>) return link!.receive(message);
     final request = message as Map<String, Object?>;
     void answer(Object? result) => send({'id': request['id'], 'ok': true, 'result': result});
@@ -47,7 +60,31 @@ class _Socket extends StreamView<dynamic> implements WebSocket {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
+class _Cache implements HiveRoomCache {
+  Map<String, Object?>? snapshot;
+  @override
+  (String, String)? selected;
+  @override
+  Future<Map<String, Object?>?> read(String node) async => snapshot == null ? null : {...snapshot!};
+  @override
+  Future<void> write(String node, Map<String, Object?> data) async => snapshot = data;
+  @override
+  Future<void> select(String node, String id) async => selected = (node, id);
+  @override
+  Future<void> loadSelection() async {}
+}
+
+class _Unavailable extends _Cache {
+  _Unavailable(this.stalled);
+  final bool stalled;
+
+  @override
+  Future<void> loadSelection() => stalled ? Completer<void>().future : Future.error(StateError('disk'));
+}
+
 class _Host {
+  final opens = <String, Map<String, Object?>>{};
+  int received = 0;
   var node = HiveNode('host-1');
   final asked = <Map<String, Object?>>[];
   final replies = <Object?, Object?>{};
@@ -149,6 +186,83 @@ void main() {
     view = await until((view) => view.rooms['r1']!.all.length == 3);
     expect([for (final record in view.rooms['r1']!.all) ?record.say], ['on it', 'thanks']);
     expect(view.talk, isEmpty);
+  });
+
+  test('cold vs warm: selected feed first, only new records, live approvals and reset', () async {
+    final cache = _Cache();
+    Future<void> reopen() async {
+      await watch.dispose();
+      host.opens.clear();
+      host.received = 0;
+      watch = HiveWatch(AgentChannel(() async => host.socket = _Socket(host)), cache: cache);
+      expect(await watch.start(), isTrue);
+    }
+
+    host
+      ..here(false)
+      ..room('other')
+      ..room('chosen');
+    for (var n = 2; n <= 200; n++) {
+      host.record('chosen', n, {'say': 'line $n'});
+    }
+    await reopen();
+    await until((v) => v.rooms['chosen']?.all.length == 200 && v.rooms['other']?.all.length == 1);
+    expect(host.received, 201);
+    watch.selectRoom('chosen');
+    host.here(true, asks: [{'id': 'new', 'title': 'allow?'}]);
+    host.node.feed('t/chosen').append({'id': 'new', 'at': [201, 'pc'], 'say': 'unread'});
+    await reopen();
+    final view = await until((v) => v.rooms['chosen']?.all.length == 201);
+    expect(view.sessions.single.asks.single.id, 'new');
+    expect(view.rooms['chosen']!.all.last.say, 'unread');
+    expect(host.opens.keys.first, 'host-1/t/chosen');
+    expect(host.opens.values.first['after'], 200);
+    expect(host.opens.values.first['epoch'], host.node.feed('t/chosen').epoch);
+    expect(host.received, 1);
+
+    host.node.feed('t/chosen').restart(host.node.feed('t/chosen').epoch, 0);
+    host.record('chosen', 1, {'say': 'rewound'});
+    await reopen();
+    await until((v) => v.rooms['chosen']?.all.lastOrNull?.say == 'rewound');
+    expect(host.opens['host-1/t/chosen'], isEmpty);
+
+    host.node.feed('t/chosen').restart('replacement', 0);
+    host.record('chosen', 1, {'say': 'replacement'});
+    await reopen();
+    await until((v) => v.rooms['chosen']?.all.lastOrNull?.say == 'replacement');
+    expect(watch.view.rooms['chosen']!.all, hasLength(1));
+    host.node.append('hive', {'room': 'chosen', 'deleted': true});
+    await until((v) => v.deletedRooms.contains('chosen'));
+    await watch.dispose();
+    expect(cache.snapshot, isNot(contains('chosen')));
+  });
+
+  for (final stalled in [false, true]) {
+    test('a failed or stalled cache does not block rooms (stalled: $stalled)', () async {
+      await watch.dispose();
+      host
+        ..here(false)
+        ..room('r1');
+      watch = HiveWatch(AgentChannel(() async => host.socket = _Socket(host)), cache: _Unavailable(stalled));
+      await watch.start();
+      await until((v) => v.rooms['r1']?.all.length == 1);
+      expect(host.opens.values.single, isEmpty);
+    });
+  }
+
+  test('an incomplete checkpoint cannot advance the cursor', () async {
+    await watch.dispose();
+    host
+      ..here(false)
+      ..room('r1');
+    final cache = _Cache()
+      ..snapshot = {
+        'r1': {'epoch': host.node.feed('t/r1').epoch, 'after': 1, 'count': 1, 'records': []},
+      };
+    watch = HiveWatch(AgentChannel(() async => host.socket = _Socket(host)), cache: cache);
+    await watch.start();
+    await until((v) => v.rooms['r1']?.all.length == 1);
+    expect(host.opens.values.single, isEmpty);
   });
 
   test('live talk keeps the latest 500 across batches', () async {
