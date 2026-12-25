@@ -471,6 +471,8 @@ function createMockRemoteServer({
     }
 
     if (req.method === 'GET' && path.startsWith('/api/v1/routing/hosts/')) {
+      const target = devices.get(decodeURIComponent(path.split('/').at(-1)));
+      await target?.beforeRouting?.();
       return sendErr(res, 404, 'NOT_FOUND');
     }
 
@@ -1560,6 +1562,21 @@ test('multi-host concurrent Hive across Remote tunnels (A -> B & C simultaneousl
   assert.deepEqual((await request(targets)).result.nodes, []);
   replacement.down();
   const device = mock.state.devices.get(b.hostDeviceId);
+  const routing = Promise.withResolvers(), continueRouting = Promise.withResolvers();
+  device.beforeRouting = () => { routing.resolve(); return continueRouting.promise; };
+  const connecting = a.host.remote.connectHost(b.hostDeviceId);
+  await routing.promise;
+  try {
+    device.descriptorFailure = () => [404, 'DEVICE_NOT_FOUND'];
+    await a.host.remote.refreshHosts();
+  } finally {
+    delete device.beforeRouting;
+    continueRouting.resolve();
+    await connecting;
+  }
+  assert.deepEqual((await request(targets)).result.nodes, []);
+  assert.equal((await request(say, message)).error.code, 'HOST_OFFLINE');
+  assert.equal(sent.length, 1);
   const started = Promise.withResolvers(), resume = Promise.withResolvers();
   device.descriptorFailure = () => { started.resolve(); return resume.promise; };
   const refreshing = a.host.remote.refreshHosts();

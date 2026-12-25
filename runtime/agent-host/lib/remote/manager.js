@@ -893,10 +893,12 @@ export class RemoteManager extends EventEmitter {
     if (this.#closed || gen !== this.#authGen) return this.state();
     this.#hosts = detailed;
     // A refresh can observe a removal/key change before an existing tunnel goes down.
-    for (const id of this.#peerPool.connectedHostIds) {
-      const tunnel = this.#peerPool.get(id);
-      const host = detailed.find(h => h.id === tunnel.hostId);
-      if (!host || denied.has(id) || (host.identityKey && host.identityKey !== tunnel.hostIdentityKey)) this.#roomRevoked.add(tunnel);
+    for (const tunnel of this.#peerPool.roomCandidates()) {
+      const id = tunnel.hostId;
+      const host = detailed.find(h => h.id === id);
+      if (!host || denied.has(id) || (host.identityKey && tunnel.hostIdentityKey && host.identityKey !== tunnel.hostIdentityKey)) {
+        this.#roomRevoked.add(tunnel);
+      }
     }
     this.#changedSoon();
     return this.state();

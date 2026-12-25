@@ -706,6 +706,14 @@ export class ClientHivePool extends EventEmitter {
   #connecting = new Map(); // hostId -> { tunnel, promise, cancelled }
   #closed = false;
 
+  // A pending tunnel keeps its identity when promoted into the connected map.
+  *roomCandidates() {
+    yield* this.#tunnels.values();
+    for (const entry of this.#connecting.values()) {
+      if (!entry.cancelled) yield entry.tunnel;
+    }
+  }
+
   get connectedHostIds() {
     return [...this.#tunnels.keys()];
   }
