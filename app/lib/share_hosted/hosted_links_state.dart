@@ -64,7 +64,10 @@ enum HostedStorageError { read, save }
 enum HostedUndoResult { restored, sessionOnly, unavailable }
 
 class HostedStorageException implements Exception {
-  const HostedStorageException();
+  const HostedStorageException([this.kind = HostedStorageError.read, this.createdUnsaved = false]);
+
+  final HostedStorageError kind;
+  final bool createdUnsaved;
 }
 
 class HostedLinksState {
@@ -102,6 +105,7 @@ class HostedLinksController extends Notifier<HostedLinksState> {
   late Future<void> _ready;
   late bool _harmony;
   bool _canSave = false;
+  Future<void>? _plainReload;
   final _plainPersisted = <String>{};
 
   bool get isHarmonyOS => _harmony;
@@ -117,6 +121,7 @@ class HostedLinksController extends Notifier<HostedLinksState> {
   HostedLinksState build() {
     _harmony = ref.watch(operatingSystemProvider) == 'ohos';
     _canSave = false;
+    _plainReload = null;
     _plainPersisted.clear();
     ref.onDispose(() {
       for (final t in _timers.values) {
@@ -170,7 +175,7 @@ class HostedLinksController extends Notifier<HostedLinksState> {
   /// Opening the page or the next operation retries an unsuccessful read.
   Future<bool> ensureLoaded() async {
     await _ready;
-    if (!_harmony) return ref.mounted;
+    if (!_harmony) return ref.mounted && _canSave;
     if (!ref.mounted) return false;
     if (state.loaded) return true;
     return _local(() async => ref.mounted && (state.loaded || await _load()));
@@ -179,7 +184,17 @@ class HostedLinksController extends Notifier<HostedLinksState> {
   /// Also persists a session-only undo or a newly uploaded, unsaved link.
   Future<bool> retry() async {
     await _ready;
-    if (!_harmony) return false;
+    if (!ref.mounted) return false;
+    if (!_harmony) {
+      if (_canSave) return _savePlain();
+      final retry = _plainReload ??= _loadPlain();
+      try {
+        await retry;
+        return ref.mounted && _canSave;
+      } finally {
+        if (identical(_plainReload, retry)) _plainReload = null;
+      }
+    }
     return _local(() async {
       if (!ref.mounted) return false;
       return state.loaded ? _save(state.links) : _load();
@@ -210,16 +225,46 @@ class HostedLinksController extends Notifier<HostedLinksState> {
   /// Encrypts and uploads [file] (a `.dshgo` file's bytes), keeps the link and
   /// returns it. Throws [HostedShareException].
   Future<HostedLink> publish(Uint8List file, {required String title, HostedTtl ttl = HostedTtl.fallback}) async {
-    if (_harmony && !await ensureLoaded()) throw const HostedStorageException();
-    final link = await ref.read(hostedShareClientProvider).upload(file, ttl, title: title);
-    await add(link);
-    return link;
+    if (_harmony) {
+      if (!await ensureLoaded()) throw const HostedStorageException();
+      final link = await ref.read(hostedShareClientProvider).upload(file, ttl, title: title);
+      await add(link);
+      return link;
+    }
+    await _ready;
+    if (!ref.mounted || !_canSave) throw const HostedStorageException();
+    // Do not publish while the local collection is known to be unwritable.
+    // The server creates the revocation authority, so a preflight cannot make
+    // a later upload and its local write atomic.
+    if (!await _savePlain() || !ref.mounted) throw const HostedStorageException(HostedStorageError.save);
+    final client = ref.read(hostedShareClientProvider);
+    final link = await client.upload(file, ttl, title: title);
+    // A link awaiting its first durable save is not an actionable list row.
+    if (await _savePlain(staged: link)) return link;
+    // Never present a failed save as successful sharing. Try to undo the upload;
+    // if that also fails, retain the in-memory authority for explicit recovery.
+    var removed = false;
+    try {
+      await client.delete(link);
+      removed = true;
+    } catch (_) {
+      // The encrypted object may still exist. Do not claim it was removed.
+    }
+    if (ref.mounted) {
+      if (removed) {
+        // A local write can fail after reaching storage; discard that stale entry.
+        await _savePlain();
+      } else {
+        _put([link, ...state.links.where((old) => old.id != link.id)], error: HostedStorageError.save);
+      }
+    }
+    throw HostedStorageException(HostedStorageError.save, !removed);
   }
 
   Future<bool> add(HostedLink link) async {
     if (!_harmony) {
       await _ready;
-      if (!ref.mounted) return false;
+      if (!ref.mounted || !_canSave) return false;
       _put([
         link,
         for (final l in state.links)
@@ -328,13 +373,13 @@ class HostedLinksController extends Notifier<HostedLinksState> {
     });
   }
 
-  // Off HarmonyOS a failed save stays session-only, with no recovery to offer.
+  // Off HarmonyOS a refused read is unknown, not an empty collection.
   Future<void> _loadPlain() async {
     final List<HostedLink> saved;
     try {
       saved = await ref.read(hostedLinkStoreProvider).load();
     } catch (_) {
-      if (ref.mounted) state = state.copyWith(loaded: true);
+      if (ref.mounted) state = const HostedLinksState(storageError: HostedStorageError.read);
       return;
     }
     if (!ref.mounted) return;
@@ -352,21 +397,26 @@ class HostedLinksController extends Notifier<HostedLinksState> {
     }
   }
 
-  Future<bool> _savePlain() async {
-    // Never replace a collection this run could not read.
+  Future<bool> _savePlain({HostedLink? staged}) => _local(() async {
+    // Never replace a collection this run could not read, nor overtake
+    // another local write with a stale snapshot.
     if (!ref.mounted || !_canSave) return false;
-    final links = state.links;
+    List<HostedLink> includeStaged(List<HostedLink> current) =>
+        staged == null ? current : [staged, ...current.where((old) => old.id != staged.id)];
+    final links = includeStaged(state.links);
     try {
       await ref.read(hostedLinkStoreProvider).save(links);
+      if (!ref.mounted) return false;
       _plainPersisted
         ..clear()
         ..addAll(links.map((link) => link.id));
+      _put(includeStaged(state.links));
       return true;
     } catch (_) {
-      // The in-memory operation stands even when persistence fails.
+      if (ref.mounted) _put(state.links, error: HostedStorageError.save);
       return false;
     }
-  }
+  });
 
   void _markPlain(String id, bool deleting) =>
       _put([for (final l in state.links) l.id == id ? l.copyWith(deleting: deleting) : l]);

@@ -5,6 +5,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../l10n/l10n.dart';
 import '../../state/app_info.dart';
+import '../../state/android_features.dart' show operatingSystemProvider;
 import '../../state/onboarding_state.dart';
 import '../../state/settings_state.dart';
 import '../common/field_paste.dart';
@@ -103,7 +104,10 @@ class _ApiKeyPageState extends ConsumerState<ApiKeyPage> with FieldPaste<ApiKeyP
       setState(() => _saving = false);
       // Not saved again by itself after clearing: the field still has the key.
       if (await offerCredentialRecovery(context, ref, e) || !mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(context.l10n.shellSaveTryAgain)));
+      final storageFailed = ref.read(operatingSystemProvider) == 'android' && e is PlatformException;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(storageFailed ? context.l10n.commonSaveFailed : context.l10n.shellSaveTryAgain)),
+      );
       return;
     }
     if (!mounted) return;

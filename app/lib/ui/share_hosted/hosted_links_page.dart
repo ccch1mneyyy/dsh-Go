@@ -77,6 +77,11 @@ class _HostedLinksPageState extends ConsumerState<HostedLinksPage> {
 
   Future<void> _copy(BuildContext context, HostedLink link) async {
     if (link.isExpired(widget.clock())) return setState(() {});
+    final links = ref.read(hostedLinksProvider.notifier);
+    if (!links.isHarmonyOS && !links.isPersisted(link.id)) {
+      _toast(context, context.l10n.remoteHostedSaveFailed);
+      return;
+    }
     await Clipboard.setData(ClipboardData(text: link.url));
     if (context.mounted) showBriefNotice(context, context.l10n.remoteLinkCopied);
   }
@@ -144,7 +149,11 @@ class _HostedLinksPageState extends ConsumerState<HostedLinksPage> {
             padding: const EdgeInsets.fromLTRB(24, 16, 24, 8),
             child: Column(
               children: [
-                Text(state.loaded ? l10n.remoteHostedSaveFailed : l10n.remoteHostedLoadFailed),
+                Text(
+                  state.storageError == HostedStorageError.read
+                      ? l10n.remoteHostedLoadFailed
+                      : l10n.remoteHostedSaveFailed,
+                ),
                 TextButton(
                   onPressed: () => unawaited(ref.read(hostedLinksProvider.notifier).retry()),
                   child: Text(l10n.commonRetry),
@@ -154,7 +163,7 @@ class _HostedLinksPageState extends ConsumerState<HostedLinksPage> {
           ),
         if (!state.loaded && state.storageError == null)
           const QuietSpinner()
-        else if (state.loaded && links.isEmpty)
+        else if (state.loaded && links.isEmpty && state.storageError != HostedStorageError.read)
           EmptyView(
             icon: AppIcons.link,
             title: l10n.remoteHostedNoLinks,
