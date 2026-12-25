@@ -42,7 +42,11 @@ final hiveWatchProvider = Provider.autoDispose.family<HiveWatch, DshClient>((ref
     client.openAgentChannel(node: ref.watch(_hiveNodeProvider)),
     cache: ref.watch(hiveRoomCacheProvider),
   );
-  ref.onDispose(() => unawaited(watch.dispose()));
+  final watches = ref.read(activeHiveWatchesProvider)..add(watch);
+  ref.onDispose(() {
+    watches.remove(watch);
+    unawaited(watch.dispose());
+  });
   return watch;
 });
 
@@ -991,7 +995,10 @@ class HiveModel {
       });
     }
     rooms.sort((a, b) => b.last - a.last);
-    final preferred = rooms.indexWhere((room) => room.source.watch?.preferredRoom == room.id);
+    final preferred = rooms.indexWhere((room) => copies[room.id]!.any((copy) {
+      final source = copy.$1.source;
+      return source.direct && source.watch?.preferredRoom == room.id;
+    }));
     if (preferred > 0) rooms.insert(0, rooms.removeAt(preferred));
     events
       ..removeWhere(

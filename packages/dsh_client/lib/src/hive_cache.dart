@@ -38,7 +38,7 @@ extension _HiveSnapshots on HiveWatch {
     _save = null;
     final node = _host;
     if (node == null) return;
-    final snapshot = <String, Object?>{};
+    final snapshot = <String, Object?>{for (final id in _deletedRooms) id: null};
     for (final MapEntry(key: id, value: log) in _rooms.entries) {
       final position = _feeds['t/$id']?.position;
       if (position?.epoch == null || log.all.isEmpty) continue;

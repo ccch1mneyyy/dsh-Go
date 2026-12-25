@@ -64,9 +64,17 @@ Future<void> _startApp([List<String> args = const []]) async {
         diskHiveRoomCache,
       ],
     );
-    DesktopWindow.instance.onBeforeQuit = () => container.exists(thisComputerProvider)
-        ? (container.read(thisComputerProvider.notifier) as LocalComputerController).stopForQuit()
-        : container.read(localHostProvider).stop();
+    DesktopWindow.instance.onBeforeQuit = () async {
+      for (final watch in container.read(activeHiveWatchesProvider)) {
+        watch.flushCheckpoint();
+      }
+      await Future.wait([
+        DiskHiveRoomCache.drain(),
+        container.exists(thisComputerProvider)
+            ? (container.read(thisComputerProvider.notifier) as LocalComputerController).stopForQuit()
+            : container.read(localHostProvider).stop(),
+      ]);
+    };
     runApp(UncontrolledProviderScope(container: container, child: const DshApp()));
   } else {
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);

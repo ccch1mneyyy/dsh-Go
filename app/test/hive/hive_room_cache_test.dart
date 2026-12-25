@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:dsh_app/state/hive_room_cache.dart';
@@ -14,6 +15,23 @@ class _Selected extends HiveWatch {
 }
 
 void main() {
+  test('a later cache instance waits for earlier writes and merges incomplete checkpoints', () async {
+    final root = await Directory.systemTemp.createTemp();
+    addTearDown(() => root.delete(recursive: true));
+    final gate = Completer<Directory>();
+    final old = DiskHiveRoomCache('test', () => gate.future);
+    final current = DiskHiveRoomCache('test', () async => root);
+    unawaited(old.write('node', {'pending': 1, 'changed': 1, 'deleted': 1}));
+    unawaited(current.write('node', {'changed': 2, 'deleted': null}));
+    unawaited(current.select('node', 'changed'));
+    gate.complete(root);
+    await DiskHiveRoomCache.drain();
+    expect(await current.read('node'), {'pending': 1, 'changed': 2});
+    final restored = DiskHiveRoomCache('test', () async => root);
+    await restored.loadSelection();
+    expect(restored.selected, ('node', 'changed'));
+  });
+
   test('last selection leads the list without filtering events or approvals', () async {
     final sources = hiveSample(asking: true);
     final before = HiveModel.of(sources);
@@ -22,7 +40,14 @@ void main() {
     addTearDown(watch.dispose);
     final pc = sources.last;
     sources.last = HiveSource(host: pc.host, name: pc.name, phone: false, view: pc.view, watch: watch);
+    final holder = _Selected('none');
+    addTearDown(holder.dispose);
+    final copy = HiveHostView(id: 'copy', name: 'copy', agents: const [], sessions: const [],
+      rooms: {chosen: pc.view.rooms[chosen]!}, talk: const []);
+    sources.add(HiveSource(host: pc.host, name: pc.name, phone: false, view: pc.view, watch: watch));
+    sources[1] = HiveSource(host: pc.host, name: 'copy', phone: false, view: copy, watch: holder);
     final after = HiveModel.of(sources);
+    expect(after.rooms.first.source.watch, same(holder));
     expect(after.rooms.first.id, chosen);
     expect(after.events.map((e) => e.id), before.events.map((e) => e.id));
     expect(after.cells.values.expand((c) => c.asks), isNotEmpty);

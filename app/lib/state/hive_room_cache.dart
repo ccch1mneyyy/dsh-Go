@@ -11,6 +11,7 @@ import 'account_state.dart';
 import 'read_list_identity.dart';
 
 final hiveRoomCacheProvider = Provider<HiveRoomCache?>((ref) => null);
+final activeHiveWatchesProvider = Provider((ref) => <HiveWatch>{});
 
 final _scopeProvider = Provider<ReadListIdentity?>((ref) {
   final account = ref.watch(accountProvider);
@@ -36,7 +37,9 @@ class DiskHiveRoomCache implements HiveRoomCache {
 
   final String _scope;
   final Future<Directory> Function() _root;
-  Future<void> _writes = Future.value();
+  // Queue before resolving the directory: a new instance may resolve it first.
+  static Future<void> _writes = Future.value();
+  static Future<void> drain() => _writes;
 
   Future<File> _file(String? node) async {
     final key = ReadListIdentity.of([_scope, node]).digest;
@@ -64,14 +67,28 @@ class DiskHiveRoomCache implements HiveRoomCache {
   Future<void> _write(String? node, Map<String, Object?> data) => _writes = _writes.then((_) async {
     try {
       final file = await _file(node);
-      await _store(file, data);
+      await _store(file, data, merge: node != null);
     } on Object {
       // Cache storage is optional; keep the previous complete checkpoint.
     }
   });
 
   // Keep the write queue (a Future) out of the isolate closure.
-  static Future<void> _store(File file, Map<String, Object?> data) => Isolate.run(() => _replace(file, data));
+  static Future<void> _store(File file, Map<String, Object?> data, {required bool merge}) => Isolate.run(() async {
+    // A partial checkpoint must not erase rooms whose first frame is still pending.
+    if (merge) {
+      Map<String, Object?>? previous;
+      try {
+        previous = await _decode(file);
+      } on FileSystemException {
+        if (await file.exists()) rethrow;
+      } on FormatException {
+        // Replace a malformed checkpoint.
+      }
+      data = {...?previous, ...data}..removeWhere((_, value) => value == null);
+    }
+    await _replace(file, data);
+  });
 
   static Future<void> _replace(File file, Map<String, Object?> data) async {
     final bytes = utf8.encode(jsonEncode(data));

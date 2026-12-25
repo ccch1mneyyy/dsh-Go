@@ -220,9 +220,10 @@ class HiveWatch {
     return selection?.$1 == _host ? selection?.$2 : null;
   }
 
-  void selectRoom(String id) {
+  void selectRoom(String id, {HiveHostView? from}) {
     final node = _host;
     if (_closed || node == null || _cache == null || preferredRoom == id) return;
+    if (!_rooms.containsKey(id) || (from != null && !identical(from.rooms[id], _rooms[id]))) return;
     unawaited(_cache.select(node, id));
     _tell();
   }
@@ -320,7 +321,10 @@ class HiveWatch {
       unawaited(() async {
         try {
           // Never let a stalled disk hold up the live room feeds.
-          final result = await (cache.read(host), cache.loadSelection()).wait.timeout(const Duration(milliseconds: 250));
+          final selection = cache.loadSelection().then((_) {
+            if (!_closed && _host == host && ready) _tell();
+          });
+          final result = await (cache.read(host), selection).wait.timeout(const Duration(milliseconds: 250));
           saved = result.$1;
         } on Object {
           saved = null;
@@ -934,6 +938,10 @@ class HiveWatch {
     await _channel.request('room-delete', {'room': room});
     _dropRoom(room);
     _tell();
+  }
+
+  void flushCheckpoint() {
+    if (_save != null) _flush();
   }
 
   Future<void> dispose() async {

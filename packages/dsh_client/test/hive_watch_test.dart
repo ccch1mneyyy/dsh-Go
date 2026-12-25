@@ -67,11 +67,22 @@ class _Cache implements HiveRoomCache {
   @override
   Future<Map<String, Object?>?> read(String node) async => snapshot == null ? null : {...snapshot!};
   @override
-  Future<void> write(String node, Map<String, Object?> data) async => snapshot = data;
+  Future<void> write(String node, Map<String, Object?> data) async {
+    snapshot = {...?snapshot, ...data}..removeWhere((_, value) => value == null);
+  }
   @override
   Future<void> select(String node, String id) async => selected = (node, id);
   @override
   Future<void> loadSelection() async {}
+}
+
+class _Late extends _Cache {
+  final ready = Completer<void>();
+  @override
+  Future<void> loadSelection() async {
+    await ready.future;
+    selected = ('host-1', 'r1');
+  }
 }
 
 class _Unavailable extends _Cache {
@@ -186,6 +197,22 @@ void main() {
     view = await until((view) => view.rooms['r1']!.all.length == 3);
     expect([for (final record in view.rooms['r1']!.all) ?record.say], ['on it', 'thanks']);
     expect(view.talk, isEmpty);
+  });
+
+  test('late selection publishes after live fallback and stale views cannot select', () async {
+    await watch.dispose();
+    final cache = _Late();
+    host..here(false)..room('r1');
+    watch = HiveWatch(AgentChannel(() async => host.socket = _Socket(host)), cache: cache);
+    await watch.start();
+    await until((v) => v.rooms['r1']?.all.length == 1);
+    watch.selectRoom('r1', from: HiveHostView.empty);
+    expect(cache.selected, isNull);
+    watch.flushCheckpoint();
+    expect(cache.snapshot, contains('r1'));
+    final changed = watch.changes.firstWhere((_) => watch.preferredRoom == 'r1');
+    cache.ready.complete();
+    await changed.timeout(const Duration(seconds: 2));
   });
 
   test('cold vs warm: selected feed first, only new records, live approvals and reset', () async {

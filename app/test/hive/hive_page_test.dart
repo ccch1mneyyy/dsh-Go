@@ -55,6 +55,10 @@ Finder joins(String name) => find.descendant(of: find.byKey(const ValueKey('new-
 
 /// What a room was opened with.
 class _Watch extends HiveWatch {
+  String? picked;
+  @override
+  void selectRoom(String id, {HiveHostView? from}) => picked = id;
+
   _Watch({HiveHostView? initial}) : super(AgentChannel(() => throw const DshClosedException('a test'))) {
     if (initial != null) view = initial;
   }
@@ -176,6 +180,22 @@ void main() {
     );
     await run(tester, 300);
   }
+
+  testWidgets('a hidden section cannot change the preferred room', (tester) async {
+    final sources = hiveSample();
+    final pc = sources.last, watch = _Watch();
+    addTearDown(watch.dispose);
+    sources.last = HiveSource(host: pc.host, name: pc.name, phone: false, view: pc.view, watch: watch);
+    final visible = ValueNotifier(false);
+    addTearDown(visible.dispose);
+    await open(tester, ValueListenableBuilder<bool>(valueListenable: visible,
+      builder: (_, enabled, _) => TickerMode(enabled: enabled, child: const RoomPage(room: 'r1')),
+    ), sources: sources);
+    expect(watch.picked, isNull);
+    visible.value = true;
+    await tester.pump();
+    expect(watch.picked, 'r1');
+  });
 
   testWidgets('a hive at rest draws nothing more', (tester) async {
     await open(tester, const HivePage(), quiet: true);
