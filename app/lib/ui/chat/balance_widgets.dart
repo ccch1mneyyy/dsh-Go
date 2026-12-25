@@ -406,33 +406,14 @@ class LowBalanceBanner extends ConsumerWidget {
                   onPressed: () {
                     final balance = ref.read(balanceProvider.notifier);
                     balance.dismissBanner();
-                    // Leave the optional action reachable with assistive navigation.
-                    final keepAction = MediaQuery.accessibleNavigationOf(context);
                     ScaffoldMessenger.maybeOf(context)?.showSnackBar(
                       SnackBar(
-                        duration: const Duration(milliseconds: 1500),
-                        persist: keepAction,
-                        showCloseIcon: keepAction,
-                        // A stock SnackBar puts its action and close icon in an
-                        // unbounded Row. Let long translated actions and large
-                        // text wrap inside the available width instead; the
-                        // native action still closes the bar and runs only once.
+                        // The content owns the timeout: accessibility can change
+                        // while the notice is queued or already on screen.
+                        persist: true,
+                        showCloseIcon: false,
                         padding: const EdgeInsetsDirectional.only(start: 16, end: 8),
-                        content: OverflowBar(
-                          alignment: MainAxisAlignment.spaceBetween,
-                          overflowAlignment: OverflowBarAlignment.end,
-                          spacing: 8,
-                          children: [
-                            Padding(
-                              padding: const EdgeInsets.symmetric(vertical: 12),
-                              child: Text(l10n.viewBalanceBannerHidden),
-                            ),
-                            SnackBarAction(
-                              label: l10n.viewBalanceTurnOff,
-                              onPressed: () => unawaited(balance.setThreshold(0)),
-                            ),
-                          ],
-                        ),
+                        content: _BalanceNotice(onTurnOff: () => unawaited(balance.setThreshold(0))),
                       ),
                     );
                   },
@@ -449,6 +430,71 @@ class LowBalanceBanner extends ConsumerWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+
+class _BalanceNotice extends StatefulWidget {
+  const _BalanceNotice({required this.onTurnOff});
+  final VoidCallback onTurnOff;
+
+  @override
+  State<_BalanceNotice> createState() => _BalanceNoticeState();
+}
+
+class _BalanceNoticeState extends State<_BalanceNotice> {
+  Timer? _timeout;
+  Animation<double>? _entrance;
+  bool _canTimeOut = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final animation = context.findAncestorWidgetOfExactType<SnackBar>()?.animation;
+    if (!identical(animation, _entrance)) {
+      _entrance?.removeStatusListener(_updateTimeout);
+      _entrance = animation?..addStatusListener(_updateTimeout);
+    }
+    _canTimeOut = !MediaQuery.accessibleNavigationOf(context) && (ModalRoute.isCurrentOf(context) ?? true);
+    _updateTimeout(_entrance?.status ?? AnimationStatus.dismissed);
+  }
+
+  void _updateTimeout(AnimationStatus status) {
+    if (!status.isCompleted || !_canTimeOut) {
+      _timeout?.cancel();
+      _timeout = null;
+      return;
+    }
+    _timeout ??= Timer(const Duration(milliseconds: 1500), () {
+      if (mounted) ScaffoldMessenger.of(context).hideCurrentSnackBar(reason: SnackBarClosedReason.timeout);
+    });
+  }
+
+  @override
+  void dispose() {
+    _timeout?.cancel();
+    _entrance?.removeStatusListener(_updateTimeout);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    return OverflowBar(
+      alignment: MainAxisAlignment.spaceBetween,
+      overflowAlignment: OverflowBarAlignment.end,
+      spacing: 8,
+      children: [
+        Padding(padding: const EdgeInsets.symmetric(vertical: 12), child: Text(l10n.viewBalanceBannerHidden)),
+        SnackBarAction(label: l10n.viewBalanceTurnOff, onPressed: widget.onTurnOff),
+        if (MediaQuery.accessibleNavigationOf(context))
+          IconButton(
+            tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
+            icon: const Icon(Icons.close),
+            onPressed: () => ScaffoldMessenger.of(context).hideCurrentSnackBar(reason: SnackBarClosedReason.dismiss),
+          ),
+      ],
     );
   }
 }
