@@ -77,6 +77,28 @@ async function startHeldAcp(t, wrapper = false) {
   return { hub, root, key, pids, open };
 }
 
+test('bundled Claude reports a missing saved session in either locale without swallowing SDK failures', async t => {
+  const { root, remove } = directory();
+  const sdk = join(root, 'claude-sdk', 'node_modules', '@anthropic-ai', 'claude-agent-sdk');
+  await fs.mkdir(sdk, { recursive: true });
+  writeFileSync(join(sdk, 'package.json'), JSON.stringify({ version: '1.0.0', type: 'module', main: 'index.js' }));
+  writeFileSync(join(sdk, 'index.js'), `export async function getSessionInfo(id) {
+    if (id === 'busy') throw new Error('connection reset');
+  }`);
+  const hub = new AgentHub({ dataRoot: root });
+  t.after(async () => { await hub.dispose(); await remove(); });
+  const resume = (sessionId, locale) => hub.start({ backendId: 'claude', locale, target: { kind: 'resume', sessionId, cwd: root } });
+  for (const locale of ['en', 'zh']) await assert.rejects(resume('gone', locale), { code: 'not-found' });
+  await assert.rejects(resume('busy', 'en'), error => error.message === 'connection reset' && error.code == null);
+});
+
+test('bundled ACP without load or resume support reports NOT_RESUMABLE', async t => {
+  const { hub, root, key } = await startHeldAcp(t);
+  await hub.close(key);
+  await assert.rejects(hub.start({ backendId: key.split('/')[0], target: { kind: 'resume', cwd: root, sessionId: 'held' } }),
+    { code: 'NOT_RESUMABLE' });
+});
+
 test('vendored agent-backends bundle matches byte for byte between agent-host and bridge', () => {
   const host = new URL('../agent-host/lib/vendor/agent-backends/', import.meta.url);
   const bridge = new URL('../bridge/dsh-go-bridge/lib/vendor/agent-backends/', import.meta.url);
