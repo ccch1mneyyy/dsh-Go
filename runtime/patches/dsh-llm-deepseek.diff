@@ -1,3 +1,4 @@
+# Bound heartbeat-only waits to the configured stream idle timeout; deepseek-stream-progress.test.mjs.
 # Preserve attachment error code, message and cause: 0.3 wraps missing local images as TRANSPORT; deepseek-attachment-error.test.mjs.
 # Recognize unnamed provider error frames: 0.3 loses their message behind an SSE type mismatch; deepseek-unnamed-error.test.mjs.
 # Publish observed usage before interruptions, with sparse/zero evidence and detached snapshots: 0.3 only yields final normalized totals; deepseek-refusal.test.mjs.
@@ -188,3 +189,47 @@
  				message: index + 1,
  				image: ++image
  			});
+
+--- a/node_modules/@deepseek-ai/dsh-llm-deepseek/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-llm-deepseek/lib/index.js
+@@ -1923,11 +1923,10 @@
+ /** Decode complete SSE frames without treating an unterminated tail as an event.
+ * @param body - provider response bytes.
+-* @param activity - pulse the idle watchdog for events and heartbeat comments.
++* @param activity - renew the pending demand only for a Messages event the translator handles.
+ * @returns JSON events, including message_stop; the translator owns completion.
+ */
+ async function* parseSse(body, activity) {
+-	const events = body.pipeThrough(new TextDecoderStream()).pipeThrough(new EventSourceParserStream({ onComment: activity }));
++	const events = body.pipeThrough(new TextDecoderStream()).pipeThrough(new EventSourceParserStream());
+ 	for await (const frame of events) {
+-		activity();
+ 		let raw;
+ 		try {
+@@ -1940,4 +1939,14 @@
+ 		if (typeof event.type !== "string" || frame.event !== void 0 && frame.event !== event.type) throw new LlmError("DeepSeek Messages SSE event type mismatch", "MALFORMED_RESPONSE");
+ 		if (event.type === "error") throw providerError(event, void 0);
++		// Comments, pings and unknown event types do not advance the requested message.
++		if (![
++			"message_start",
++			"content_block_start",
++			"content_block_delta",
++			"content_block_stop",
++			"message_delta",
++			"message_stop"
++		].includes(event.type)) continue;
++		activity();
+ 		yield event;
+ 	}
+@@ -2112,11 +2121,4 @@
+ 			continue;
+ 		}
+-		if (![
+-			"content_block_start",
+-			"content_block_delta",
+-			"content_block_stop",
+-			"message_delta",
+-			"message_stop"
+-		].includes(String(event.type))) continue;
+ 		if (!started) return malformed("event precedes message_start");
+ 		if (event.type === "content_block_start") {

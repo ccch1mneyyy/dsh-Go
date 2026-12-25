@@ -56,12 +56,11 @@
 +	return { messages, versions };
 +}
  /** Normalize retained image references before converting Messages content.
-@@ -1911,3 +1956,4 @@
+@@ -1911,2 +1956,3 @@
  */
 -async function* parseSse(body, activity) {
 +async function* parseSse(body, activity, auxiliary) {
 +	let onlyHeartbeats = true;
- 	const events = body.pipeThrough(new TextDecoderStream()).pipeThrough(new EventSourceParserStream({ onComment: activity }));
 @@ -1922,1 +1968,8 @@
  		const event = object(raw);
 +		const namedError = event.type === "error" && (frame.event === void 0 || frame.event === "error");
