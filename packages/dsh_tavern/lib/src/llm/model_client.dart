@@ -287,13 +287,14 @@ class TavernModelClient {
           !(cancellation is ModelRequestContext && cancellation.allowEmptyKey)) {
         throw const TavernModelException(TavernFailure.noKey, 'no_api_key');
       }
-      final payload = cancellation is ModelRequestContext && cancellation.preparedBody
-          ? body
-          : prepareModelRequestBody(config, body);
-      final encodedBody = jsonEncode(payload);
       final uri = cancellation is ModelRequestContext && cancellation.endpointOverride != null
           ? cancellation.endpointOverride!
           : endpoint(config);
+      final prepared = cancellation is ModelRequestContext && cancellation.preparedBody
+          ? body
+          : prepareModelRequestBody(config, body);
+      final payload = finalizeChatCompletionRequestBody(uri, prepared);
+      final encodedBody = jsonEncode(payload);
       for (var attempt = 0; ; attempt++) {
         try {
           await for (final delta in _generateAttempt(
@@ -857,8 +858,9 @@ TavernModelException _apiError(int status, String body, String? key, Iterable<St
   return TavernModelException(kind, 'HTTP $status: $detail');
 }
 
-/// Shared final wire normalization. SPreset applies its final request function
-/// after this step and passes a prepared ModelRequestContext to the transport.
+/// Shared pre-hook provider normalization. SPreset applies its final request
+/// function after this step and passes a prepared ModelRequestContext to the
+/// transport. The token-cap spelling is selected only after those overrides.
 Map<String, Object?> prepareModelRequestBody(TavernModelConfig config, Map<String, Object?> body) {
   final payload = <String, Object?>{...body, 'model': config.model};
   payload.putIfAbsent('stream', () => true);
@@ -869,4 +871,29 @@ Map<String, Object?> prepareModelRequestBody(TavernModelConfig config, Map<Strin
     _normalizeOpenAiBody(payload, keepReasoning: host == 'openrouter.ai' || host.endsWith('.openrouter.ai'));
   }
   return payload;
+}
+
+/// Serialize the legacy ST token limit for the actual official OpenAI Chat
+/// Completions endpoint, regardless of the model name. The API recommends
+/// max_completion_tokens for models that reject max_tokens; it includes
+/// visible and reasoning tokens:
+/// https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create
+///
+/// Do this after sampling overrides and FinalRequestProcessing so legacy
+/// presets, slash commands and helper scripts keep their internal vocabulary.
+/// Do not infer a vendor from a model ID: compatibility proxies and other
+/// providers can still require max_tokens. Explicit canonical values win.
+/// Never mutate the caller's body or retry a rejected generation.
+Map<String, Object?> finalizeChatCompletionRequestBody(Uri endpoint, Map<String, Object?> body) {
+  if (endpoint.scheme != 'https' ||
+      endpoint.host.toLowerCase() != 'api.openai.com' ||
+      endpoint.port != 443 ||
+      endpoint.path != '/v1/chat/completions' ||
+      !body.containsKey('max_tokens')) {
+    return body;
+  }
+  final wire = Map<String, Object?>.of(body);
+  final cap = wire.remove('max_tokens');
+  wire.putIfAbsent('max_completion_tokens', () => cap);
+  return wire;
 }
