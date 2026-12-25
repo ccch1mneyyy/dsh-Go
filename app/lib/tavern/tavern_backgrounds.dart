@@ -34,14 +34,15 @@ class TavernChatBackground extends Notifier<CustomWallpaper?> {
 
   final String chatId;
 
-  /// Set once a picture is chosen or removed: a late read never undoes it.
-  var _chosen = false;
+  late Future<void> _loaded;
+  Future<void> _writes = Future.value();
 
   static String keyFor(String chatId) => 'tavern.background.$chatId';
 
   @override
   CustomWallpaper? build() {
-    unawaited(_load());
+    _loaded = _load();
+    unawaited(_loaded);
     return null;
   }
 
@@ -52,34 +53,75 @@ class TavernChatBackground extends Notifier<CustomWallpaper?> {
       // Its file gone (the app's data cleared in part): none.
       if (stored != null && !File(stored.path).existsSync()) stored = null;
     } catch (_) {}
-    if (!_chosen && ref.mounted) state = stored;
+    if (ref.mounted) state = stored;
   }
 
-  /// The system picker; the pick shows at once and is kept. Null when it did, else why not
+  /// The system picker; display the choice only after the platform confirms its save.
   /// ([LaunchImportProblem.cancelled] included).
   Future<LaunchImportProblem?> choose() async {
-    final (picked, problem) = await ref.read(tavernBackgroundImportProvider).pick(previous: state);
-    if (picked == null) return problem ?? LaunchImportProblem.unreadable;
-    await _store(picked);
-    return null;
+    final keep = ref.keepAlive();
+    try {
+      final importer = ref.read(tavernBackgroundImportProvider);
+      await _loaded;
+      if (!ref.mounted) return LaunchImportProblem.cancelled;
+      final (picked, problem) = await importer.pick(previous: state);
+      if (picked == null) return problem ?? LaunchImportProblem.unreadable;
+      return await _store(picked) ? null : LaunchImportProblem.unreadable;
+    } finally {
+      keep.close();
+    }
   }
 
   /// Back to the page's own gradient; the picture's file goes.
   Future<void> remove() async {
-    final previous = state;
-    await _store(null);
-    if (previous != null) await WallpaperImport.removeFile(previous.path);
+    final keep = ref.keepAlive();
+    try {
+      await _loaded;
+      await _store(null);
+    } finally {
+      keep.close();
+    }
   }
 
-  Future<void> _store(CustomWallpaper? picture) async {
-    _chosen = true;
-    if (ref.mounted) state = picture;
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      picture == null
-          ? await prefs.remove(keyFor(chatId))
-          : await prefs.setString(keyFor(chatId), jsonEncode(picture.toJson()));
-    } catch (_) {}
+  Future<bool> _store(CustomWallpaper? picture) {
+    final write = _writes.then((_) async {
+      SharedPreferences? prefs;
+      CustomWallpaper? previous;
+      try {
+        prefs = await SharedPreferences.getInstance();
+        try {
+          previous = _read(prefs, chatId);
+        } catch (_) {}
+        final saved = picture == null
+            ? await prefs.remove(keyFor(chatId))
+            : await prefs.setString(keyFor(chatId), jsonEncode(picture.toJson()));
+        if (saved) {
+          if (ref.mounted) state = picture;
+          if (previous != null) await WallpaperImport.removeFiles(previous, kept: picture);
+          return true;
+        }
+      } catch (_) {}
+      // A refused write can still change the preferences cache. Only reclaim
+      // the new copy only when neither the old nor the reloaded entry points to it.
+      try {
+        if (prefs != null) {
+          await prefs.reload();
+          final persisted = _read(prefs, chatId);
+          if (picture != null) {
+            final retained = {...?previous?.files, ...?persisted?.files};
+            for (final path in picture.files.where((path) => !retained.contains(path))) {
+              await WallpaperImport.removeFile(path);
+            }
+          }
+        }
+      } catch (_) {
+        // Without a reliable read, keep both copies rather than delete a
+        // file that a persisted entry might still reference.
+      }
+      return false;
+    });
+    _writes = write.then<void>((_) {}, onError: (Object _) {});
+    return write;
   }
 
   static CustomWallpaper? _read(SharedPreferences prefs, String chatId) {
@@ -96,7 +138,8 @@ Future<void> forgetTavernBackground(String chatId) async {
   try {
     final prefs = await SharedPreferences.getInstance();
     final picture = TavernChatBackground._read(prefs, chatId);
-    await prefs.remove(TavernChatBackground.keyFor(chatId));
-    if (picture != null) await WallpaperImport.removeFile(picture.path);
+    final saved = await prefs.remove(TavernChatBackground.keyFor(chatId));
+    if (saved && picture != null) await WallpaperImport.removeFiles(picture);
+    if (!saved) await prefs.reload();
   } catch (_) {}
 }

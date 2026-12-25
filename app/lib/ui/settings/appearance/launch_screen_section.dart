@@ -49,6 +49,13 @@ class LaunchScreenSection extends ConsumerStatefulWidget {
 class _LaunchScreenSectionState extends ConsumerState<LaunchScreenSection> {
   bool _busy = false;
 
+  Future<void> _use(bool custom) async {
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final failed = context.l10n.chatImageSaveFailed;
+    final saved = await ref.read(customLaunchProvider.notifier).use(custom);
+    if (!saved && mounted) messenger?.showBriefNotice(failed);
+  }
+
   Future<void> _choose() async {
     if (_busy) return;
     final l10n = context.l10n;
@@ -69,7 +76,8 @@ class _LaunchScreenSectionState extends ConsumerState<LaunchScreenSection> {
       LaunchImportProblem.unavailable => l10n.launchUnavailable,
       LaunchImportProblem.tooLarge => l10n.launchTooLarge,
       LaunchImportProblem.overLimit => l10n.launchOverLimit,
-      LaunchImportProblem.unsupported => l10n.launchUnsupported,
+      LaunchImportProblem.unsupported =>
+        ref.read(launchImportProvider).videos ? l10n.launchUnsupported : l10n.wallpaperUnsupported,
       LaunchImportProblem.unreadable => l10n.launchUnreadable,
     };
     if (text != null) messenger?.showBriefNotice(text);
@@ -88,11 +96,11 @@ class _LaunchScreenSectionState extends ConsumerState<LaunchScreenSection> {
         LaunchScreenPicker(
           custom: custom,
           busy: _busy,
-          onDefault: () => unawaited(notifier.use(false)),
+          onDefault: () => unawaited(_use(false)),
           onCustom: custom == null
               ? () => unawaited(_choose())
               : !custom.on
-              ? () => unawaited(notifier.use(true))
+              ? () => unawaited(_use(true))
               : custom.fit == LaunchFit.fill
               ? () => unawaited(showLaunchEditor(context, custom))
               : () {},
@@ -131,7 +139,10 @@ class _LaunchScreenSectionState extends ConsumerState<LaunchScreenSection> {
                   value: custom.sound,
                   onChanged: (v) => unawaited(notifier.setSound(v)),
                 ),
-              SettingsTile(title: l10n.launchReplace, onTap: _busy ? null : () => unawaited(_choose())),
+              SettingsTile(
+                title: ref.watch(launchImportProvider).videos ? l10n.launchReplace : l10n.wallpaperReplace,
+                onTap: _busy ? null : () => unawaited(_choose()),
+              ),
             ],
           ),
         ),

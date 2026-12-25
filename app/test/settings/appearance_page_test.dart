@@ -7,6 +7,7 @@
 // The goldens show the whole page, tile styles, launcher icons and launch screen included.
 
 import 'package:dsh_app/app.dart';
+import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/app_icon_state.dart';
 import 'package:dsh_app/state/appearance_state.dart';
 import 'package:dsh_app/state/settings_state.dart';
@@ -55,6 +56,8 @@ class _Launcher extends LauncherIconChannel {
 const _wallpaperBlue = Color(0xFF3F6FB5);
 
 List<Override> _overrides({Color? wallpaper, AppSettings settings = const AppSettings(loaded: true)}) => [
+  // The existing phone golden is Android even on a Linux CI runner.
+  operatingSystemProvider.overrideWithValue('android'),
   settingsProvider.overrideWith(() => FakeSettings(settings)),
   dynamicColorChannelProvider.overrideWithValue(_Wallpaper(wallpaper)),
 ];

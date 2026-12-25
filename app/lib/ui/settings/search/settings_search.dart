@@ -204,12 +204,19 @@ class SettingsSearchIndex {
     bool desktop = false,
   }) {
     final harmony = !desktop && !androidFeatures && !ios;
+    final host = switch ((desktop, ios, harmony)) {
+      (true, _, _) => SettingsHost.desktop,
+      (_, true, _) => SettingsHost.ios,
+      (_, _, true) => SettingsHost.harmony,
+      _ => SettingsHost.android,
+    };
     final catalogs = <L10n>[
       if (active != null && active.localeName != zh.localeName && active.localeName != en.localeName) active,
       zh,
       en,
     ];
     for (final spot in spots) {
+      if (!spot.availableOn(host)) continue;
       if (desktop && _hiddenOnDesktop(spot)) continue;
       if (!desktop && !androidFeatures && SettingsIndex.androidOnly(spot) && !(ios && spot.iosToo)) continue;
       if ((desktop || androidFeatures || ios) && spot.ohosOnly) continue;

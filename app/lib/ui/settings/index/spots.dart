@@ -189,6 +189,23 @@ class SettingsPageMeta {
   );
 }
 
+/// Host families relevant to settings exposed through native platform handlers.
+enum SettingsHost {
+  android,
+  harmony,
+  ios,
+  desktop,
+  other;
+
+  static SettingsHost fromOS(String os) => switch (os) {
+    'android' => android,
+    'ohos' => harmony,
+    'ios' => ios,
+    'windows' || 'macos' || 'linux' => desktop,
+    _ => other,
+  };
+}
+
 /// One row (or one section of a page) a person may look for.
 class SettingSpot {
   const SettingSpot(
@@ -209,6 +226,7 @@ class SettingSpot {
     this.ohosOnly = false,
     this.iosToo = false,
     this.iosLacks = false,
+    this.hosts,
   });
 
   /// Stable, unique: `phone-confirm`, `page:phone`.
@@ -257,9 +275,14 @@ class SettingSpot {
   /// One of [androidOnly]'s that iOS has as well: only HarmonyOS goes without.
   final bool iosToo;
 
-  /// What Android and HarmonyOS have and iOS doesn't (a picture shortcut, the
+  /// What Android and HarmonyOS have and iOS doesn't (the
   /// refresh rate, the rescue profile).
   final bool iosLacks;
+
+  /// Explicit native hosts for rows that require a platform handler.
+  final Set<SettingsHost>? hosts;
+
+  bool availableOn(SettingsHost host) => hosts?.contains(host) ?? true;
 
   bool get isEntry => opens != null;
 }
@@ -910,7 +933,7 @@ abstract final class Spots {
     page: SettingsPageId.appearance,
     title: (l) => l.iconShortcutRow,
     keywords: (l) => l.searchKwIconShortcut,
-    iosLacks: true,
+    hosts: const {SettingsHost.android, SettingsHost.harmony},
   );
   static final launchScreen = SettingSpot(
     'launch-screen',

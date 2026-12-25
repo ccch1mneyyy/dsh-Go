@@ -18,7 +18,8 @@
 // 不能各有主题），所以只铺页面底色；Android 13+ 由原生把下一次启动的启动主题换成所选图标
 // 自己的（launch/LaunchThemes.kt），那时系统画的就是它。没有图标时，App 在动画开头把图标淡入。
 //
-// 没有原生侧（测试、其他平台）或这次不是冷启动：没有启动画面，RootGate 照旧。
+// 桌面前台冷启动没有原生启动窗口：只播放已开启的自定义图片，默认与后台启动照旧。
+// 移动端没有原生侧或这次不是冷启动：没有启动画面，RootGate 照旧。
 
 import 'dart:async';
 import 'dart:ui' as ui;
@@ -27,6 +28,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 
+import '../desktop/platform.dart' show isDesktop;
 import 'custom_launch.dart';
 import 'launch_media.dart';
 import 'startup_trace.dart';
@@ -45,6 +47,16 @@ class LaunchSnapshot {
     this.systemIcon = true,
     this.motionAfterReady = false,
   });
+
+  /// No native splash or icon (desktop custom picture and in-app preview).
+  factory LaunchSnapshot.flutterOnly({required double dpr, bool dark = false}) => LaunchSnapshot(
+    sdk: 35,
+    systemSplash: false,
+    iconPx: (160 * dpr).round().clamp(1, 4096),
+    background: dark ? LaunchColors.nightTop : LaunchColors.mistTop,
+    backgroundBottom: dark ? LaunchColors.nightBottom : LaunchColors.mistBottom,
+    dark: dark,
+  );
 
   /// Android API level.
   final int sdk;
@@ -209,6 +221,7 @@ class LaunchController extends ChangeNotifier {
     this.channel = const LaunchChannel(),
     this.handOverWait = const Duration(milliseconds: 700),
     this.native = true,
+    this.fallbackToDefaultMotion = true,
   });
 
   /// This cold start's launch screen; null once it is gone or when there is none.
@@ -225,8 +238,11 @@ class LaunchController extends ChangeNotifier {
   /// (a system that doesn't hand it over has already taken it away itself).
   final Duration handOverWait;
 
-  /// Talks to the native side (false: a preview inside the app).
+  /// Talks to the native side (false: a preview or the desktop Flutter-only picture).
   final bool native;
+
+  /// The desktop had no default splash; a broken custom picture should not introduce one.
+  final bool fallbackToDefaultMotion;
 
   LaunchPhase _phase = LaunchPhase.cover;
   LaunchPhase get phase => _phase;
@@ -281,9 +297,33 @@ class LaunchController extends ChangeNotifier {
   @visibleForTesting
   static void resetGaveUp() => _gaveUp = false;
 
-  /// main(): asks the native side what the launch window shows. Null when there's no launch
-  /// screen this time (no native side, a warm start).
-  static Future<LaunchController?> begin({LaunchChannel channel = const LaunchChannel(), Size? screen}) async {
+  /// main(): one cold-start launch. Desktop uses Flutter only when a saved picture is enabled
+  /// and the initial window is visible; mobile still follows the native cold/warm contract.
+  static Future<LaunchController?> begin({
+    LaunchChannel channel = const LaunchChannel(),
+    Size? screen,
+    bool desktopForeground = true,
+  }) async {
+    if (isDesktop) {
+      if (!desktopForeground) return null;
+      final custom = await CustomLaunch.load();
+      if (_gaveUp || custom == null || !custom.on || custom.kind == LaunchMediaKind.video) return null;
+      final dispatcher = ui.PlatformDispatcher.instance;
+      final controller = LaunchController(
+        snapshot: LaunchSnapshot.flutterOnly(
+          dpr: dispatcher.views.firstOrNull?.devicePixelRatio ?? 1,
+          dark: dispatcher.platformBrightness == ui.Brightness.dark,
+        ),
+        custom: custom,
+        native: false,
+        fallbackToDefaultMotion: false,
+      );
+      final size = screen ?? _screen();
+      // Some runners have not published the resized window's view metrics yet.
+      unawaited(controller.openMedia(size.isEmpty ? const Size(1920, 1080) : size));
+      active.value = controller;
+      return controller;
+    }
     try {
       final customFuture = CustomLaunch.load().catchError((Object _) => null);
       unawaited(customFuture);
@@ -322,6 +362,10 @@ class LaunchController extends ChangeNotifier {
     }
     if (media == null) {
       _mediaFailed = true;
+      if (!fallbackToDefaultMotion) {
+        gone();
+        return;
+      }
     } else {
       _media = media;
     }

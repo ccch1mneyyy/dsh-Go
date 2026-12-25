@@ -239,8 +239,9 @@ class DesktopWindow with WindowListener, TrayListener, WidgetsBindingObserver im
   }
 
   /// Sets the window up and shows it where it was. Call once, before `runApp`.
-  Future<void> init({bool startMinimized = false}) async {
-    if (!isDesktop) return;
+  /// True when this startup shows a foreground window (also if tray setup fails).
+  Future<bool> init({bool startMinimized = false}) async {
+    if (!isDesktop) return false;
     if (_isMacOS) {
       WidgetsBinding.instance.addObserver(this);
       // A login item gets no arguments: macOS says how it opened the app.
@@ -251,10 +252,7 @@ class DesktopWindow with WindowListener, TrayListener, WidgetsBindingObserver im
     await _syncAutoStart();
     // Resolve startup language before creating the tray menu so English systems never start with Chinese labels.
     AppLocale.use(
-      AppLocale.resolve(
-        AppLanguageController.initial.locale,
-        WidgetsBinding.instance.platformDispatcher.locales,
-      ),
+      AppLocale.resolve(AppLanguageController.initial.locale, WidgetsBinding.instance.platformDispatcher.locales),
     );
     await windowManager.ensureInitialized();
     await windowManager.setPreventClose(true);
@@ -269,21 +267,23 @@ class DesktopWindow with WindowListener, TrayListener, WidgetsBindingObserver im
         titleBarStyle: TitleBarStyle.hidden,
         windowButtonVisibility: _isMacOS,
       ),
-      () async {
-        if (bounds != null) await windowManager.setBounds(bounds);
-        if (!startMinimized) {
-          if (maximized) await windowManager.maximize();
-          await windowManager.show();
-          await windowManager.focus();
-        }
-      },
     );
+    // window_manager's ready callback is void: it cannot await an async callback.
+    // Finish restoring/showing the window before startup reads view metrics.
+    if (bounds != null) await windowManager.setBounds(bounds);
+    if (!startMinimized) {
+      if (maximized) await windowManager.maximize();
+      await windowManager.show();
+      await windowManager.focus();
+    }
     isMaximized.value = !startMinimized && maximized;
     if (_isMacOS) await _showMenuBar(appL10n);
     await _initTray();
-    if (startMinimized && !_trayReady) {
+    final showFallback = startMinimized && !_trayReady;
+    if (showFallback) {
       await bringForward();
     }
+    return !startMinimized || showFallback;
   }
 
   Future<void> setCloseToTray(bool value) async {
@@ -418,7 +418,10 @@ class DesktopWindow with WindowListener, TrayListener, WidgetsBindingObserver im
         }
         final entry = await file.readAsString();
         // Desktop settings switch an entry off by a line in it rather than deleting it.
-        autoStart.value = !RegExp(r'^(Hidden=true|X-GNOME-Autostart-enabled=false)\s*$', multiLine: true).hasMatch(entry);
+        autoStart.value = !RegExp(
+          r'^(Hidden=true|X-GNOME-Autostart-enabled=false)\s*$',
+          multiLine: true,
+        ).hasMatch(entry);
         // An AppImage carries its version in its name: after an update the entry would still start the
         // old file, or nothing once that is gone.
         final starts = RegExp(r'^Exec=.*$', multiLine: true);
