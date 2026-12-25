@@ -3,7 +3,7 @@
 import { spawn } from 'node:child_process';
 import { closeSync, existsSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { delimiter, dirname, join } from 'node:path';
+import { delimiter, dirname, isAbsolute, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
@@ -15,6 +15,16 @@ const stateFile = join(home, 'state.json');
 // `stop` leaves this for a runner that is waiting to try again, with no host to ask.
 const stopFile = join(home, 'stop');
 const readState = () => JSON.parse(readFileSync(stateFile, 'utf8'));
+// A login item invokes the runner without arguments. A different scheduler
+// HOME must not select another host's default data/program directories. Manual
+// invocations with explicit options and older installs keep their old contract.
+const contextFile = join(home, 'runner-home.json');
+const hasLoginContext = process.platform !== 'win32' && process.argv.length === 2 && existsSync(contextFile);
+const loginHome = hasLoginContext ? JSON.parse(readFileSync(contextFile, 'utf8')).home : undefined;
+if (hasLoginContext && (typeof loginHome !== 'string' || !isAbsolute(loginHome))) {
+  throw new Error('invalid installed runner home');
+}
+
 
 function splitPath(value) {
   return String(value ?? '').split(delimiter).map(part => {
@@ -72,9 +82,10 @@ function run(version) {
   return new Promise(resolve => {
     const log = openSync(join(home, 'last-run.log'), 'w', 0o600);
     // The host resolves login-shell/registry PATH lazily inside CliEnvironmentManager so startup never blocks on it.
-    const childEnv = withNodeDir({ ...process.env, DSH_GO_HOST_SUPERVISED: '1' });
+    const childEnv = withNodeDir({ ...process.env, DSH_GO_HOST_SUPERVISED: '1',
+      ...(loginHome ? { HOME: loginHome, DSH_GO_HOST_HOME: home } : {}) });
     child = spawn(process.execPath, [join(home, 'versions', version.hash, 'bin', 'dsh-go-agents.js'), 'serve', ...process.argv.slice(2)], {
-      env: childEnv, cwd: homedir(), windowsHide: true, stdio: ['ignore', 'ignore', log],
+      env: childEnv, cwd: loginHome ?? homedir(), windowsHide: true, stdio: ['ignore', 'ignore', log],
     });
     closeSync(log);
     child.once('error', () => resolve(1));

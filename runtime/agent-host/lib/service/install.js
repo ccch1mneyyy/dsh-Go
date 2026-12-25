@@ -88,6 +88,15 @@ async function publish(id, dataRoot) {
     } finally { await rm(copy, { recursive: true, force: true }); }
   }
   const previous = state?.current.hash === hash ? state.previous : state?.current;
+  // Login managers need not inherit the environment that installed this Unix
+  // host. Record only its home identity, not the user's login environment;
+  // keep it outside state.json (which is returned through the host API).
+  if (process.platform !== 'win32') {
+    const context = join(PROGRAM_ROOT, 'runner-home.json');
+    if (await readFile(context, 'utf8').catch(absent) === false) {
+      await replace(context, JSON.stringify({ home: homedir() }));
+    }
+  }
   const runner = await readFile(new URL('./run.mjs', import.meta.url), 'utf8');
   if (await readFile(RUNNER, 'utf8').catch(absent) !== runner) await replace(RUNNER, runner);
   await replace(stateFile, JSON.stringify({ current: { id, hash }, ...(previous ? { previous } : {}) }));

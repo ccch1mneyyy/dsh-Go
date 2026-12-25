@@ -143,7 +143,7 @@ class RemoteDshBootstrap {
 
   Future<RemoteProbe> probe() async {
     final result = await shell.run(probeScript(), timeout: const Duration(seconds: 20));
-    if (_missingShell(result)) throw _noShell(result);
+    _checkLauncher(result);
     return parseProbe(result.stdout);
   }
 
@@ -153,14 +153,15 @@ class RemoteDshBootstrap {
     final result = runner is RemoteBootstrapShell
         ? await runner.runBootstrap(startScript(forceRestart: forceRestart), timeout: timeout)
         : await runner.run(startScript(forceRestart: forceRestart), timeout: timeout);
-    if (_missingShell(result)) throw _noShell(result);
+    _checkLauncher(result);
     return parseStart(result, customCommand: !_defaultCommand, command: launchCommand);
   }
 
   /// Stops dsh-app's managed instance (if any). Not used on disconnect: the
   /// server is meant to outlive the phone's connection.
   Future<void> stop() async {
-    await shell.run(stopScript(), timeout: const Duration(seconds: 15));
+    final result = await shell.run(stopScript(), timeout: const Duration(seconds: 15));
+    _checkHomeConflict(result);
   }
 
   // ---------------------------------------------------------------------------
@@ -507,6 +508,17 @@ fi''');
     r'command not found|not found|No such file or directory|can.t open|ENOENT',
     caseSensitive: false,
   ).hasMatch(log);
+
+  static void _checkHomeConflict(RemoteExecResult result) {
+    if (isManagedHomeConflict(result)) {
+      throw HostLinkError(HostLinkErrorKind.dshStartFailed, appL10n.remoteErrDshStart, detail: managedHomeConflict);
+    }
+  }
+
+  static void _checkLauncher(RemoteExecResult result) {
+    _checkHomeConflict(result);
+    if (_missingShell(result)) throw _noShell(result);
+  }
 
   static bool _missingShell(RemoteExecResult result) =>
       !result.stdout.contains(_tag) &&
