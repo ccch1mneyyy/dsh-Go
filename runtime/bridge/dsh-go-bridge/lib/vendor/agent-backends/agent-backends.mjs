@@ -27376,7 +27376,17 @@ async function withAcpAgent(launch, host, use, borrowed) {
     if (init.protocolVersion !== ACP_PROTOCOL_VERSION) throw new Error(`Unsupported ACP protocol version: ${init.protocolVersion}`);
     return await inCatalogPhase("list", (signal) => use(connection, init, signal));
   } finally {
-    if (borrowed === void 0) await connection.close();
+    if (borrowed === void 0) {
+      try {
+        await connection.close();
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        try {
+          host.debug(`ACP temporary catalog cleanup failed (${message})`);
+        } catch {
+        }
+      }
+    }
   }
 }
 function sessionSummary(value, backendId) {
