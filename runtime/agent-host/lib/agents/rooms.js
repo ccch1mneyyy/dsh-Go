@@ -1373,7 +1373,8 @@ export class Rooms {
         if (seat.key) this.#peers.unclaim?.(seat.key);
         if (directId) room.told.get(seat.id)?.delete(directId);
         if (finish && room.finishing?.seat === seat.id && room.finishing.rev === finish.rev) room.finishing = undefined;
-        if ((isDeadSessionError(error?.message) || error?.code === 'not-found') && (seat.key || seat.handle) && !retriedAfresh) {
+        // Peers.open already handled missing sessions. Only retry a failure after binding.
+        if (seat.key && !retriedAfresh && (isDeadSessionError(error?.message) || error?.code === 'not-found')) {
           this.#logger?.warn?.(`rooms: ${seat.id} session could not be opened (${error.message}); opening fresh session`);
           this.#unbind(room, seat, { markLost: true });
           room.ctx.spent = Math.max(0, room.ctx.spent - 1);

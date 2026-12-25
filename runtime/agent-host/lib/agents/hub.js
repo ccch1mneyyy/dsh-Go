@@ -1345,7 +1345,20 @@ export class AgentHub {
       const host = this.#host(backendId, cwd, locale, servers, { envSnapshot });
       session = ephemeralPrefs ? await backend.open(target, host, { prefs: ephemeralPrefs }) : await backend.open(target, host);
     }
-    catch (error) { endLeases(); throw error; }
+    catch (error) {
+      endLeases();
+      // The bundled TUI predates stable resume codes. Match only its exact errors for this target.
+      if (target.kind === 'resume' && error instanceof Error && error.code == null) {
+        if (backendId === 'claude' && (error.message === `No Claude session ${target.sessionId} in the local session store`
+          || error.message === `本机 Claude 会话库中没有会话 ${target.sessionId}`)) {
+          throw new AgentError('not-found', error.message);
+        }
+        if (backendId.startsWith('acp:') && error.message === `${backendId} cannot resume a saved session`) {
+          throw new AgentError('NOT_RESUMABLE', error.message);
+        }
+      }
+      throw error;
+    }
     const key = `${backendId}/${session.ref.sessionId}`;
     if (this.#live.has(key)) {
       endLeases();

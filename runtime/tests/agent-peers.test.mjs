@@ -1,10 +1,48 @@
 // Agents on one host asking each other: the exchanges by hand, then at random.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { AgentError } from '../agent-host/lib/agents/errors.js';
 import { Peers } from '../agent-host/lib/agents/peers.js';
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const settle = async () => { for (let i = 0; i < 20; i++) await tick(); };
+
+function failingResume(error) {
+  const calls = [];
+  const peers = new Peers([{
+    owns: () => true, describe: () => undefined, agents: async () => [{ id: 'a' }],
+    async open(agent, cwd, id, options) {
+      calls.push([agent, cwd, id, options]);
+      if (id) throw error;
+      return 'a/new';
+    },
+  }]);
+  return { calls, open: options => peers.open('a', '/work', 'a/old', () => calls.push('afresh'), options) };
+}
+
+test('resume failures propagate unchanged without opening a replacement', async () => {
+  for (const error of [
+    new AgentError('login-required', 'login required'), new AgentError('auth_required', 'session "old" not found'),
+    new Error('ACP startup timed out'), new Error('connection reset'), new Error('session backend not found'),
+    new Error('session "other" not found'), new Error('unknown failure'),
+  ]) {
+    const { calls, open } = failingResume(error);
+    await assert.rejects(open(), caught => caught === error);
+    assert.deepEqual(calls, [['a', '/work', 'old', undefined]]);
+  }
+});
+
+test('a missing or non-resumable session opens afresh once with the same options', async () => {
+  const options = { mode: 'default', model: 'chosen' };
+  for (const error of [
+    new AgentError('not-found', 'no such session'), new AgentError('session/not-found', 'deleted'),
+    new AgentError('NOT_RESUMABLE', 'cannot resume'), new Error('session "old" not found'),
+  ]) {
+    const { calls, open } = failingResume(error);
+    assert.equal(await open(options), 'a/new');
+    assert.deepEqual(calls, [['a', '/work', 'old', options], 'afresh', ['a', '/work', undefined, options]]);
+  }
+});
 
 /** Sessions run by `play(turn)`: what each agent does with an input is up to the test. */
 function stage(agents, play) {
