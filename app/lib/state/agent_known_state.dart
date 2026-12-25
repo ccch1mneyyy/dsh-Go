@@ -50,10 +50,10 @@ class AgentEngineOption {
   int get hashCode => Object.hash(backendId, iconId, label, signInMissing);
 }
 
-/// Converts a detection snapshot's installed backends into [KnownAgent] entries.
+/// Converts settled, available backends into [KnownAgent] entries.
 List<KnownAgent> knownAgentsFromBackends(Iterable<AgentBackendInfo> backends) => [
   for (final b in backends)
-    if (b.installed) KnownAgent(id: b.id, label: b.label, signInMissing: b.signInMissing),
+    if (b.installed && b.isReady) KnownAgent(id: b.id, label: b.label, signInMissing: b.signInMissing),
 ];
 
 /// Builds the deduplicated switcher list: one DSH entry plus each non-DSH known agent.
@@ -113,48 +113,149 @@ class KnownAgent {
   int get hashCode => Object.hash(id, label, signInMissing);
 }
 
-/// The installed agents of the active Host, as of the last detection.
+/// The last confirmed available agents of the active Host. The detection
+/// detail snapshot also contains provisional rows and locally synthesized
+/// errors; it is not itself a record of installed agents.
 class KnownAgents extends Notifier<List<KnownAgent>> {
   late HostRef _host;
+  final _records = <HostRef, List<KnownAgent>>{};
+  final _stored = <HostRef>{};
+  var _epoch = 0;
+  var _fullRevision = 0;
+  var _restoring = false;
+  Future<void> _ready = Future.value();
+  Future<void> _writes = Future.value();
 
   static String _key(HostRef host) => 'agent_known.${host.kind.name}.${host.id}';
 
   @override
   List<KnownAgent> build() {
     final host = _host = ref.watch(activeHostProvider);
-    unawaited(() async {
-      try {
-        final stored = (await SharedPreferences.getInstance()).getString(_key(host));
-        if (stored == null || !ref.mounted || _host != host) return;
-        state = [
-          for (final row in jsonDecode(stored) as List)
-            KnownAgent(
-              id: (row as Map)['id'] as String,
-              label: row['label'] as String,
-              signInMissing: row['signInMissing'] == true,
-            ),
-        ];
-      } catch (_) {}
-    }());
+    final epoch = ++_epoch;
+    if (_records[host] case final cached?) {
+      _restoring = false;
+      _ready = Future.value();
+      return cached;
+    }
+    _restoring = true;
+    _ready = _restore(host, epoch);
     return const [];
   }
 
-  /// What a detection just found.
+  Future<void> get ready => _ready;
+
+  Future<void> _restore(HostRef host, int epoch) async {
+    try {
+      final stored = (await SharedPreferences.getInstance()).getString(_key(host));
+      // In particular, a newer confirmed empty set is still a record.
+      if (stored == null ||
+          !ref.mounted ||
+          _epoch != epoch ||
+          ref.read(activeHostProvider) != host ||
+          _records.containsKey(host)) {
+        return;
+      }
+      final restored = List<KnownAgent>.unmodifiable([
+        for (final row in jsonDecode(stored) as List)
+          KnownAgent(
+            id: (row as Map)['id'] as String,
+            label: row['label'] as String,
+            signInMissing: row['signInMissing'] == true,
+          ),
+      ]);
+      _records[host] = restored;
+      _stored.add(host);
+      state = restored;
+    } catch (_) {
+      // No usable remembered record.
+    } finally {
+      if (_epoch == epoch) _restoring = false;
+    }
+  }
+
+  /// Compatibility with an older installation that only saved the detection
+  /// summary. A cached summary never replaces a known record (even empty).
+  void seedCached(List<AgentBackendInfo> backends) {
+    if (_records.containsKey(_host)) return;
+    final cached = List<KnownAgent>.unmodifiable(knownAgentsFromBackends(backends));
+    _records[_host] = cached;
+    state = cached;
+  }
+
+  /// One complete Host catalog. Checking is an observation of uncertainty,
+  /// not evidence that a previously confirmed agent has disappeared.
   void keep(List<AgentBackendInfo> backends) {
-    final next = knownAgentsFromBackends(backends);
-    if (listEquals(next, state)) return;
-    state = next;
+    _fullRevision++;
+    final previous = {for (final agent in state) agent.id: agent};
+    _commit([
+      for (final b in backends)
+        if (b.isChecking) ...[
+          if (previous[b.id] case final agent?) agent,
+        ] else if (b.installed && b.isReady)
+          KnownAgent(id: b.id, label: b.label, signInMissing: b.signInMissing),
+    ]);
+  }
+
+  /// A successful individual probe or manual update only observes that row.
+  /// Do not re-interpret other rows (which may contain provisional or locally
+  /// synthesized errors). Catalog order is presentation metadata, not proof.
+  void keepOne(AgentBackendInfo backend, {Iterable<String> order = const []}) {
+    if (backend.isChecking) return;
+    if (_restoring) {
+      final epoch = _epoch;
+      final host = _host;
+      final fullRevision = _fullRevision;
+      final ids = order.toList();
+      unawaited(
+        _ready.then((_) {
+          if (ref.mounted && _epoch == epoch && ref.read(activeHostProvider) == host && _fullRevision == fullRevision) {
+            keepOne(backend, order: ids);
+          }
+        }),
+      );
+      return;
+    }
+    final next = {for (final agent in state) agent.id: agent};
+    if (backend.installed && backend.isReady) {
+      next[backend.id] = KnownAgent(id: backend.id, label: backend.label, signInMissing: backend.signInMissing);
+    } else {
+      next.remove(backend.id);
+    }
+    // An incomplete detail snapshot must not reorder unrelated agents.
+    final ids = order.toSet();
+    _commit(
+      next.keys.every(ids.contains)
+          ? [
+              for (final id in ids)
+                if (next[id] case final agent?) agent,
+            ]
+          : next.values.toList(),
+    );
+  }
+
+  void _commit(List<KnownAgent> agents) {
     final host = _host;
-    unawaited(() async {
+    final changed = !listEquals(agents, state);
+    final next = !changed && _records.containsKey(host) ? _records[host]! : List<KnownAgent>.unmodifiable(agents);
+    _records[host] = next;
+    if (changed) state = next;
+    if (!changed && _stored.contains(host)) return;
+    _stored.add(host);
+    // Serialize asynchronous writes so a late preference write cannot
+    // overwrite a newer observation, including when revisiting a Host.
+    _writes = _writes.then((_) async {
       try {
-        await (await SharedPreferences.getInstance()).setString(
+        final ok = await (await SharedPreferences.getInstance()).setString(
           _key(host),
           jsonEncode([
             for (final a in next) {'id': a.id, 'label': a.label, if (a.signInMissing) 'signInMissing': true},
           ]),
         );
-      } catch (_) {}
-    }());
+        if (!ok && identical(_records[host], next)) _stored.remove(host);
+      } catch (_) {
+        if (identical(_records[host], next)) _stored.remove(host);
+      }
+    });
   }
 }
 
