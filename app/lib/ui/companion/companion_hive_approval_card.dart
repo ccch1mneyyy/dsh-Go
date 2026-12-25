@@ -10,6 +10,7 @@ import '../../companion/companion_agent.dart'
     show CompanionHiveApprovalDecision, CompanionHiveApprovalReason, CompanionHiveApprovalRequest;
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
+import '../common/approval_explanation.dart';
 import '../common/pressable.dart';
 import '../common/tool_glyph.dart';
 import '../hive/hive_mode_badge.dart' show hiveModeLabel;
@@ -131,10 +132,9 @@ class _Asking extends StatelessWidget {
             if (request.summary.trim() case final summary when summary.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.only(top: 7, right: 4),
-                child: Text(
+                child: ApprovalExplanation(
                   summary,
-                  maxLines: 4,
-                  overflow: TextOverflow.ellipsis,
+                  key: ValueKey(request.id),
                   style: theme.textTheme.bodyMedium?.copyWith(height: 1.5),
                 ),
               ),
