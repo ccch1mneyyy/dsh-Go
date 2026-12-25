@@ -24,11 +24,24 @@ import '../chat/support/harness.dart';
 import '../desktop/support.dart' show FakeComputer, sampleGateway;
 import 'hive_sample.dart';
 
+class _AccountComputer extends FakeComputer {
+  _AccountComputer(super.initial);
+
+  void connectRemote() {
+    state = ThisComputer(
+      phase: state.phase,
+      gateway: state.gateway,
+      remoteAccount: const RemoteAccountState(signedIn: true, connectedHostIds: ['pc-2']),
+    );
+  }
+}
+
 class _HiveWsServer {
   _HiveWsServer._(this.server, this.node);
 
   final HttpServer server;
   final HiveNode node;
+  int targetRequests = 0;
   final _sockets = <WebSocket>[];
 
   static Future<_HiveWsServer> start(String nodeId) async {
@@ -60,6 +73,7 @@ class _HiveWsServer {
                 return;
               }
               final req = message as Map<String, Object?>;
+              if (req['op'] == 'remote-room-targets') host.targetRequests++;
               if (req['op'] == 'link') {
                 send({'id': req['id'], 'ok': true, 'result': {'v': 1, 'node': node.id}});
                 closeLink?.call();
@@ -480,6 +494,9 @@ void main() {
       overrides: [
         settingsProvider.overrideWith(() => _FixedSettings(true)),
         activeHostProvider.overrideWith(() => _FixedActiveHost(HostRef.thisComputer)),
+        thisHostAgentsConnectionProvider.overrideWithValue(
+          HostConnection(client: desktopClient, isLocal: false, kind: HostKind.computer, hostId: 'this'),
+        ),
         activeConnectionProvider.overrideWithValue(
           AsyncData(HostConnection(client: desktopClient, isLocal: false, kind: HostKind.computer, hostId: 'this')),
         ),
@@ -493,7 +510,7 @@ void main() {
           ),
         ),
         thisComputerProvider.overrideWith(
-          () => FakeComputer(
+          () => _AccountComputer(
             ThisComputer(
               phase: ThisComputerPhase.ready,
               gateway: sampleGateway(
@@ -523,6 +540,11 @@ void main() {
     expect((phone.mobile, phone.direct, phone.client, phone.view.id), (true, false, null, 'phone-1'));
     expect(phone.watch, same(sources.first.watch));
     expect(phone.view.agents.single.id, 'dsh');
+    await _waitFor(() => desktop.targetRequests > 0);
+    final before = desktop.targetRequests;
+    (container.read(thisComputerProvider.notifier) as _AccountComputer).connectRemote();
+    await _waitFor(() => desktop.targetRequests > before);
+    expect(computer2.targetRequests, 0);
     final model = HiveModel.of(sources);
     expect((model.devices.length, model.agents), (3, 5));
 

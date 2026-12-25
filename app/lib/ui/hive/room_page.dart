@@ -152,7 +152,7 @@ class _RoomPageState extends ConsumerState<RoomPage> {
               style: theme.textTheme.labelMedium?.copyWith(color: DshColors.of(context).textTertiary),
             ),
           ),
-        if (watch != null)
+        if (watch != null || room.sayRemote != null)
           Padding(
             padding: EdgeInsets.fromLTRB(
               12,
@@ -163,7 +163,6 @@ class _RoomPageState extends ConsumerState<RoomPage> {
             child: RoomComposer(
               key: _composer,
               room: room,
-              watch: watch,
               to: view.seats[_to],
               onEverybody: () => setState(() => _to = null),
             ),

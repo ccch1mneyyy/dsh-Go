@@ -19,6 +19,7 @@ import 'package:dsh_app/ui/hive/room_page.dart';
 import 'package:dsh_app/ui/hive/hive_recipient.dart';
 import 'package:dsh_app/ui/hive/hive_rooms.dart';
 import 'package:dsh_app/ui/hive/room_dock.dart';
+import 'package:dsh_app/ui/hive/room_composer.dart';
 import 'package:dsh_app/ui/hive/room_side.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
@@ -103,6 +104,12 @@ class _Said extends HiveWatch {
 
   final List<(String, int, String)> said;
   final Completer<void>? gate;
+  final remote = <(String, String, String, String?)>[];
+
+  @override
+  Future<void> sayRemote(String node, String room, String text, {String? to}) async {
+    remote.add((node, room, text, to));
+  }
 
   @override
   Future<void> say(String room, String text, {String? to, List<HiveAttachment> attachments = const []}) async {
@@ -347,15 +354,17 @@ void main() {
     expect(given.last, ('claude/1', 'p1', 'c'));
   });
 
-  List<HiveSource> withFiles(_Said watch) => [
+  List<HiveSource> withFiles(_Said watch, {bool direct = true, String? node}) => [
     for (final source in hiveSample())
       HiveSource(
         host: source.host,
+        direct: direct,
         name: source.name,
         phone: source.phone,
         client: source.client,
         watch: source.watch == null ? null : watch,
         view: HiveHostView(
+          remoteRoomNode: node,
           id: source.view.id,
           name: source.view.name,
           agents: source.view.agents,
@@ -366,6 +375,42 @@ void main() {
         ),
       ),
   ];
+
+  testWidgets('desktop Remote neighbour accepts text but grants no room or attachment control', (tester) async {
+    debugDesktop = true;
+    addTearDown(() => debugDesktop = false);
+    final watch = _Said([]);
+    final sources = withFiles(watch, direct: false, node: 'mesh-42');
+    await open(tester, const RoomPage(room: 'r1'), sources: sources);
+    final room = tester.widget<RoomComposer>(find.byType(RoomComposer)).room;
+    expect(room.source.watch, isNull);
+    expect(find.byTooltip('加图片或文件'), findsNothing);
+    await tester.enterText(find.byType(TextField).last, 'hello');
+    await tester.pump();
+    await tester.tap(find.byTooltip('发送'));
+    await run(tester, 300);
+    await room.sayRemote!('directed', to: 'codex');
+    expect(watch.remote, [
+      ('mesh-42', 'r1', 'hello', null),
+      ('mesh-42', 'r1', 'directed', 'codex'),
+    ]);
+    expect(watch.said, isEmpty);
+  });
+
+  test('only desktop negotiated neighbours can send and a direct room holder wins', () {
+    final watch = _Said([]);
+    final sources = withFiles(watch, direct: false, node: 'mesh-42');
+    debugDesktop = false;
+    expect(HiveModel.of(sources).room('r1')!.sayRemote, isNull);
+    debugDesktop = true;
+    addTearDown(() => debugDesktop = false);
+    final old = HiveModel.of(withFiles(watch, direct: false)).room('r1')!;
+    expect(old.sayRemote, isNull);
+    expect(old.source.watch, isNull);
+    final direct = HiveModel.of([...sources, ...withFiles(watch)]).room('r1')!;
+    expect(direct.sayRemote, isNull);
+    expect(direct.source.watch, same(watch));
+  });
 
   testWidgets('pictures go with the words from the + at the composer, and alone too', (tester) async {
     final said = <(String, int, String)>[];

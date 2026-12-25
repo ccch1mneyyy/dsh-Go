@@ -617,6 +617,25 @@ export class PeerHiveTunnel extends EventEmitter {
     }
   }
 
+  get roomNode() {
+    // Another transport can replace the mesh link without closing this tunnel.
+    const node = this.#remoteNodeId;
+    if (!this.#closed && node && node !== this.#hub.node.id && this.#link?.up
+      && this.#hub.node.links.get(node) === this.#link) return node;
+  }
+
+  async sayRoom({ room, text, to }) {
+    const request = { op: 'room-say', room, text, to };
+    const reply = await this.#rpcCall('harness.remote.call', {
+      endpoint: 'agentBackends/call', payload: { args: { request } },
+    });
+    if (reply?.ok !== true || reply.error || reply.value?.ok !== true || reply.value.error) {
+      const error = reply?.error || reply?.value?.error;
+      throw new RemoteApiError('RPC_ERROR', error?.message || 'Remote room message failed.');
+    }
+    return {};
+  }
+
   #queueOutgoing(frame) {
     if (this.#closed) return;
     this.#outgoingFrames.push(frame);

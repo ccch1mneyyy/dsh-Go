@@ -76,6 +76,7 @@ export class RemoteManager extends EventEmitter {
   #peerPool = new ClientHivePool();
   #refreshPromises = new Map(); // role ('host'|'client') -> Promise<string>
   #hosts = [];
+  #roomRevoked = new WeakSet();
   #authGen = 0;
   #oauthSeq = 0;
   #oauthPending = null; // AbortController while startOAuthQr is in-flight
@@ -858,6 +859,7 @@ export class RemoteManager extends EventEmitter {
     }
     const gen = this.#authGen;
     const api = this.#api;
+    const connected = this.#peerPool.connectedHostIds.map(id => this.#peerPool.get(id));
     const listed = await this.#withClientToken(token => api.listDevices(token));
     if (this.#closed || gen !== this.#authGen) return this.state();
     const others = listed.filter(item => item.deviceId !== this.#store.host.deviceId);
@@ -888,6 +890,11 @@ export class RemoteManager extends EventEmitter {
     }));
     if (this.#closed || gen !== this.#authGen) return this.state();
     this.#hosts = detailed;
+    // A refresh can observe a removal/key change before an existing tunnel goes down.
+    for (const tunnel of connected) {
+      const host = detailed.find(h => h.id === tunnel.hostId);
+      if (!host || (host.identityKey && host.identityKey !== tunnel.hostIdentityKey)) this.#roomRevoked.add(tunnel);
+    }
     this.#changedSoon();
     return this.state();
   }
@@ -931,6 +938,33 @@ export class RemoteManager extends EventEmitter {
     });
     this.#changedSoon();
     return this.state();
+  }
+
+  #roomTargets() {
+    const targets = new Map();
+    const { signedIn, hostOnly, client, pins } = this.#store;
+    if (this.#closed || !signedIn || hostOnly || !client.tokens?.accessToken) return targets;
+    const seen = new Set();
+    for (const id of this.#peerPool.connectedHostIds) {
+      const tunnel = this.#peerPool.get(id);
+      const node = tunnel.remoteNodeId;
+      if (seen.has(node)) { targets.delete(node); continue; }
+      seen.add(node);
+      if (!node || tunnel.roomNode !== node || this.#roomRevoked.has(tunnel) || !tunnel.hostIdentityKey
+        || pins[id]?.identityKey !== tunnel.hostIdentityKey) continue;
+      targets.set(node, tunnel);
+    }
+    return targets;
+  }
+
+  roomTargets() {
+    return { nodes: [...this.#roomTargets().keys()] };
+  }
+
+  async sayRoom(message) {
+    const tunnel = this.#roomTargets().get(message.node);
+    if (!tunnel) throw new RemoteApiError('HOST_OFFLINE', 'No trusted direct Remote room connection.');
+    return tunnel.sayRoom(message);
   }
 
   disconnectHost(hostId) {
