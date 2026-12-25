@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -14,6 +15,7 @@ class MemoryStore implements HostedLinkStore {
   MemoryStore([List<HostedLink> initial = const []]) : saved = List.of(initial);
   List<HostedLink> saved;
   int saves = 0;
+  Future<void> Function()? savingNew;
 
   @override
   Future<List<HostedLink>> load() async => List.of(saved);
@@ -21,6 +23,7 @@ class MemoryStore implements HostedLinkStore {
   @override
   Future<void> save(List<HostedLink> links) async {
     saves++;
+    if (links.length > 1) await savingNew?.call();
     saved = List.of(links);
   }
 }
@@ -59,7 +62,19 @@ void main() {
     final (container, host, store) = setUpContainer([link('M000000099')]);
     final links = container.read(hostedLinksProvider.notifier);
     await links.ready;
-    final made = await links.publish(file, title: '修复登录', ttl: HostedTtl.week);
+    final saving = Completer<void>(), allowSave = Completer<void>();
+    store.savingNew = () {
+      saving.complete();
+      return allowSave.future;
+    };
+    final pending = links.publish(file, title: '修复登录', ttl: HostedTtl.week);
+    await saving.future;
+    try {
+      expect(container.read(hostedLinksProvider).visible.map((l) => l.id), ['M000000099']);
+    } finally {
+      allowSave.complete();
+    }
+    final made = await pending;
     expect(container.read(hostedLinksProvider).visible.map((l) => l.id), [made.id, 'M000000099']);
     expect(store.saved.first.id, made.id);
     expect(store.saved.first.title, '修复登录');

@@ -290,9 +290,10 @@ void main() {
       expect(find.text(_zh.harmonyCredentialsClearBody), findsNothing);
     });
 
-    testWidgets('on Android: the same words as ever, whatever the code', (tester) async {
-      await saveKey(tester, 'android', _FailingSettings('secrets_unreadable'));
-      expect(find.text(_zh.shellSaveTryAgain), findsOneWidget);
+    testWidgets('Android storage refusal reports save failure without promising recovery', (tester) async {
+      await saveKey(tester, 'android', _FailingSettings('Exception encountered'));
+      expect(find.text(_zh.commonSaveFailed), findsOneWidget);
+      expect(find.text(_zh.shellSaveTryAgain), findsNothing);
       expect(find.text(_zh.harmonyCredentialsClearBody), findsNothing);
       expect(vault.calls, isEmpty);
     });

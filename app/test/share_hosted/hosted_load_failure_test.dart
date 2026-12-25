@@ -7,6 +7,7 @@ import 'package:dsh_app/share_hosted/hosted_links_state.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'hosted_client_test.dart' show FakeHost;
@@ -41,7 +42,11 @@ class _Rig {
 
   final _FirstRead firstRead;
   final host = FakeHost();
-  final store = const SecureHostedLinkStore();
+  // The legacy reset control still demonstrates a successful absent read.
+  // Only that explicit test injection opts in: normal consumers use the shared policy.
+  late final store = firstRead == _FirstRead.nativeReset
+      ? const SecureHostedLinkStore(FlutterSecureStorage(aOptions: AndroidOptions(resetOnError: true)))
+      : const SecureHostedLinkStore();
   late final client = HostedShareClient(client: host.client, origin: 'https://go.example');
   final containers = <ProviderContainer>[];
   String? stored;
@@ -54,8 +59,9 @@ class _Rig {
       throw StateError('unexpected secure storage key');
     }
     final options = args['options'] as Map;
-    if (options['resetOnError'] != 'true') {
-      throw StateError('this fixture keeps the default resetOnError option');
+    final expectedReset = firstRead == _FirstRead.nativeReset ? 'true' : 'false';
+    if (options['resetOnError'] != expectedReset) {
+      throw StateError('unexpected resetOnError policy for ${firstRead.name}');
     }
     switch (call.method) {
       case 'read':
@@ -116,21 +122,16 @@ void main() {
     await links.ready;
     expect(rig.reads, 1);
     expect(rig.stored == original, isTrue, reason: 'the modeled initialization error has not reset native data');
-    expect(container.read(hostedLinksProvider).loaded, isTrue);
+    expect(container.read(hostedLinksProvider).loaded, isFalse);
     expect(container.read(hostedLinksProvider).links, isEmpty);
 
-    final made = await links.publish(_file, title: 'New volatile link', ttl: HostedTtl.forever);
-    expect(rig.host.blobs, contains(made.id));
-    expect(container.read(hostedLinksProvider).visible.single.id, made.id);
+    await expectLater(
+      links.publish(_file, title: 'New fixture link', ttl: HostedTtl.forever),
+      throwsA(isA<HostedStorageException>()),
+    );
+    expect(rig.host.requests, isEmpty);
+    expect(container.read(hostedLinksProvider).visible, isEmpty);
     expect(rig.writes, 0, reason: 'a replacement list cannot discard a collection that was never read');
-    expect(rig.stored == original, isTrue);
-
-    // The same run still permits in-memory add/remove/undo, but none of those
-    // operations can make its initially unread collection safe to replace.
-    await links.remove(made.id);
-    await links.undo(made.id);
-    expect(container.read(hostedLinksProvider).visible.single.id, made.id);
-    expect(rig.writes, 0);
     expect(rig.stored == original, isTrue);
   });
 
@@ -139,8 +140,12 @@ void main() {
     final first = rig.open();
     final firstLinks = first.read(hostedLinksProvider.notifier);
     await firstLinks.ready;
-    final volatile = await firstLinks.publish(_file, title: 'This run only', ttl: HostedTtl.forever);
-    expect(first.read(hostedLinksProvider).visible.single.id, volatile.id);
+    await expectLater(
+      firstLinks.publish(_file, title: 'New fixture link', ttl: HostedTtl.forever),
+      throwsA(isA<HostedStorageException>()),
+    );
+    expect(first.read(hostedLinksProvider).visible, isEmpty);
+    expect(rig.host.requests, isEmpty);
     rig.close(first);
 
     final next = rig.open();
@@ -152,7 +157,7 @@ void main() {
     expect(next.read(hostedLinksProvider).links.single.deleteToken == _old.deleteToken, isTrue);
     final made = await nextLinks.publish(_file, title: 'Saved after recovery', ttl: HostedTtl.forever);
     expect(rig.persisted.map((link) => link.id), [made.id, _old.id]);
-    expect(rig.writes, 1);
+    expect(rig.writes, 2);
   });
 
   test('a successful existing collection load retains old keys and saves a newly published link', () async {
@@ -164,7 +169,7 @@ void main() {
     expect(rig.persisted.map((link) => link.id), [made.id, _old.id]);
     expect(rig.persisted.last.key == _old.key, isTrue);
     expect(rig.persisted.last.deleteToken == _old.deleteToken, isTrue);
-    expect(rig.writes, 1);
+    expect(rig.writes, 2);
   });
 
   for (final input in <String, String?>{
@@ -182,7 +187,7 @@ void main() {
       expect(container.read(hostedLinksProvider).links, isEmpty);
       final made = await links.publish(_file, title: 'First saved link', ttl: HostedTtl.forever);
       expect(rig.persisted.single.id, made.id);
-      expect(rig.writes, 1);
+      expect(rig.writes, 2);
     });
   }
 
@@ -195,6 +200,6 @@ void main() {
     expect(container.read(hostedLinksProvider).links, isEmpty);
     final made = await links.publish(_file, title: 'Saved after native reset', ttl: HostedTtl.forever);
     expect(rig.persisted.single.id, made.id);
-    expect(rig.writes, 1);
+    expect(rig.writes, 2);
   });
 }

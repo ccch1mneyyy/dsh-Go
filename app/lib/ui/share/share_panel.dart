@@ -23,7 +23,7 @@ import '../../share_code/conversation_redact.dart' show markdownWithoutImages, r
 import '../../share_code/conversation_share.dart';
 import '../../share_code/share_codec.dart' show maxConversationBodyBytes;
 import '../../share_hosted/hosted_client.dart' show HostedShareException;
-import '../../share_hosted/hosted_links_state.dart' show HostedStorageException;
+import '../../share_hosted/hosted_links_state.dart' show HostedStorageError, HostedStorageException;
 import '../../state/app_info.dart';
 import '../../state/android_features.dart';
 import '../../state/artifact_files.dart';
@@ -682,8 +682,12 @@ class SharePanelModel extends ChangeNotifier {
       _stopped = null;
       _stopTimer?.cancel();
     } catch (e) {
-      _error = _harmony && e is HostedStorageException
-          ? appL10n.remoteHostedLoadFailed
+      _error = e is HostedStorageException
+          ? (e.createdUnsaved
+                ? '${appL10n.remoteHostedSaveFailed}\n${appL10n.remoteHostedErrDelete}'
+                : e.kind == HostedStorageError.read
+                ? appL10n.remoteHostedLoadFailed
+                : appL10n.remoteHostedSaveFailed)
           : e is HostedShareException
           ? e.message
           : appL10n.viewShareLinkFailed;

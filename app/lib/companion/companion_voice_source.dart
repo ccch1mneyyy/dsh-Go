@@ -401,7 +401,10 @@ const companionVoiceKeys = VoiceSettingsKeys(
 
 /// One set of voice settings; null until read (then nothing speaks).
 abstract class VoiceOutputSettingsController extends Notifier<CompanionVoiceSettings?> {
-  static const _secure = FlutterSecureStorage(mOptions: AppSecureStorage.macKeychain);
+  static const _secure = FlutterSecureStorage(
+    aOptions: AppSecureStorage.androidOptions,
+    mOptions: AppSecureStorage.macKeychain,
+  );
 
   VoiceSettingsKeys get keys;
 
@@ -414,8 +417,21 @@ abstract class VoiceOutputSettingsController extends Notifier<CompanionVoiceSett
   String get _headersKey => keys.headers;
   String get _presetKeysKey => keys.presetKeys;
 
+  late ValueNotifier<bool> _saveFailed;
+  ValueListenable<bool> get saveFailed => _saveFailed;
+  Future<void> _secureTail = Future.value();
+  Future<bool>? _plainTail;
+  int _saveRevision = 0;
+  final _dirtySecrets = <String>{};
+  bool _dirtyOn = false;
+
   @override
   CompanionVoiceSettings? build() {
+    final saved = ValueNotifier(false);
+    _saveFailed = saved;
+    _dirtySecrets.clear();
+    _dirtyOn = false;
+    ref.onDispose(saved.dispose);
     _loaded = _load();
     return null;
   }
@@ -458,21 +474,77 @@ abstract class VoiceOutputSettingsController extends Notifier<CompanionVoiceSett
     }
   }
 
-  Future<void> update(CompanionVoiceSettings next) async {
+  /// Applies the live settings, then reports whether they were saved. Failures
+  /// are visible even when the auto-save page is closed and reopened. A later
+  /// save of the same values must retry any secret whose write failed.
+  Future<bool> update(CompanionVoiceSettings next) {
+    if (!ref.mounted) return Future.value(false);
     final before = state;
+    final status = _saveFailed;
+    final revision = ++_saveRevision;
     state = next;
-    final prefs = await SharedPreferences.getInstance();
-    if (before?.on != next.on) await prefs.setBool(_onKey, next.on);
-    await prefs.setString(_plainKey, jsonEncode(next.plain()));
-    try {
-      if (before?.openaiKey != next.openaiKey) await _secure.write(key: _openaiKeyKey, value: next.openaiKey);
-      if (before?.customHeaders != next.customHeaders) await _secure.write(key: _headersKey, value: next.customHeaders);
-      if (!mapEquals(before?.presetKeys, next.presetKeys)) {
-        await _secure.write(key: _presetKeysKey, value: jsonEncode(next.presetKeys));
+    final changed = <String>{
+      if (before?.openaiKey != next.openaiKey) _openaiKeyKey,
+      if (before?.customHeaders != next.customHeaders) _headersKey,
+      if (!mapEquals(before?.presetKeys, next.presetKeys)) _presetKeysKey,
+    };
+    final onChanged = before?.on != next.on;
+    // A slow credential store must not delay ordinary preferences. Each
+    // storage lane orders only its own writes, with independent failure.
+    bool active() => ref.mounted && identical(status, _saveFailed);
+    Future<bool> plain() async {
+      if (!active()) return false;
+      _dirtyOn = _dirtyOn || onChanged;
+      var ok = true;
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        if (!active()) return false;
+        if (_dirtyOn) {
+          _dirtyOn = !await prefs.setBool(_onKey, next.on);
+          if (_dirtyOn) ok = false;
+        }
+        if (!await prefs.setString(_plainKey, jsonEncode(next.plain()))) ok = false;
+      } on Object {
+        ok = false;
       }
-    } on Object {
-      // Kept for this run only.
+      return ok;
     }
+
+    final preceding = _plainTail;
+    final plainSaved = preceding == null ? plain() : preceding.then((_) => plain());
+    _plainTail = plainSaved;
+    unawaited(
+      plainSaved.then((_) {
+        if (identical(_plainTail, plainSaved)) _plainTail = null;
+      }),
+    );
+    final secretSaved = _secureTail.then((_) async {
+      if (!active()) return false;
+      _dirtySecrets.addAll(changed);
+      var ok = true;
+      final values = {
+        _openaiKeyKey: next.openaiKey,
+        _headersKey: next.customHeaders,
+        _presetKeysKey: jsonEncode(next.presetKeys),
+      };
+      for (final key in _dirtySecrets.toList()) {
+        if (!ref.mounted || !identical(status, _saveFailed)) return false;
+        try {
+          await _secure.write(key: key, value: values[key]);
+          _dirtySecrets.remove(key);
+        } on Object {
+          // Kept for this run only. Do not leak credential or transport text.
+          ok = false;
+        }
+      }
+      return ok;
+    });
+    _secureTail = secretSaved.then<void>((_) {}, onError: (Object _, StackTrace _) {});
+    return Future.wait([plainSaved, secretSaved]).then((results) {
+      final ok = results.every((result) => result);
+      if (active() && revision == _saveRevision) status.value = !ok;
+      return ok;
+    });
   }
 }
 

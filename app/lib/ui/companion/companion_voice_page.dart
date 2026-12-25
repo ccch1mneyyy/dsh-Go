@@ -81,7 +81,11 @@ class _CompanionVoicePageState extends ConsumerState<CompanionVoicePage> {
   @override
   void initState() {
     super.initState();
-    _store; // Bind now, not on first use.
+    _store.saveFailed.addListener(_saveStatusChanged);
+  }
+
+  void _saveStatusChanged() {
+    if (mounted) setState(() {});
   }
 
   bool _obscure = true;
@@ -112,6 +116,7 @@ class _CompanionVoicePageState extends ConsumerState<CompanionVoicePage> {
 
   @override
   void dispose() {
+    _store.saveFailed.removeListener(_saveStatusChanged);
     _saveTimer?.cancel();
     // Providers can't change while the tree is being torn down: right after.
     final pending = _pending();
@@ -363,6 +368,22 @@ class _CompanionVoicePageState extends ConsumerState<CompanionVoicePage> {
 
     return AppPage.list(
       title: title,
+      // The large header scrolls out while editing a field near the bottom.
+      // Keep the failure and retry in the fixed bar instead.
+      actions: [
+        if (_store.saveFailed.value)
+          Tooltip(
+            message: l10n.commonSaveFailedRetry,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width / 3),
+              child: TextButton(
+                style: TextButton.styleFrom(foregroundColor: theme.colorScheme.error, padding: const EdgeInsets.all(8)),
+                onPressed: () => unawaited(_store.update(_fromFields(_seen ?? s))),
+                child: Text(l10n.commonSaveFailed, maxLines: 1, overflow: TextOverflow.ellipsis),
+              ),
+            ),
+          ),
+      ],
       children: [
         if (!widget.shared)
           SettingsSection(
