@@ -238,6 +238,7 @@ extension _ScriptGenerationOperations on _ScriptCoordinator {
             helperBody ?? prepared.body,
             prepared: helperBody != null,
             requestSource: record.helper?.source,
+            endpointOverride: record.helper?.endpoint,
             validateFinalBody: prepared.validateFinalBody,
           ) ??
           helperBody ??

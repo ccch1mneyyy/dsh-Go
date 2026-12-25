@@ -587,11 +587,24 @@ class _SPresetGeneration {
     Map<String, Object?> body, {
     bool prepared = false,
     String? requestSource,
+    Uri? endpointOverride,
     void Function(Map<String, Object?>)? validateFinalBody,
   }) async {
     cancellation.check();
     final base = prepared ? _captureScriptObject(body) : prepareModelRequestBody(model, body);
-    if (!config.present && host is! TavernSPresetRequestObserver) return base;
+    Map<String, Object?> wireBody(Map<String, Object?> value) {
+      try {
+        return finalizeChatCompletionRequestBody(endpointOverride ?? TavernModelClient.endpoint(model), value);
+      } on FormatException {
+        // Keep the existing transport-owned invalid URL/error path.
+        return value;
+      } on TavernModelException catch (error) {
+        if (error.kind != TavernFailure.network || error.detail != 'invalid_base_url') rethrow;
+        return value;
+      }
+    }
+
+    if (!config.present && host is! TavernSPresetRequestObserver) return wireBody(base);
     if (config.present) {
       spresetApplyStops(config, base);
     }
@@ -610,6 +623,9 @@ class _SPresetGeneration {
       rethrow;
     }
     cancellation.check();
+    // Observers and logs describe the exact wire request, not the pre-hook
+    // SillyTavern field that the official endpoint would reject.
+    finalBody = wireBody(finalBody);
     validateFinalBody?.call(finalBody);
     final observer = host;
     if (observer is TavernSPresetRequestObserver && _currentPage) {
