@@ -6,6 +6,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -57,15 +58,18 @@ def write_manifest(directory, value):
     (directory / NAMES[0]).write_text(json.dumps(value, indent=2) + '\n')
 
 
-def runtime_zip(directory=None, omit=(), extra=()):
+def runtime_zip(directory=None, omit=(), extra=(), root_manifest=None, omit_root=False):
     output = io.BytesIO()
+    members = [(PREFIX + name, (directory / name).read_bytes()) for name in NAMES if directory and name not in omit]
+    if root_manifest is None:
+        root_manifest = {'files': [{'path': name, 'size': len(data), 'sha256': sha(data)}
+                                  for name, data in members]}
     with warnings.catch_warnings(), zipfile.ZipFile(output, 'w') as archive:
         warnings.simplefilter('ignore', UserWarning)
-        archive.writestr('manifest.json', b'{}')  # staging fixture, not a complete Host runtime
-        if directory:
-            for name in NAMES:
-                if name not in omit:
-                    archive.writestr('files/' + PREFIX + name, (directory / name).read_bytes())
+        if not omit_root:
+            archive.writestr('manifest.json', json.dumps(root_manifest))
+        for name, data in members:
+            archive.writestr('files/' + name, data)
         for name, data in extra:
             archive.writestr(name, data)
     return output.getvalue()
@@ -220,6 +224,29 @@ class AssetTests(unittest.TestCase):
         with zipfile.ZipFile(io.BytesIO(runtime_zip())) as archive:
             self.assertIsNone(self.check.verify_runtime_archive(archive, {'libdsh_linux.so'}))
 
+    def test_root_manifest_accounts_for_all_six_linux_members(self):
+        rows = [{'path': PREFIX + name, 'size': (self.assets / name).stat().st_size,
+                 'sha256': sha((self.assets / name).read_bytes())} for name in NAMES]
+        with zipfile.ZipFile(io.BytesIO(runtime_zip(self.assets, root_manifest={'files': rows}))) as archive:
+            self.assertIsNotNone(self.check.verify_runtime_archive(archive, {'libdsh_linux.so'}))
+        variants = [
+            ('missing root', runtime_zip(self.assets, omit_root=True)),
+            ('missing files', runtime_zip(self.assets, root_manifest={})),
+            ('omits install manifest', runtime_zip(self.assets, root_manifest={'files': rows[1:]})),
+            ('omits asset', runtime_zip(self.assets, root_manifest={'files': rows[:-1]})),
+            ('wrong size', runtime_zip(self.assets, root_manifest={'files': [{**rows[0], 'size': rows[0]['size'] + 1}, *rows[1:]]})),
+            ('wrong digest', runtime_zip(self.assets, root_manifest={'files': [{**rows[0], 'sha256': '0' * 64}, *rows[1:]]})),
+            ('duplicate member', runtime_zip(self.assets, root_manifest={'files': rows + [rows[0]]})),
+            ('extra Linux row', runtime_zip(self.assets, root_manifest={'files': rows + [{**rows[0], 'path': PREFIX + 'other.bin'}]})),
+        ]
+        for label, value in variants:
+            with self.subTest(label=label), zipfile.ZipFile(io.BytesIO(value)) as archive:
+                with self.assertRaisesRegex(ValueError, 'runtime.*manifest'):
+                    self.check.verify_runtime_archive(archive, {'libdsh_linux.so'}, linux_mode='required')
+        # Base-only optional ZIPs do not acquire a new Linux validation requirement.
+        with zipfile.ZipFile(io.BytesIO(runtime_zip(root_manifest={}))) as archive:
+            self.assertIsNone(self.check.verify_runtime_archive(archive, set(), linux_mode='optional'))
+
     def test_declared_linux_required_rejects_both_missing_and_library_only(self):
         with zipfile.ZipFile(io.BytesIO(runtime_zip())) as archive:
             self.assertIsNone(self.check.verify_runtime_archive(archive, set(), linux_mode='optional'))
@@ -271,7 +298,7 @@ class AssetTests(unittest.TestCase):
 
 
 class HapStagingTests(unittest.TestCase):
-    def stage(self, *, assets=True, native=True, linux_mode=None, finish=None):
+    def stage(self, *, assets=True, native=True, linux_mode=None, finish=None, stale=False, replaced=False):
         with tempfile.TemporaryDirectory(prefix='linux-hap-assets-') as temporary:
             root = Path(temporary)
             app = root / 'app'
@@ -295,6 +322,23 @@ class HapStagingTests(unittest.TestCase):
             libs.mkdir()
             for name in ['libnode.so', 'libdsh_flock.so', 'libdsh_require_builtin.so'] + (['libdsh_linux.so'] if native else []):
                 (libs / name).write_bytes(b'explicit pre-SDK placeholder')
+            staged = app / 'ohos/entry/libs/arm64-v8a'
+            old_staging = {'libdsh_linux.so': b'stale old Linux library', 'libforeign.so': b'preserve unrelated file',
+                           'libnode.so': b'preserve old node'} if stale else {}
+            if stale:
+                staged.mkdir(parents=True)
+                for name, data in old_staging.items():
+                    (staged / name).write_bytes(data)
+            if replaced:
+                # Model a staging directory that is no longer the one this
+                # invocation created when its failure trap executes.
+                (helpers / 'patch_framework.py').write_text(
+                    'from pathlib import Path\n'
+                    'p=Path("ohos/entry/libs/arm64-v8a")\n'
+                    'p.rename(p.with_name("owned-but-moved"))\n'
+                    'p.mkdir()\n'
+                    '(p / "unrelated.txt").write_text("must survive")\n'
+                    'raise SystemExit(73)\n')
             flutter = root / 'flutter/bin/flutter'
             flutter.parent.mkdir(parents=True)
             flutter.write_text('#!/bin/sh\nexit 0\n')
@@ -320,7 +364,10 @@ class HapStagingTests(unittest.TestCase):
                     '    hap.parent.mkdir(parents=True, exist_ok=True)\n'
                     '    with zipfile.ZipFile(hap, "w", compression=zipfile.ZIP_STORED) as archive:\n'
                     '        archive.write(' + repr(str(final_payload)) + ', "resources/rawfile/dsh-runtime/runtime.zip")\n'
-                    + ('        archive.writestr("libs/arm64-v8a/libdsh_linux.so", b"packaging fixture")\n'
+                    + ('        for lib in Path("ohos/entry/libs/arm64-v8a").iterdir():\n'
+                       '            archive.write(lib, "libs/arm64-v8a/" + lib.name)\n'
+                       if finish == 'from-stage' else
+                       '        archive.writestr("libs/arm64-v8a/libdsh_linux.so", b"packaging fixture")\n'
                        if native and finish not in ('drop-native', 'drop-both') else '        pass\n'))
             env = {**os.environ, 'FLUTTER_OHOS': str(flutter), 'DSH_OHOS_NATIVE_LIBS': str(libs),
                    'DSH_NODE_HEADERS': str(root), 'DSH_OHOS_RUNTIME': str(transport)}
@@ -330,7 +377,23 @@ class HapStagingTests(unittest.TestCase):
             result = subprocess.run(args, env=env,
                                     capture_output=True, text=True, timeout=30)
             self.assertFalse((app / 'ohos/entry/src/main/resources/rawfile/dsh-runtime').exists())
-            self.assertFalse((app / 'ohos/entry/libs/arm64-v8a/libdsh_linux.so').exists())
+            if replaced:
+                self.assertEqual({p.name: p.read_bytes() for p in staged.iterdir()}, {'unrelated.txt': b'must survive'})
+                backups = list(app.glob('.dsh-native-stage-keep.*/original'))
+                self.assertEqual(len(backups), 1)
+                self.assertEqual({p.name: p.read_bytes() for p in backups[0].iterdir()}, old_staging)
+                self.assertIn('Refusing to remove', result.stderr)
+                self.assertIn('original kept at', result.stderr)
+            elif stale:
+                if finish == 'from-stage':
+                    hap = app / 'ohos/entry/build/default/outputs/default/entry-default-unsigned.hap'
+                    with zipfile.ZipFile(hap) as output:
+                        self.assertEqual({n for n in output.namelist() if n.startswith('libs/arm64-v8a/')},
+                                         {'libs/arm64-v8a/' + n for n in ('libnode.so', 'libdsh_flock.so', 'libdsh_require_builtin.so')})
+                        self.assertEqual(output.read('libs/arm64-v8a/libnode.so'), b'explicit pre-SDK placeholder')
+                self.assertEqual({p.name: p.read_bytes() for p in staged.iterdir()}, old_staging)
+            else:
+                self.assertFalse((staged / 'libdsh_linux.so').exists())
             self.assertEqual((app / 'pubspec.lock').read_text(), 'original lock\n')
             self.assertEqual((app / 'ohos/entry/src/main/module.json5').read_text(), module_text)
             return result, observed.exists()
@@ -403,6 +466,20 @@ class HapStagingTests(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn('Linux assets validation failed', result.stderr)
 
+    def test_preexisting_staged_native_files_do_not_leak_into_current_hap(self):
+        result, reached = self.stage(assets=False, native=False, linux_mode='optional', finish='from-stage', stale=True)
+        self.assertTrue(reached, result.stderr)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_preexisting_staged_native_files_survive_failed_build(self):
+        result, reached = self.stage(assets=False, native=False, linux_mode='optional', stale=True)
+        self.assertTrue(reached, result.stderr)
+        self.assertEqual(result.returncode, 73, result.stderr)
+
+    def test_restore_does_not_remove_a_replaced_native_staging_directory(self):
+        result, _ = self.stage(assets=False, native=False, linux_mode='optional', stale=True, replaced=True)
+        self.assertNotEqual(result.returncode, 0)
+
     def test_optional_base_and_library_only_can_build_final_hap(self):
         for native in (False, True):
             with self.subTest(native=native):
@@ -413,6 +490,46 @@ class HapStagingTests(unittest.TestCase):
 
 
 class RunnerModeTests(unittest.TestCase):
+    def test_private_template_requires_verified_final_hap_before_upload(self):
+        template = (ROOT / 'tooling/ohos/ci/harmony-hap.yml').read_text()
+        match = re.search(r'      - name: Compose the runtime and build the unsigned sideload HAP\n.*?'
+                          r'        run: \|\n((?:          [^\n]*\n)+)', template, re.S)
+        self.assertIsNotNone(match)
+        # Execute precisely the trusted template run block with a synthetic
+        # producer, no actual private repository, network, SDK or release.
+        run = '\n'.join(line[10:] for line in match[1].splitlines())
+        for mode in ('legacy', 'legacy-permissive', 'missing', 'complete'):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as d:
+                root = Path(d)
+                scripts = root / 'tooling/ohos/ci'; scripts.mkdir(parents=True)
+                checks = root / 'runtime/ohos/package'; checks.mkdir(parents=True)
+                assets = root / 'fixtures'; fixture(assets)
+                source = root / 'input.hap'
+                complete = mode == 'complete'
+                with zipfile.ZipFile(source, 'w', compression=zipfile.ZIP_STORED) as hap:
+                    hap.writestr('resources/rawfile/dsh-runtime/runtime.zip', runtime_zip(assets if complete else None))
+                    if complete:
+                        hap.writestr('libs/arm64-v8a/libdsh_linux.so', b'synthetic native file')
+                (scripts / 'package-hap.sh').write_text('cp ' + str(source) + ' "$2"\n')
+                checker = checks / 'linux-assets.py'
+                if mode == 'legacy':
+                    checker.write_text('import argparse\np=argparse.ArgumentParser(); p.add_argument("--hap"); p.parse_args()\nprint("null")\n')
+                elif mode == 'legacy-permissive':
+                    checker.write_text('print("null")\n')
+                else:
+                    shutil.copy2(ROOT / 'runtime/ohos/package/linux-assets.py', checker)
+                output = root / 'github-output'
+                env = {**os.environ, 'AOT_PATH': str(root / 'unused'), 'RUNNER_TEMP': str(root),
+                       'GITHUB_RUN_ID': 'fixture', 'GITHUB_RUN_ATTEMPT': '1', 'GITHUB_OUTPUT': str(output)}
+                result = subprocess.run(['bash', '-e', '-o', 'pipefail', '-c', run], cwd=root, env=env,
+                                        capture_output=True, text=True, timeout=20)
+                if complete:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertIn('hap=', output.read_text())
+                else:
+                    self.assertNotEqual(result.returncode, 0, result.stdout)
+                    self.assertFalse(output.exists(), 'an unverified HAP may not be handed to upload-artifact')
+
     def test_public_ci_entry_gates_required_before_dependency_install(self):
         for mode, assets, native, reaches in [('optional', False, False, True),
                                               ('optional', True, False, False),

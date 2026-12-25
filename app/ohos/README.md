@@ -25,7 +25,9 @@ DSH_NODE_HEADERS=/path/to/node-v24.22.1/src \
 
 ## 可选 Linux 环境的分发
 
-本机 Node 引擎与 Linux 客体是不同能力。基础 HAP 可以刻意省略 Linux（`--linux-mode optional`）；即便 App 中有 Linux 设置项，缺资产的包仍无法通过首次安装补齐。若计划向用户交付支持 Linux 的 HAP，先依 [Linux 构建配方](../../runtime/ohos/linux/README.md) 生成六项资产及 `libdsh_linux.so`，组装时传 `--linux-assets`，并将 `--linux-mode required` 传给 `build-hap.sh` 或 `check-arkts.sh --full`。发布前再用 `runtime/ohos/package/linux-assets.py --hap <实际HAP> --linux-mode required` 检查实际包。普通公开 bootstrap HAP 不带 Linux；自签名、重启及重新安装 Linux 不会把这些文件放进包里。
+本机 Node 引擎与 Linux 客体是不同能力。基础 HAP 可以刻意省略 Linux（`--linux-mode optional`）；即便 App 中有 Linux 设置项，缺资产的包仍无法通过首次安装补齐。若计划向用户交付支持 Linux 的 HAP，先依 [Linux 构建配方](../../runtime/ohos/linux/README.md) 生成六项资产及 `libdsh_linux.so`，组装时传 `--linux-assets`，并将 `--linux-mode required` 传给 `build-hap.sh` 或 `check-arkts.sh --full`。发布前再用 `python3 -I -B runtime/ohos/package/linux-assets.py --hap <实际HAP> --linux-mode required` 检查实际包。普通公开 bootstrap HAP 不带 Linux；自签名、重启及重新安装 Linux 不会把这些文件放进包里。
+
+本机构建时，脚本临时将原有 native 暂存目录移到 app 下独立的 `.dsh-native-stage-keep.*` 备份再创建本轮专用目录；正常退出会恢复原目录。若构建被强制杀死或恢复时发现目录已被替换，请人工检查该备份与现有目录后恢复，脚本不会自动删除遗留备份。不要在同一 app 工作树并行运行多个构建。
 
 ## 测试包
 

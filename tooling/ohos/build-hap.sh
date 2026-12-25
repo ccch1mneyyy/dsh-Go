@@ -89,18 +89,44 @@ cp "$MODULE" "$MODULE_KEPT"
 ENGINE_HAR=""
 ENGINE_KEPT=""
 PREPARED=""
+LIBS_KEPT=""
+LIBS_STAGED=0
+LIBS_ID=""
+native_dir_id() {
+  python3 -I -B -c 'import os,stat,sys; s=os.lstat(sys.argv[1]); assert stat.S_ISDIR(s.st_mode); print(f"{s.st_dev}:{s.st_ino}")' "$1"
+}
 restore() {
+  local restore_failed=0
   if [[ -n "$ENGINE_KEPT" ]]; then mv -f "$ENGINE_KEPT" "$ENGINE_HAR"; fi
   if [[ -n "$PREPARED" ]]; then rm -rf "$PREPARED"; fi
   rm -rf pubspec_overrides.yaml ohos/.vendor
-  for lib in "${PREBUILT[@]}"; do rm -f "$LIBS/$lib"; done
-  rmdir "$LIBS" ohos/entry/libs 2>/dev/null || true
+  if [[ "$LIBS_STAGED" == 1 && ( -e "$LIBS" || -L "$LIBS" ) ]]; then
+    if [[ -n "$LIBS_ID" && "$(native_dir_id "$LIBS" 2>/dev/null || true)" == "$LIBS_ID" ]]; then
+      rm -rf "$LIBS"
+    else
+      printf 'Refusing to remove replaced native staging directory: %s\n' "$LIBS" >&2
+      restore_failed=1
+    fi
+  fi
+  if [[ -n "$LIBS_KEPT" ]]; then
+    if [[ -d "$LIBS_KEPT/original" ]]; then
+      if [[ -e "$LIBS" || -L "$LIBS" ]]; then
+        printf 'Refusing to overwrite native staging while restoring; original kept at %s\n' "$LIBS_KEPT" >&2
+        restore_failed=1
+      else
+        mv "$LIBS_KEPT/original" "$LIBS"
+      fi
+    fi
+    rmdir "$LIBS_KEPT" 2>/dev/null || true
+  fi
+  rmdir ohos/entry/libs 2>/dev/null || true
   rm -rf "$RAWFILE/dsh-runtime"
   rmdir "$RAWFILE" 2>/dev/null || true
   cp "$MODULE_KEPT" "$MODULE"
   rm -f "$MODULE_KEPT"
   cp "$LOCK" pubspec.lock
   rm -f "$LOCK"
+  if [[ "$restore_failed" == 1 ]]; then exit 1; fi
 }
 trap restore EXIT
 python3 -I -B "$DISTRIBUTION_HELPER" permissions --distribution "$DISTRIBUTION" --input "$MODULE_KEPT" --output "$MODULE"
@@ -118,7 +144,21 @@ UNSIGNED_CANDIDATES=("$APP/ohos/entry/build/default/outputs/default/entry-defaul
 # Never accept an earlier HAP as the result of this invocation.
 for hap in "${UNSIGNED_CANDIDATES[@]}"; do rm -f "$hap"; done
 
-mkdir -p "$LIBS"
+# Never package leftover libraries from a previous, interrupted invocation.
+# Move an existing staging directory out of the HAP's library tree, rather
+# than deleting it or overwriting the user's files. A fresh directory contains
+# only this build's explicitly selected prebuilt libraries; restore on exit.
+if [[ -e "$LIBS" || -L "$LIBS" ]]; then
+  [[ -d "$LIBS" && ! -L "$LIBS" ]] || { printf 'Native staging must be a real directory\n' >&2; exit 1; }
+  LIBS_KEPT="$(mktemp -d "$APP/.dsh-native-stage-keep.XXXXXXXX")"
+  mv "$LIBS" "$LIBS_KEPT/original"
+fi
+# Exclusive creation avoids taking ownership of a directory created by another
+# invocation between moving the old staging and creating the new one.
+mkdir -p "$(dirname "$LIBS")"
+mkdir "$LIBS"
+LIBS_ID="$(native_dir_id "$LIBS")"
+LIBS_STAGED=1
 for lib in "${PREBUILT[@]}"; do cp "$NATIVE_LIBS/$lib" "$LIBS/$lib"; done
 mkdir -p "$RAWFILE"
 python3 -I - "$RUNTIME" "$RAWFILE" <<'PY_RUNTIME_ARCHIVE'

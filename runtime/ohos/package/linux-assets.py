@@ -26,6 +26,7 @@ ARCHIVE = {'url': 'https://repo.huaweicloud.com/alpine/v3.24/releases/riscv64/al
            'bytes': 3451625, 'sha256': '010683db6c73b3ad1c334fc8f93f64ae748ef67ae6d69e964929aeaf8517bff3'}
 MAX_FILE = 512 * 1024 * 1024
 MAX_MANIFEST = 65536
+MAX_ROOT_MANIFEST = 16 * 1024 * 1024  # single-zip32 runtime composer limit
 CHUNK = 1024 * 1024
 
 
@@ -155,6 +156,37 @@ def publish_assets(image, destination):
             shutil.rmtree(staging)
 
 
+def verify_root_manifest_members(bundle, verified):
+    """Linux files must also be installed by the root runtime manifest."""
+    try:
+        entry = runtime_entry(bundle, 'manifest.json')
+    except ValueError as error:
+        raise ValueError('Linux runtime root manifest must be one ordinary Stored entry') from error
+    mode = (entry.external_attr >> 16) & 0xffff
+    if stat.S_IFMT(mode) not in (0, stat.S_IFREG):
+        raise ValueError('Linux runtime root manifest must be a regular file')
+    if not 0 < entry.file_size <= MAX_ROOT_MANIFEST:
+        raise ValueError('Linux runtime root manifest exceeds its size limit')
+    root = json.loads(bundle.read(entry).decode('utf-8'), object_pairs_hook=unique_object)
+    rows = root.get('files') if isinstance(root, dict) else None
+    if not isinstance(rows, list):
+        raise ValueError('Linux runtime root manifest must contain a files list')
+    expected = {DIRECTORY + '/' + row['path']: (row['size'], row['sha256'])
+                for row in verified['files']}
+    actual = {}
+    for row in rows:
+        if not isinstance(row, dict) or not isinstance(row.get('path'), str):
+            raise ValueError('Invalid Linux runtime root manifest file row')
+        path = row['path']
+        if path != DIRECTORY and not path.startswith(DIRECTORY + '/'):
+            continue
+        if path in actual or path not in expected or type(row.get('size')) is not int:
+            raise ValueError('Linux runtime root manifest contains duplicate, extra or invalid asset row')
+        actual[path] = (row['size'], row.get('sha256'))
+    if actual != expected:
+        raise ValueError('Linux runtime root manifest asset membership or bytes/SHA256 differs')
+
+
 def verify_runtime_archive(bundle, native_libraries, *, linux_mode='optional'):
     """Validate the actual pair; only a build that claims Linux must include it."""
     if linux_mode not in ('optional', 'required'):
@@ -190,7 +222,9 @@ def verify_runtime_archive(bundle, native_libraries, *, linux_mode='optional'):
             raise ValueError('Packaged Linux asset size differs from installation manifest')
         with bundle.open(entry) as stream:
             check_stream(stream, manifest[role])
-    return receipt(manifest, data)
+    verified = receipt(manifest, data)
+    verify_root_manifest_members(bundle, verified)
+    return verified
 
 
 def runtime_entry(bundle, name, *, transport=False):

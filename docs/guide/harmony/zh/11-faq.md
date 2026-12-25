@@ -72,7 +72,7 @@
 鸿蒙本机引擎下这些命令依赖 Linux 环境（见 [本机引擎与远程主机](03-engine-hosts.md#linux-环境)），按页面状态处理：
 
 - **未开启**：打开**开启 Linux**，首次准备完成后再让 AI 重试（准备期间命令会直接报错不排队）。
-- **`ERR_OHOS_LINUX_ASSETS_UNAVAILABLE`**：先确认 HAP 是否带有 Linux 所需的原生库与安装资产。缺件的 HAP 不能通过重新安装 Linux 修复，不要为此清除已有 Linux 数据；更换经检查的完整安装包，或暂用远程主机。
+- **暂不可用**并提示重新打开 App：这不一定意味着缺件。可在构建电脑的仓库目录中用 `python3 -I -B runtime/ohos/package/linux-assets.py --hap <HAP> --linux-mode required` 检查实际 HAP。诊断代码 `ERR_OHOS_LINUX_ASSETS_UNAVAILABLE` 可能未显示在页面上。若确认包内缺少客体库或安装资产，重新打开 App 或重新安装 Linux 都不能补齐；不要为此删除已有 Linux 数据。使用经过检查的完整 HAP 或远程主机。
 - 提示本机引擎未运行：先启动本机引擎；要求重新打开 App 时点**重新打开 App** 或手动重启后再开。
 - 提示原 Linux 数据无法继续用（常见于 App 更新后）：点**重新安装 Linux**（会清空 Linux 内安装的软件，不动工作区文件）后再开启。
 - **出错了**或附带错误码：反馈时连同错误码与诊断包一起提供。
