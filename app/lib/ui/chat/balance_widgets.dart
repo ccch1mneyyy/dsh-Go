@@ -406,14 +406,32 @@ class LowBalanceBanner extends ConsumerWidget {
                   onPressed: () {
                     final balance = ref.read(balanceProvider.notifier);
                     balance.dismissBanner();
-                    // For good: the same as 「不提醒」 in the balance sheet.
+                    // Leave the optional action reachable with assistive navigation.
+                    final keepAction = MediaQuery.accessibleNavigationOf(context);
                     ScaffoldMessenger.maybeOf(context)?.showSnackBar(
                       SnackBar(
-                        content: Text(l10n.viewBalanceBannerHidden),
-                        persist: true,
-                        action: SnackBarAction(
-                          label: l10n.viewBalanceTurnOff,
-                          onPressed: () => unawaited(balance.setThreshold(0)),
+                        duration: const Duration(milliseconds: 1500),
+                        persist: keepAction,
+                        showCloseIcon: keepAction,
+                        // A stock SnackBar puts its action and close icon in an
+                        // unbounded Row. Let long translated actions and large
+                        // text wrap inside the available width instead; the
+                        // native action still closes the bar and runs only once.
+                        padding: const EdgeInsetsDirectional.only(start: 16, end: 8),
+                        content: OverflowBar(
+                          alignment: MainAxisAlignment.spaceBetween,
+                          overflowAlignment: OverflowBarAlignment.end,
+                          spacing: 8,
+                          children: [
+                            Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 12),
+                              child: Text(l10n.viewBalanceBannerHidden),
+                            ),
+                            SnackBarAction(
+                              label: l10n.viewBalanceTurnOff,
+                              onPressed: () => unawaited(balance.setThreshold(0)),
+                            ),
+                          ],
                         ),
                       ),
                     );

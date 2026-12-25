@@ -4,6 +4,7 @@ import 'package:dsh_app/state/balance_state.dart';
 import 'package:dsh_app/ui/chat/balance_widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/harness.dart';
@@ -53,6 +54,42 @@ Future<void> _openEntry(WidgetTester tester, {required bool settings}) async {
 
 void main() {
   setUpAll(loadTestFonts);
+
+  const phones = TargetPlatformVariant({TargetPlatform.android, TargetPlatform.iOS});
+  testWidgets('closing the low-balance banner confirms briefly without turning reminders off', (tester) async {
+    await _openEntry(tester, settings: false);
+    final container = ProviderScope.containerOf(tester.element(find.byType(LowBalanceBanner)), listen: false);
+    await tester.tap(find.byTooltip('关闭'));
+    await tester.pumpAndSettle();
+    expect(find.text('去充值'), findsNothing);
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('本次打开不再提醒余额'), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 600));
+    await tester.pumpAndSettle();
+    expect(find.byType(SnackBar), findsNothing);
+    expect(container.read(balanceProvider).dismissed, isTrue);
+    expect(container.read(balanceProvider).threshold, defaultLowBalanceThreshold);
+  }, variant: phones);
+
+  for (final turnOff in [false, true]) {
+    testWidgets('accessible low-balance notice waits for ${turnOff ? 'turn off' : 'close'}', (tester) async {
+      tester.platformDispatcher.accessibilityFeaturesTestValue = const FakeAccessibilityFeatures(
+        accessibleNavigation: true,
+      );
+      addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+      await _openEntry(tester, settings: false);
+      final container = ProviderScope.containerOf(tester.element(find.byType(LowBalanceBanner)), listen: false);
+      await tester.tap(find.byTooltip('关闭'));
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 5));
+      final choice = turnOff ? find.text('不再提醒') : find.byTooltip('关闭');
+      expect(choice.hitTestable(), findsOneWidget);
+      await tester.tap(choice);
+      await tester.pumpAndSettle();
+      expect(find.byType(SnackBar), findsNothing);
+      expect(container.read(balanceProvider).threshold, turnOff ? 0 : defaultLowBalanceThreshold);
+    }, variant: phones);
+  }
 
   for (final settings in [true, false]) {
     final entry = settings ? 'balance sheet' : 'low-balance banner';
