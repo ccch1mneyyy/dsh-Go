@@ -1,10 +1,11 @@
 // #4188: the built-in DSH ACP backend returns only ids and cwd, and resumes without replay.
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { zstdCompressSync } from 'node:zlib';
+import { constants, zstdCompressSync } from 'node:zlib';
+import { frameAlignedZstd } from '../agent-host/lib/agents/zstd-frames.js';
 import { AgentHub } from '../agent-host/lib/agents/hub.js';
 
 function fixture(t) {
@@ -101,4 +102,37 @@ test('DSH prefers an actual ACP replay and does not expose unrelated, subagent o
   assert.equal(await hub.preview('acp:dsh', 'saved'), null);
   assert.equal(await hub.preview('acp:dsh', '../saved'), null);
   await assert.rejects(hub.preview('claude', 'saved'), { code: 'unsupported' });
+});
+
+test('a later unfinished frame is not presented as an older complete conversation', async t => {
+  const { hub, save } = fixture(t);
+  for (const tail of [
+    zstdCompressSync('unused', { params: { [constants.ZSTD_c_checksumFlag]: 1 } }).subarray(0, -1),
+    Buffer.from([0x50, 0x2a, 0x4d, 0x18, 2, 0, 0, 0, 0xaa]), // skippable frame missing one byte
+    Buffer.from('not a frame'),
+  ]) {
+    appendFileSync(save(turns), tail);
+    assert.equal(await hub.preview('acp:dsh', 'saved'), null);
+  }
+});
+
+test('the compatibility writer preserves all input bytes and never crosses a frame in one write', async () => {
+  const repeated = Buffer.alloc(380000, 97); // multi-block; also exercises RLE blocks
+  const skippable = Buffer.from([0x5f, 0x2a, 0x4d, 0x18, 4, 0, 0, 0, 0x28, 0xb5, 0x2f, 0xfd]);
+  const frames = [zstdCompressSync(''), skippable,
+    zstdCompressSync(repeated, { params: { [constants.ZSTD_c_checksumFlag]: 1 } }), zstdCompressSync('tail')];
+  const all = Buffer.concat(frames);
+  for (const size of [1, 7, 31, all.length]) {
+    const input = (async function* () {
+      for (let i = 0; i < all.length; i += size) yield all.subarray(i, i + size);
+    })();
+    let frame = 0, offset = 0;
+    for await (const bytes of frameAlignedZstd(input)) {
+      assert.ok(bytes.length > 0 && offset + bytes.length <= frames[frame].length);
+      assert.deepEqual(bytes, frames[frame].subarray(offset, offset + bytes.length));
+      offset += bytes.length;
+      if (offset === frames[frame].length) { frame++; offset = 0; }
+    }
+    assert.equal(frame, frames.length);
+  }
 });

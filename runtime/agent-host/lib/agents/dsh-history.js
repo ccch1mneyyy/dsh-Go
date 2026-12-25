@@ -3,9 +3,8 @@
 import { createReadStream } from 'node:fs';
 import { readdir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
-import { pipeline } from 'node:stream';
 import { StringDecoder } from 'node:string_decoder';
-import * as zlib from 'node:zlib';
+import { readZstdFile } from './zstd-frames.js';
 
 async function entries(dir) {
   return readdir(dir, { withFileTypes: true }).catch(() => []);
@@ -56,9 +55,7 @@ function message({ type, data: d, seq }) {
 
 /** Not readline inside a pipeline: when its reader stops early or throws, that fails again where nobody can catch it. */
 async function* linesOf(file, compressed) {
-  const raw = createReadStream(file);
-  // Whatever goes wrong comes out of the loop below; stopping it closes both.
-  const source = compressed ? pipeline(raw, zlib.createZstdDecompress(), () => {}) : raw;
+  const source = compressed ? readZstdFile(file) : createReadStream(file);
   const decoder = new StringDecoder('utf8');
   let rest = '';
   for await (const chunk of source) {
@@ -82,7 +79,6 @@ export async function readDshLog(file, id, limit) {
     }
   }
   const compressed = file.endsWith('.zstd');
-  if (compressed && !zlib.createZstdDecompress) return;
   try {
     // Consecutive zstd frames form one JSONL stream. A frame boundary need not end a line.
     for await (const line of linesOf(file, compressed)) {
