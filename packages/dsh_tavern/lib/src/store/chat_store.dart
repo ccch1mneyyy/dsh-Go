@@ -1394,9 +1394,11 @@ class ChatStore {
 
   List<StoredNode> allNodes(String chatId) {
     _chatRow(chatId);
-    return [
-      for (final row in _db.select(
-        '''
+    return [for (final row in _allNodeRows(chatId, _nodeColumns)) _storedNode(row)];
+  }
+
+  ResultSet _allNodeRows(String chatId, String columns) => _db.select(
+    '''
 WITH siblings AS (
   SELECT seq,
     row_number() OVER (PARTITION BY parent_id ORDER BY seq) - 1 AS sibling_index,
@@ -1407,14 +1409,61 @@ WITH siblings AS (
   FROM nodes
   WHERE chat_id = ? AND deleted_by IS NULL
 )
-SELECT $_nodeColumns, s.sibling_index, s.sibling_count
+SELECT $columns, s.sibling_index, s.sibling_count
 FROM siblings s JOIN nodes n ON n.seq = s.seq
 ORDER BY n.seq
 ''',
-        [chatId],
-      ))
-        _storedNode(row),
+    [chatId],
+  );
+
+  /// The branch browser does not need whole historical request inspections,
+  /// imported documents, reasoning or usage. Keep those in [allNodes] for
+  /// operations that really consume them (such as lossless export).
+  List<TavernTreeNode> tree(String chatId) {
+    final leaf = chatCurrentLeafId(chatId);
+    final rows = _allNodeRows(chatId, _treeNodeColumns);
+    final byId = {for (final row in rows) row['id'] as String: row['parent_id'] as String?};
+    final currentPath = <String>{};
+    var id = leaf;
+    while (id != null) {
+      if (!byId.containsKey(id) || !currentPath.add(id)) {
+        throw StateError('The selected message path is disconnected or cyclic.');
+      }
+      id = byId[id];
+    }
+    return [
+      for (final row in rows)
+        TavernTreeNode(
+          nodeId: row['id'] as String,
+          parentId: row['parent_id'] as String?,
+          role: TavernRole.values.byName(row['role'] as String),
+          speaker: _unguardText(row['speaker'])!,
+          // Use Dart code points, not SQLite substr(): embedded NULs and
+          // supplementary Unicode characters are part of the preview.
+          preview: String.fromCharCodes(_unguardText(row['body'])!.runes.take(64)),
+          at: _date(row['at']),
+          isCurrentPath: currentPath.contains(row['id']),
+          siblingIndex: row['sibling_index'] as int,
+          siblingCount: row['sibling_count'] as int,
+          hidden: row['hidden'] == 1,
+          branchName: _treeBranchName(row),
+          speakerCharacterId: _unguardText(row['speaker_character_id']),
+        ),
     ];
+  }
+
+  static String? _treeBranchName(Row row) {
+    // A JSON object written by Dart can exceed SQLite JSON1's nesting limit.
+    // Fall back to the original Dart reader for such records, never guess or
+    // silently discard their legitimate label.
+    final unprojected = row['unprojected_extra'];
+    if (unprojected == null) {
+      final label = row['branch_name'];
+      return label == null ? null : jsonDecode(label as String) as String;
+    }
+    final own = _map(unprojected)['dshgo'];
+    final name = own is Map<String, Object?> ? own['branchName'] : null;
+    return name is String ? name : null;
   }
 
   List<StoredNode> children(String chatId, String? parentId) {
@@ -2956,6 +3005,19 @@ ORDER BY n.seq
     char(1) || n.reasoning AS reasoning, n.at, n.hidden, n.usage, n.extra, n.original,
     char(1) || n.stream_text AS stream_text, char(1) || n.stream_reasoning AS stream_reasoning,
     n.deleted_by, n.reported_usage, char(1) || n.speaker_character_id AS speaker_character_id''';
+
+  // Do not transfer complete extra/original JSON across the SQLite boundary
+  // just to read one optional branch label. Project the JSON string literal
+  // rather than SQLite-decoded text: lone UTF-16 surrogates are valid in
+  // Dart strings but cannot be transported as raw UTF-8 by SQLite.
+  static const _treeNodeColumns = '''
+    n.id, n.parent_id, n.role, char(1) || n.speaker AS speaker,
+    char(1) || coalesce(n.stream_text, n.text) AS body, n.at, n.hidden,
+    char(1) || n.speaker_character_id AS speaker_character_id,
+    CASE WHEN json_valid(n.extra) THEN
+      CASE WHEN json_type(n.extra, '\$.dshgo.branchName') = 'text'
+        THEN n.extra -> '\$.dshgo.branchName' END END AS branch_name,
+    CASE WHEN NOT json_valid(n.extra) THEN n.extra END AS unprojected_extra''';
 
   // Public path reads keep the complete message, without StoredNode documents.
   static const _messageColumns = '''
