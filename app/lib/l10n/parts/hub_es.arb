@@ -253,6 +253,7 @@
   "whaleIslandClaimUnauthorized": "Tu sesión de GitHub expiró. Vuelve a conectarla para sincronizar tu número.",
   "whaleIslandStageLoading": "Encendiendo la lámpara de tu Isla de la Ballena 3D…",
   "whaleIslandStageUnavailable": "El motor 3D de la Isla de la Ballena no pudo cargarse ahora. Inténtalo más tarde.",
+  "whaleIslandStagePlatformUnavailable": "Esta plataforma no dispone de un WebView integrado para la escena 3D de la Isla de la Ballena. Se muestra una vista previa estática del tema.",
   "whaleIslandZeroScopeNote": "Sin permisos de escritura · Solo verifica Star pública",
   "whaleIslandUnlockCelebration": "Bienvenido a casa, guardián de la Isla de la Ballena n.º {serialNo}",
   "whaleIslandStatsScarcity": "{claimed} exploradores ya tienen isla · Próximo n.º {nextSerial}",

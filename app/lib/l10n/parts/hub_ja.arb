@@ -253,6 +253,7 @@
   "whaleIslandClaimUnauthorized": "GitHub のログイン状態が期限切れです。再接続してから島番号を同期してください。",
   "whaleIslandStageLoading": "3D クジラ島の灯りを点けています…",
   "whaleIslandStageUnavailable": "現在 3D クジラ島を読み込めません。しばらくしてからお試しください。",
+  "whaleIslandStagePlatformUnavailable": "このプラットフォームには 3D クジラ島用の組み込み WebView がありません。代わりにテーマの静止プレビューを表示しています。",
   "whaleIslandZeroScopeNote": "書き込み権限なし · 公開 Star 状態のみ確認",
   "whaleIslandUnlockCelebration": "おかえりなさい、第 {serialNo}号クジラ島のオーナー",
   "whaleIslandStatsScarcity": "{claimed}人の星見者が入島済み · 次の番号 NO. {nextSerial}",

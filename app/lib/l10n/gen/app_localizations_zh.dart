@@ -16753,6 +16753,9 @@ class L10nZh extends L10n {
   String get whaleIslandStageUnavailable => '3D 鲸屿引擎暂时无法加载，可稍后重试。';
 
   @override
+  String get whaleIslandStagePlatformUnavailable => '当前平台缺少内嵌 WebView，暂不支持 3D 鲸屿。这里展示的是主题示意图。';
+
+  @override
   String get whaleIslandZeroScopeNote => '零仓库写权限 · 仅核验公开点星状态';
 
   @override

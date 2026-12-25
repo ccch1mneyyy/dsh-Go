@@ -333,6 +333,7 @@
   "whaleIslandClaimUnauthorized": "Your GitHub sign-in expired. Reconnect GitHub to sync your island number.",
   "whaleIslandStageLoading": "Lighting the 3D cabin lamp…",
   "whaleIslandStageUnavailable": "Couldn't load the 3D Whale Island scene right now. Please try again.",
+  "whaleIslandStagePlatformUnavailable": "This platform has no embedded WebView for the 3D Whale Island scene. A static theme preview is shown instead.",
   "whaleIslandZeroScopeNote": "Zero write scope · Checks public star status only",
   "whaleIslandUnlockCelebration": "Welcome home, keeper of Whale Island #{serialNo}",
   "@whaleIslandUnlockCelebration": {
