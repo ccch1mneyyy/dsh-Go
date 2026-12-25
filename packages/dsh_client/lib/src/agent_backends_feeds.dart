@@ -84,7 +84,8 @@ class _SessionFeed {
     if (cursor != null) _copy.restart(cursor.epoch, cursor.before - 1);
   }
 
-  // Reconnect keeps the original lower bound together with the cached suffix.
+  // Only the oldest loaded page contributes a seed on reattach.
+  final _prefix = <JsonMap>[];
   JsonMap? _window;
 
   final HiveNode _node;
@@ -104,6 +105,12 @@ class _SessionFeed {
   JsonMap? _state;
 
   bool get followed => _sub != null;
+
+  void prepend(AgentHistoryWindow cursor, JsonMap? next, List<JsonMap> events) {
+    if (_copy.epoch != cursor.epoch || _window?['before'] != cursor.before) return;
+    _prefix.insertAll(0, events);
+    _window = next;
+  }
 
   /// Completes once everything up to the Host's answer is here.
   Future<void> follow() {
@@ -134,6 +141,7 @@ class _SessionFeed {
 
   void _take(List<FeedEntry> entries, FeedChange change) {
     if (change.reset) {
+      _prefix.clear();
       _window = null;
       _copy.restart(change.epoch, change.floor ?? 0);
       _state = null;
@@ -184,7 +192,9 @@ class _SessionFeed {
       _told = at;
       _tell(reset: reset);
     });
-    return AgentAttachment.fromJson({...view, ...?_state, 'window': _window, 'events': _eventsAfter(0)});
+    return AgentAttachment.fromJson({
+      ...view, ...?_state, 'window': _window, 'events': [..._prefix, ..._eventsAfter(0)],
+    });
   }
 
   void _tell({bool reset = false}) {

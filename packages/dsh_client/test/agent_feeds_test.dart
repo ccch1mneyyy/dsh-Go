@@ -48,7 +48,7 @@ class _Socket extends StreamView<dynamic> implements WebSocket {
       case 'agent-history':
         expect(request['epoch'], host.node.feed('s/$key').epoch);
         expect(request['before'], 371);
-        answer({'events': host.events.sublist(340, 370)});
+        answer({'events': host.events.sublist(340, 370), 'window': {'epoch': request['epoch'], 'before': 341}});
       case 'permission':
         answer(host.already == null ? {} : {'already': host.already});
       case 'detach':
@@ -130,6 +130,19 @@ void main() {
     final page = await channel.historyBefore(key, attached.window!);
     expect(page.events.last['text'], startsWith('message 370 '));
     expect(texts((await pushed).events), ['live']);
+    host.socket.drop();
+    await settle();
+    final again = await channel.attach(key);
+    expect(again.window?.before, 341);
+    expect(again.events, hasLength(61));
+    expect(texts(again.events).first, startsWith('message 341 '));
+    expect(texts(again.events).last, 'live');
+    await channel.detach(key);
+    host.node.feed('s/$key').restart('new', 0);
+    host.say('replacement');
+    final reset = await channel.attach(key);
+    expect(reset.window, isNull);
+    expect(texts(reset.events), ['replacement']);
   });
 
   test('attaching brings the log, then what follows, each once', () async {

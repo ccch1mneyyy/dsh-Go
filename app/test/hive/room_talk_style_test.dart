@@ -73,6 +73,14 @@ class _PagingWatch extends HiveWatch {
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
+  testWidgets('short room requests earlier messages without a scroll gesture', (tester) async {
+    final watch = _PagingWatch();
+    addTearDown(watch.dispose);
+    final sources = hiveSampleAcross(watch: watch);
+    await _open(tester, room: 'r9', sources: () => sources);
+    expect(watch.loads, ['r9']);
+  });
+
   testWidgets('scrolling towards older messages requests the previous page from the room holder', (tester) async {
     final watch = _PagingWatch();
     addTearDown(watch.dispose);

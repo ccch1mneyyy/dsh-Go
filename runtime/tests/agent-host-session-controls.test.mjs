@@ -81,12 +81,18 @@ for (const [name, Hub, commands, run] of [['host', HostHub, hostCommands, hostRu
     f.sessions.get(key).emit([
       { type: 'tool.call', callId: 't' },
       { type: 'permission.request', request: { requestId: 'p', callId: 't' } },
+      { type: 'subagent.start', agentId: 'a', parentCallId: 't' },
+      { type: 'subagent.progress', agentId: 'a', summary: 'running' },
+      { type: 'subagent.start', agentId: 'b' },
+      { type: 'subagent.start', agentId: 'done' },
+      { type: 'subagent.end', agentId: 'done' },
       ...Array.from({ length: 31 }, (_, i) => ({ type: 'user.message', id: `u${i}`, text: 'same' })),
     ]);
     const snapshot = ok(await f.call({ op: 'open', backend: 'codex', window: 30, target: { kind: 'resume', sessionId: 'messages' } }));
     assert.equal(snapshot.events.length, 30);
     assert.equal(snapshot.events[0].id, 'u1');
-    assert.deepEqual(snapshot.window.seed.map(e => e.type), ['tool.call', 'permission.request']);
+    assert.deepEqual(snapshot.window.seed.map(e => e.type), ['tool.call', 'permission.request', 'subagent.start', 'subagent.progress', 'subagent.start']);
+    assert.deepEqual(snapshot.window.seed.slice(2).map(e => e.agentId), ['a', 'a', 'b']);
     const page = ok(await f.call({ op: 'agent-history', key, ...snapshot.window }));
     assert.equal(page.events.at(-1).id, 'u0');
     assert.equal(page.window, undefined);

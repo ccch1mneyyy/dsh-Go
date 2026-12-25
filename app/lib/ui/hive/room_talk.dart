@@ -88,14 +88,17 @@ class _RoomTalkState extends State<RoomTalk> {
     super.dispose();
   }
 
+  void _loadEarlier() {
+    final room = widget.room, watch = room.source.watch;
+    if (watch != null && watch.hasEarlier(room.id)) {
+      unawaited(hiveTry(context, () => watch.loadEarlier(room.id)));
+    }
+  }
+
   void _scrolled() {
     final position = _scroll.position, up = position.pixels - position.minScrollExtent;
-    final room = widget.room, watch = room.source.watch;
-    if (position.extentAfter < 160 &&
-        position.userScrollDirection == ScrollDirection.reverse &&
-        watch != null &&
-        watch.hasEarlier(room.id)) {
-      unawaited(hiveTry(context, () => watch.loadEarlier(room.id)));
+    if (position.extentAfter < 160 && position.userScrollDirection == ScrollDirection.reverse) {
+      _loadEarlier();
     }
     // Further off than a line: the person is reading.
     final away = _away ? up > 8 : up > 72;
@@ -150,6 +153,11 @@ class _RoomTalkState extends State<RoomTalk> {
   @override
   Widget build(BuildContext context) {
     final entries = _entries, settled = _settled, since = entries.length - settled;
+    if (widget.room.source.watch?.hasEarlier(widget.room.id) == true) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _scroll.hasClients && _scroll.position.maxScrollExtent == 0) _loadEarlier();
+      });
+    }
     final unread = entries
         .skip(settled)
         .where(

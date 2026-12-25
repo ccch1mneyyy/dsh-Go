@@ -10,6 +10,10 @@ function seedOf(entries, end) {
   const facts = new Map(), open = new Map();
   for (let i = 0; i < end; i++) {
     const [, e] = entries[i];
+    // A subagent can outlive the turn and the tool call that launched it.
+    if (e.type === 'subagent.start') open.set(`agent/${e.agentId}`, [i]);
+    if (e.type === 'subagent.progress') open.get(`agent/${e.agentId}`)?.push(i);
+    if (e.type === 'subagent.end') open.delete(`agent/${e.agentId}`);
     if (e.parentCallId != null) continue;
     if (e.type === 'session.reset') {
       open.clear();

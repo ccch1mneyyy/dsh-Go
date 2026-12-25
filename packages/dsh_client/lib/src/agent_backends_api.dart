@@ -889,11 +889,16 @@ class AgentChannel {
   Future<AgentAttachment> attach(String key) => _attachment('attach', {'key': key});
 
   Future<({AgentHistoryWindow? window, List<JsonMap> events})> historyBefore(String key, AgentHistoryWindow cursor) async {
+    final session = _feeds._sessions[key];
     final page = asMapOrEmpty(await request('agent-history', {
       'key': key, 'epoch': cursor.epoch, 'before': cursor.before,
     }));
     final window = AgentHistoryWindow.parse(page['window']);
-    return (window: window, events: <JsonMap>[...?window?.seed, ...asListOrEmpty(page['events']).map(asMapOrEmpty)]);
+    final events = asListOrEmpty(page['events']).map(asMapOrEmpty).toList();
+    if (session != null && identical(session, _feeds._sessions[key])) {
+      session.prepend(cursor, asMap(page['window']), events);
+    }
+    return (window: window, events: <JsonMap>[...?window?.seed, ...events]);
   }
 
   Future<void> detach(String key) async {
