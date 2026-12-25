@@ -9,6 +9,7 @@ import 'dart:io';
 
 import 'package:path_provider/path_provider.dart';
 
+import '../desktop/platform.dart' show isDesktop;
 import '../launch/custom_launch.dart' show CustomLaunch, LaunchMediaKind;
 import '../launch/launch_import.dart';
 import '../plugins/native/native_file_platform.dart';
@@ -36,8 +37,8 @@ class WallpaperImport {
          action: 'wallpaper',
        );
 
-  /// Clips are taken where the platform plays them (`dsh/launch_clip`): not on HarmonyOS.
-  static bool get videosHere => Platform.operatingSystem != 'ohos';
+  /// Clips are taken where the platform plays them (`dsh/launch_clip`): not on HarmonyOS or desktop.
+  static bool get videosHere => !isDesktop && Platform.operatingSystem != 'ohos';
 
   final Future<Directory> Function() directory;
   final LaunchImport _launch;

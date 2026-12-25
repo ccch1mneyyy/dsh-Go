@@ -27,6 +27,9 @@ class NativeSelectedFile {
 }
 
 abstract interface class NativeFilePlatform {
+  /// System picker for this runtime. Every feature must start from the same choice.
+  factory NativeFilePlatform.system() => isDesktop ? DesktopNativeFilePlatform() : MethodNativeFilePlatform();
+
   Future<bool> supported();
   Future<List<NativeSelectedFile>> pick(PickFileEffect effect);
   Future<void> cancel(String owner);
@@ -318,7 +321,5 @@ class DesktopNativeFilePlatform implements NativeFilePlatform {
   }
 }
 
-final nativeFilePlatformProvider = Provider<NativeFilePlatform>(
-  (ref) => isDesktop ? DesktopNativeFilePlatform() : MethodNativeFilePlatform(),
-);
+final nativeFilePlatformProvider = Provider<NativeFilePlatform>((ref) => NativeFilePlatform.system());
 final nativeFileSupportedProvider = FutureProvider<bool>((ref) => ref.watch(nativeFilePlatformProvider).supported());

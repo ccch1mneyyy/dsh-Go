@@ -10,6 +10,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../desktop/platform.dart' show isDesktop;
 import '../plugins/native/native_effects.dart';
 import '../plugins/native/native_file_platform.dart';
 import 'custom_launch.dart';
@@ -96,11 +97,13 @@ class LaunchImport {
     ClipProber? probeClip,
     Future<Directory> Function()? directory,
     DateTime Function()? now,
-    this.maxBytes = CustomLaunch.maxVideoBytes,
-    this.videos = true,
+    int? maxBytes,
+    bool? videos,
     this.pictureLimit,
     this.action = 'launch',
-  }) : platform = platform ?? MethodNativeFilePlatform(),
+  }) : videos = videos ?? !isDesktop,
+       maxBytes = maxBytes ?? ((videos ?? !isDesktop) ? CustomLaunch.maxVideoBytes : CustomLaunch.maxImageBytes),
+       platform = platform ?? NativeFilePlatform.system(),
        probeClip = probeClip ?? _probeClip,
        directory = directory ?? launchDirectory,
        now = now ?? DateTime.now;

@@ -39,7 +39,7 @@ Future<void> _startApp([List<String> args = const []]) async {
   // enters the configured engine directly without flashing DSH.
   await Future.wait([
     AppLanguageController.load(),
-    LaunchController.begin(),
+    if (!isDesktop) LaunchController.begin(),
     LocalPaths.load(),
     AgentBackendChoiceController.preload(defaultHost: isDesktop ? HostRef.thisComputer : HostRef.local),
   ]);
@@ -55,7 +55,8 @@ Future<void> _startApp([List<String> args = const []]) async {
   // through AnnotatedRegion(dshSystemOverlay(...)).
   if (isDesktop) {
     // No system bars to colour; the window is set up (frameless, remembered place, tray) first.
-    await DesktopWindow.instance.init(startMinimized: args.contains('--minimized'));
+    final foreground = await DesktopWindow.instance.init(startMinimized: args.contains('--minimized'));
+    await LaunchController.begin(desktopForeground: foreground);
     final container = ProviderContainer(
       overrides: [...thisComputerOverrides(), windowControlsProvider.overrideWithValue(DesktopWindow.instance)],
     );

@@ -1,6 +1,6 @@
 // 设置 › 主题: light / dark, the palette (six presets,
 // a custom hue, the wallpaper), the feature tile style, the launcher icon (and a
-// picture shortcut) and the launch screen (those two on Android only).
+// picture shortcut where the launcher can pin it) and the launch screen.
 //
 // Every picker on the page shares one grid: previews start 16 from the card's
 // edges and sit 12 apart, labels 8 under them (TileStylePicker, AppIconPicker).
@@ -15,14 +15,16 @@ import '../../../feel/feel.dart';
 import '../../../l10n/l10n.dart';
 import '../../../state/android_features.dart';
 import '../../../state/appearance_state.dart';
+import '../../../state/launch_screen_state.dart';
 import '../../../state/settings_state.dart';
 import '../../../ui_config/ui_config.dart';
-import '../../../wallpaper/wallpaper_import.dart';
+import '../../../state/wallpaper_state.dart';
 import '../../common/expand_reveal.dart';
 import '../../common/pressable.dart';
 import '../../shell/page_frame.dart';
 import '../../theme/app_icons.dart';
 import '../../theme/theme.dart';
+import '../index/spots.dart' show SettingsHost;
 import '../settings_widgets.dart';
 import 'app_icon_picker.dart';
 import 'hue_slider.dart';
@@ -86,7 +88,8 @@ class AppearancePage extends ConsumerWidget {
     final appearance = ref.watch(appearanceProvider);
     final wallpaper = ref.watch(wallpaperAccentProvider).value;
     // A picture as a launcher shortcut: Android and HarmonyOS, not iOS.
-    final pictureShortcut = ref.watch(operatingSystemProvider) != 'ios';
+    final pictureShortcut = Spots.iconShortcut.availableOn(SettingsHost.fromOS(ref.watch(operatingSystemProvider)));
+    final launch = ref.watch(launchImportProvider);
     final includeThemePacks = showThemePacks ?? ThemeRevealHost.presentIn(context);
     return AppPage.list(
       title: l10n.pluginsTheme,
@@ -116,12 +119,16 @@ class AppearancePage extends ConsumerWidget {
         ),
         SettingsSection(
           title: l10n.launchScreenTitle,
-          footer: Text(l10n.launchFooter),
+          footer: Text(
+            launch.videos
+                ? l10n.launchFooter
+                : '${l10n.wallpaperUnsupported} · ≤ ${launchFileSize(launch.maxPictureBytes)}',
+          ),
           children: [SpotAnchor(spot: Spots.launchScreen, child: const LaunchScreenSection())],
         ),
         SettingsSection(
           title: l10n.wallpaperTitle,
-          footer: Text(WallpaperImport.videosHere ? l10n.wallpaperFooterMedia : l10n.wallpaperFooter),
+          footer: Text(ref.watch(wallpaperImportProvider).videos ? l10n.wallpaperFooterMedia : l10n.wallpaperFooter),
           children: [SpotAnchor(spot: Spots.wallpaper, child: const WallpaperSection())],
         ),
         if (includeThemePacks)

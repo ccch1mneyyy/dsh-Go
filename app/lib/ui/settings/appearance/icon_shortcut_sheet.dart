@@ -60,11 +60,13 @@ Future<void> showIconShortcutSheet(BuildContext context) => showAppSheet<void>(
 /// Reads one picture with the system photo picker: its bytes, or null when cancelled.
 typedef PicturePicker = Future<Uint8List?> Function();
 
-final shortcutPicturePickerProvider = Provider<PicturePicker>((ref) => _pickPicture);
+final shortcutPicturePickerProvider = Provider<PicturePicker>((ref) {
+  final platform = ref.watch(nativeFilePlatformProvider);
+  return () => _pickPicture(platform);
+});
 
-Future<Uint8List?> _pickPicture() async {
+Future<Uint8List?> _pickPicture(NativeFilePlatform platform) async {
   const max = 8 * 1024 * 1024;
-  final platform = MethodNativeFilePlatform();
   final owner = 'shortcut${DateTime.now().microsecondsSinceEpoch}'.padRight(32, '0').substring(0, 32);
   try {
     final files = await platform.pick(
