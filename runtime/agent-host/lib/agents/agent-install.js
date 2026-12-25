@@ -12,10 +12,9 @@ import { pipeline } from 'node:stream/promises';
 import { installClaudeSdk } from './claude-sdk.js';
 import { cleanAgentDiagnostic } from './diagnostics.js';
 import { installPackages, runManager } from './package-install.js';
+import { PI_PACKAGES, piInstallPlan, locatePiComponents } from './pi-components.js';
 
 const CODEX_VERSION = '0.177.4';
-const PI_VERSION = '1.10.0';
-const PI_ACP_VERSION = '0.0.36';
 const MB = 1 << 20;
 
 /** install.sh's Linux platform names. Its musl probes, with the musl loader standing in for `ldd /bin/ls`. */
@@ -39,8 +38,7 @@ export function installationOf(id, module) {
   if (id === 'claude') return { kind: 'claude-sdk', version: module.CLAUDE_SDK_VERSION };
   if (id === 'codex') return { kind: 'npm-global', version: CODEX_VERSION, packages: [{ name: '@openai/codex', version: CODEX_VERSION }] };
   if (id === 'acp:pi') {
-    return { kind: 'npm-global', version: PI_VERSION,
-      packages: [{ name: '@earendil-works/pi-coding-agent', version: PI_VERSION }, { name: 'pi-acp', version: PI_ACP_VERSION }] };
+    return { kind: 'npm-global', version: PI_PACKAGES.cli.version, packages: Object.values(PI_PACKAGES) };
   }
   // The release manifest names the version, so there is none to pin.
   if (id === 'acp:agy' && agyRelease.platform) return { kind: 'agy-release', version: 'latest' };
@@ -121,7 +119,7 @@ async function verifyUntilStopped(verify, signal) {
 }
 
 /** `verify()` detects the backend again; an install only counts once detection finds it. */
-export async function installAgent(id, module, dataRoot, { signal: shutdown, installTimeoutMs = 10 * 60_000, onProgress, verify, env } = {}) {
+export async function installAgent(id, module, dataRoot, { signal: shutdown, installTimeoutMs = 10 * 60_000, onProgress, verify, env, piComponents } = {}) {
   // Registry checks, retries, downloads and verification share one deadline per job.
   const deadline = AbortSignal.timeout(installTimeoutMs);
   const signal = shutdown ? AbortSignal.any([shutdown, deadline]) : deadline;
@@ -136,9 +134,14 @@ export async function installAgent(id, module, dataRoot, { signal: shutdown, ins
   }
   const manager = spec.kind === 'agy-release' ? 'agy' : 'npm';
   try {
+    const plan = id === 'acp:pi' ? piInstallPlan(piComponents ?? locatePiComponents(module, { env })) : { packages: spec.packages };
+    if (plan.blocked) {
+      onProgress?.({ stage: 'failed', manager });
+      return { ok: false, tail: [cleanAgentDiagnostic(plan.blocked)] };
+    }
     const result = spec.kind === 'agy-release'
       ? await installAgy({ signal, onProgress })
-      : await installPackages(spec.packages, { global: true, signal, onProgress, env });
+      : await installPackages(plan.packages, { global: true, signal, onProgress, env });
     let ok = result.code === 0 && !signal.aborted;
     if (ok) {
       const detected = await verifyUntilStopped(verify, signal);

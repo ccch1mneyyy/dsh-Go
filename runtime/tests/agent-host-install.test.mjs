@@ -100,7 +100,7 @@ async function fixture(body, options = {}) {
       const diagnosticLog = createDiagnosticLog(dataRoot,{debug:line=>diagnostics.push(line),warn:line=>diagnostics.push(line)});
       const hub = new AgentHub({dataRoot,logger:diagnosticLog,load:async()=>({
         CLAUDE_SDK_VERSION:'0.3.346',claudeBackend:backend('claude'),codexBackend:backend('codex'),
-        ACP_PRESETS:[{key:'pi',label:'Pi'},{key:'agy',label:'Antigravity'}],createAcpBackend:spec=>backend('acp:'+spec.key),
+        ACP_PRESETS:[{key:'pi',label:'Pi',command:'pi-acp'},{key:'agy',label:'Antigravity',command:'agy'}],createAcpBackend:spec=>backend('acp:'+spec.key),
         useClaudeSdkModule(){},
       })});
       try {${body}} finally {await hub.dispose();await diagnosticLog.close();}
@@ -108,7 +108,7 @@ async function fixture(body, options = {}) {
     const { stdout } = await run(process.execPath, ['--input-type=module', '-e', script], {
       timeout: 20_000,
       env: {
-        ...Object.fromEntries(Object.entries(process.env).filter(([key]) => key.toUpperCase() !== 'PATH')),
+        ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !['PATH', 'PI_ACP_PI_COMMAND'].includes(key.toUpperCase()))),
         PATH: bin, FIXTURE_ROOT: root,
         SKIP_PACKAGE: options.skipPackage ?? '', SKIP_COMMAND: options.skipCommand ?? '',
         STUBBORN: options.stubborn ? '1' : '', OLD_DETECT: options.oldDetect ? '1' : '',
@@ -126,6 +126,53 @@ test('missing Codex and Pi advertise their fixed installation versions', async (
   assert.equal(rows.find(row => row.id === 'codex').install.version, '0.177.4');
   assert.equal(rows.find(row => row.id === 'acp:pi').install.version, '1.10.0');
 });
+
+// The issue reports `where pi` succeeding while the independent ACP adapter
+// is missing. Check both directions using the same install/detect path on each
+// shipped runtime. On Windows the fixture writes .cmd shims, as npm does.
+for (const bridge of [false, true]) {
+  for (const existing of ['pi', 'pi-acp']) {
+    test(`${bridge ? 'bridge' : 'host'} Pi distinguishes and installs only the missing component (${existing} exists)`, async () => {
+      const missing = existing === 'pi' ? 'pi-acp' : 'pi';
+      const result = await fixture(`
+        fs.writeFileSync(command(${JSON.stringify(existing)}),'pre-existing',{mode:0o755});
+        const read = async mode => (await hub.list({mode,refresh:true,only:['acp:pi']})).find(row=>row.id==='acp:pi');
+        const fast=await read('fast'), full=await read('full');
+        const installed=await hub.install('acp:pi');
+        const after=await read('full');
+        const retained=fs.readFileSync(command(${JSON.stringify(existing)}),'utf8');
+        console.log(JSON.stringify({fast,full,installed,after,retained}));
+      `,{bridge});
+      for (const row of [result.fast,result.full]) {
+        assert.equal(row.installed,false);
+        assert.equal(row.cliFound,true);
+        assert.equal(row.status,'needs-component');
+        assert.equal(row.resumable,false);
+        assert.match(row.hint, missing === 'pi-acp' ? /pi-acp/ : /Pi CLI/);
+      }
+      const installs=result.calls.filter(call=>call.args[0]==='install');
+      assert.equal(installs.length,1);
+      assert.equal(installs[0].args.includes('@earendil-works/pi-coding-agent@1.10.0'),missing==='pi');
+      assert.equal(installs[0].args.includes('pi-acp@0.0.36'),missing==='pi-acp');
+      assert.equal(result.retained,'pre-existing');
+      assert.deepEqual(result.installed,{ok:true});
+      assert.equal(result.after.installed,true);
+      assert.equal(result.after.status,'ready');
+      assert.equal(result.after.resumable,true);
+    });
+  }
+  test(`${bridge ? 'bridge' : 'host'} Pi install cannot report success when the base CLI is absent`,async()=>{
+    const result=await fixture(`
+      const install=await hub.install('acp:pi');
+      const row=(await hub.list({only:['acp:pi'],refresh:true})).find(row=>row.id==='acp:pi');
+      console.log(JSON.stringify({install,row}));
+    `,{bridge,skipCommand:'pi'});
+    assert.equal(result.install.ok,false);
+    assert.match(result.install.tail.join('\n'),/Pi CLI/);
+    assert.equal(result.row.installed,false);
+    assert.equal(result.row.status,'needs-component');
+  });
+}
 
 test('per-backend installs coalesce requests and isolate progress while refreshing detection', async () => {
   const result = await fixture(`
