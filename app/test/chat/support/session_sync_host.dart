@@ -97,6 +97,7 @@ class SyncHarness {
     List<Override> overrides = const [],
     bool initialSnapshot = true,
     ReplyHold? hold,
+    DshCarrier Function(DshCarrier)? wrapTransport,
     void Function(DshEvent)? observe,
   }) async {
     final host = await FakeDsh.start();
@@ -107,7 +108,8 @@ class SyncHarness {
       final connection = DshConnection(host.baseUri);
       await connection.login(FakeDsh.token);
       final carrier = DshHttpCarrier(connection);
-      final transport = hold == null ? carrier : HeldReplyCarrier(carrier, hold);
+      final raw = hold == null ? carrier : HeldReplyCarrier(carrier, hold);
+      final transport = wrapTransport?.call(raw) ?? raw;
       final client = observe == null
           ? DshClient.withCarrier(transport, muxOptions: _muxOptions)
           : ObservedSyncClient(transport, observe);
