@@ -1159,11 +1159,15 @@ export class Rooms {
 
   /** A closed or parked session is live again: reattach its local room seats. */
   resumed(key) {
+    // A persisted handle grants membership only to that exact, live local
+    // peer. In particular, never resolve/open a session just to look up a seat.
+    const live = !this.#disposed && this.#peers.localSession(key);
+    if (!live) return;
     let reattached = false;
     for (const room of this.#rooms.values()) {
       if (room.log.deleted) continue;
       for (const seat of room.seats.values()) {
-        if (seat.node === this.#self && seat.handle === key && seat.key !== key) {
+        if (seat.node === this.#self && seat.handle === key && seat.agent === live.agent && seat.key === undefined) {
           seat.key = key;
           reattached = true;
         }
@@ -1217,7 +1221,15 @@ export class Rooms {
 
   #seatOf(room, key) {
     if (key?.startsWith(`room/${room.id}/`)) return findSeat(room.seats, key.slice(room.id.length + 6));
-    return key === undefined ? undefined : [...room.seats.values()].find(seat => seat.key === key);
+    if (key === undefined) return undefined;
+    const live = [...room.seats.values()].find(seat => seat.key === key);
+    if (live) return live;
+    // Restart preserves the durable handle but not the live key. A person may
+    // reopen that conversation directly, without a room wake to bind it first.
+    // Make every member lookup use the same verified reattachment rule.
+    const saved = [...room.seats.values()].find(seat => seat.node === this.#self && seat.handle === key);
+    if (saved) this.resumed(key);
+    return saved?.key === key ? saved : undefined;
   }
 
   #seatsOf(key, preferredRoom) {
