@@ -23,6 +23,10 @@ DSH_NODE_HEADERS=/path/to/node-v24.22.1/src \
 - 伙伴小屋有一张 2×4 的桌面卡片（`CompanionFormAbility`、`ets/widget/pages/CompanionCard.ets`），点开回到小屋；卡片只在 App 运行时更新。
 - 冷启动有启动动画（`dsh/launch`），设置 › 主题可以换自定义启动画面。系统启动页的图标不能跟着备用图标换，所以系统启动页上总是默认图标。
 
+## 可选 Linux 环境的分发
+
+本机 Node 引擎与 Linux 客体是不同能力。基础 HAP 可以刻意省略 Linux（`--linux-mode optional`）；即便 App 中有 Linux 设置项，缺资产的包仍无法通过首次安装补齐。若计划向用户交付支持 Linux 的 HAP，先依 [Linux 构建配方](../../runtime/ohos/linux/README.md) 生成六项资产及 `libdsh_linux.so`，组装时传 `--linux-assets`，并将 `--linux-mode required` 传给 `build-hap.sh` 或 `check-arkts.sh --full`。发布前再用 `runtime/ohos/package/linux-assets.py --hap <实际HAP> --linux-mode required` 检查实际包。普通公开 bootstrap HAP 不带 Linux；自签名、重启及重新安装 Linux 不会把这些文件放进包里。
+
 ## 测试包
 
 Linux 上就能从源码打到装上手机，只有 Dart 产物要借 macOS runner：

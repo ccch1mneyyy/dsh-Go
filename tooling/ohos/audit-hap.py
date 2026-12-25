@@ -120,6 +120,7 @@ def main():
     parser.add_argument('--runtime', required=True, type=Path)
     parser.add_argument('--node-headers', required=True, type=Path)
     parser.add_argument('--report', required=True, type=Path)
+    parser.add_argument('--linux-mode', choices=('optional', 'required'), default='optional')
     args = parser.parse_args()
     problems, report = [], {'hap': str(args.hap), 'bytes': args.hap.stat().st_size,
                             'sha256': sha256(args.hap.read_bytes())}
@@ -241,10 +242,12 @@ def main():
         has_python = 'files/runtime/ohos/python/assets/manifest.json' in payload.namelist()
         if has_python != bool(supplied):
             problems.append('Python stdlib payload and native library pair must be enabled together')
-        try:
-            report['linuxAssets'] = linux_assets.verify_runtime_archive(payload, libs)
-        except (ValueError, OSError, zipfile.BadZipFile) as error:
-            problems.append(f'Packaged Linux assets: {error}')
+    report['linuxMode'] = args.linux_mode
+    try:
+        report['linuxAssets'] = linux_assets.verify_hap_archive(zipped, linux_mode=args.linux_mode)
+        report['linuxAvailable'] = report['linuxAssets'] is not None
+    except (ValueError, OSError, zipfile.BadZipFile) as error:
+        problems.append(f'Packaged Linux assets: {error}')
     if supplied:
         python_info = report['nativeSetAudit']['libraries'].get('libpython3.14.so', {})
         if any(name != 'libz.so' and name.startswith(('libssl.', 'libcrypto.', 'libffi.', 'libsqlite3.', 'libz.'))

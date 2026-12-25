@@ -4,7 +4,7 @@
 #   FLUTTER_OHOS=/path/to/flutter-ohos/bin/flutter \
 #   DSH_OHOS_NATIVE_LIBS=/path/to/hap-libs/arm64-v8a DSH_NODE_HEADERS=/path/to/node-v24.22.1/src \
 #   DSH_OHOS_RUNTIME=/path/to/dsh-runtime-rawfile.zip \
-#     tooling/ohos/build-hap.sh [--debug]
+#     tooling/ohos/build-hap.sh [--debug] [--linux-mode optional|required]
 #
 # The OHOS plugin overrides apply only for this run: pubspec_overrides.yaml and
 # the lock file it changes are put back on exit, so the Android graph stays as it
@@ -25,14 +25,20 @@ FLUTTER="${FLUTTER_OHOS:-flutter}"
 MODE=--release
 DISTRIBUTION=store
 SIGN=0
+LINUX_MODE=optional
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --debug|--release) MODE="$1"; shift ;;
+    --linux-mode) LINUX_MODE="${2:?--linux-mode requires optional or required}"; shift 2 ;;
     --distribution)
       DISTRIBUTION="${2:?--distribution requires debug, device or store}"; SIGN=1; shift 2 ;;
-    *) printf 'Usage: build-hap.sh [--debug|--release] [--distribution debug|device|store]\n' >&2; exit 2 ;;
+    *) printf 'Usage: build-hap.sh [--debug|--release] [--distribution debug|device|store] [--linux-mode optional|required]\n' >&2; exit 2 ;;
   esac
 done
+case "$LINUX_MODE" in
+  optional|required) ;;
+  *) printf 'Unknown Linux build mode\n' >&2; exit 2 ;;
+esac
 case "$DISTRIBUTION" in
   debug|device|store) ;;
   *) printf 'Unknown distribution\n' >&2; exit 2 ;;
@@ -66,6 +72,11 @@ if [[ -f "$NATIVE_LIBS/libdsh_image_codec.so" ]]; then PREBUILT+=(libdsh_image_c
 for lib in "${PREBUILT[@]}"; do
   [[ -f "$NATIVE_LIBS/$lib" ]] || { printf 'Missing native library: %s\n' "$NATIVE_LIBS/$lib" >&2; exit 1; }
 done
+# A required Linux build must not progress to SDK or signing with missing inputs.
+LINUX_CHECK="$APP/../runtime/ohos/package/linux-assets.py"
+LINUX_INPUT_REPORT="$(python3 -I -B "$LINUX_CHECK" --runtime-transport "$RUNTIME" --native-directory "$NATIVE_LIBS" --linux-mode "$LINUX_MODE")"
+printf '%s\n' "$LINUX_INPUT_REPORT"
+OUTPUT_LINUX_MODE="$(python3 -I -c 'import json,sys; print(json.load(sys.stdin)["outputLinuxMode"])' <<< "$LINUX_INPUT_REPORT")"
 
 cd "$APP"
 LIBS=ohos/entry/libs/arm64-v8a
@@ -104,9 +115,8 @@ then
   exit 1
 fi
 UNSIGNED_CANDIDATES=("$APP/ohos/entry/build/default/outputs/default/entry-default-unsigned.hap" "$APP/build/hap/outputs/default/entry-default-unsigned.hap")
-if [[ "$SIGN" == 1 ]]; then
-  for hap in "${UNSIGNED_CANDIDATES[@]}"; do rm -f "$hap"; done
-fi
+# Never accept an earlier HAP as the result of this invocation.
+for hap in "${UNSIGNED_CANDIDATES[@]}"; do rm -f "$hap"; done
 
 mkdir -p "$LIBS"
 for lib in "${PREBUILT[@]}"; do cp "$NATIVE_LIBS/$lib" "$LIBS/$lib"; done
@@ -122,8 +132,8 @@ with zipfile.ZipFile(transport) as bundle:
         sys.exit(f"{transport} must contain one unencrypted Stored dsh-runtime/runtime.zip")
     bundle.extract(entries[0], rawfile)
 PY_RUNTIME_ARCHIVE
-python3 -I -B "$APP/../runtime/ohos/package/linux-assets.py" \
-  --runtime-zip "$RAWFILE/dsh-runtime/runtime.zip" --native-directory "$LIBS"
+python3 -I -B "$LINUX_CHECK" \
+  --runtime-zip "$RAWFILE/dsh-runtime/runtime.zip" --native-directory "$LIBS" --linux-mode "$OUTPUT_LINUX_MODE"
 FLUTTER_ROOT="$(dirname "$(dirname "$(readlink -f "$(command -v "$FLUTTER")")")")"
 python3 -I -B "$APP/../tooling/ohos/patch_framework.py" "$FLUTTER_ROOT"
 if [[ "$MODE" == --release ]]; then
@@ -185,17 +195,18 @@ PY_EMBEDDING_FIXES
   done < "$PREPARED/fix-outputs.tsv"
 fi
 
+UNSIGNED=""
+for hap in "${UNSIGNED_CANDIDATES[@]}"; do
+  [[ -f "$hap" ]] || continue
+  if [[ -n "$UNSIGNED" ]] && ! cmp -s "$UNSIGNED" "$hap"; then
+    printf 'Two different unsigned HAP outputs were produced; refusing ambiguous artifact\n' >&2
+    exit 1
+  fi
+  UNSIGNED="$hap"
+done
+[[ -n "$UNSIGNED" ]] || { printf 'No fresh unsigned HAP was produced\n' >&2; exit 1; }
+python3 -I -B "$LINUX_CHECK" --hap "$UNSIGNED" --linux-mode "$OUTPUT_LINUX_MODE"
 if [[ "$SIGN" == 1 ]]; then
-  UNSIGNED=""
-  for hap in "${UNSIGNED_CANDIDATES[@]}"; do
-    [[ -f "$hap" ]] || continue
-    if [[ -n "$UNSIGNED" ]] && ! cmp -s "$UNSIGNED" "$hap"; then
-      printf 'Two different unsigned HAP outputs were produced; refusing ambiguous signing input\n' >&2
-      exit 1
-    fi
-    UNSIGNED="$hap"
-  done
-  [[ -n "$UNSIGNED" ]] || { printf 'No fresh unsigned HAP was produced\n' >&2; exit 1; }
   SIGNED="$APP/build/hap/dsh-go-$DISTRIBUTION-signed.hap"
   signing_python sign --input "$UNSIGNED" --output "$SIGNED"
   printf 'Signed and verified HAP: %s\n' "$SIGNED"

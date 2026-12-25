@@ -220,9 +220,58 @@ class AssetTests(unittest.TestCase):
         with zipfile.ZipFile(io.BytesIO(runtime_zip())) as archive:
             self.assertIsNone(self.check.verify_runtime_archive(archive, {'libdsh_linux.so'}))
 
+    def test_declared_linux_required_rejects_both_missing_and_library_only(self):
+        with zipfile.ZipFile(io.BytesIO(runtime_zip())) as archive:
+            self.assertIsNone(self.check.verify_runtime_archive(archive, set(), linux_mode='optional'))
+            self.assertIsNone(self.check.verify_runtime_archive(archive, {'libdsh_linux.so'}, linux_mode='optional'))
+            for libraries in (set(), {'libdsh_linux.so'}):
+                with self.assertRaisesRegex(ValueError, 'Linux.*required'):
+                    self.check.verify_runtime_archive(archive, libraries, linux_mode='required')
+        with zipfile.ZipFile(io.BytesIO(runtime_zip(self.assets))) as archive:
+            with self.assertRaisesRegex(ValueError, 'require libdsh_linux.so'):
+                self.check.verify_runtime_archive(archive, set(), linux_mode='required')
+            self.assertEqual(self.check.verify_runtime_archive(archive, {'libdsh_linux.so'}, linux_mode='required')['manifestSha256'],
+                             sha((self.assets / NAMES[0]).read_bytes()))
+
+    def test_final_hap_uses_actual_packaged_bytes_not_input_claims(self):
+        for has_assets, has_library in ((False, False), (False, True), (True, False), (True, True)):
+            with self.subTest(assets=has_assets, native=has_library):
+                output = io.BytesIO()
+                with zipfile.ZipFile(output, 'w', compression=zipfile.ZIP_STORED) as hap:
+                    hap.writestr('resources/rawfile/dsh-runtime/runtime.zip', runtime_zip(self.assets if has_assets else None))
+                    if has_library:
+                        hap.writestr('libs/arm64-v8a/libdsh_linux.so', b'pre-SDK native fixture (not ELF)')
+                with zipfile.ZipFile(output) as hap:
+                    if has_assets and has_library:
+                        self.assertEqual(self.check.verify_hap_archive(hap, linux_mode='required')['manifestSha256'],
+                                         sha((self.assets / NAMES[0]).read_bytes()))
+                    else:
+                        with self.assertRaises(ValueError):
+                            self.check.verify_hap_archive(hap, linux_mode='required')
+                    if not has_assets:
+                        self.assertIsNone(self.check.verify_hap_archive(hap, linux_mode='optional'))
+
+    def test_final_hap_rejects_ambiguous_or_empty_native_entry(self):
+        for flaw in ('duplicate-runtime', 'duplicate-native', 'empty-native'):
+            with self.subTest(flaw=flaw), warnings.catch_warnings():
+                warnings.simplefilter('ignore', UserWarning)
+                output = io.BytesIO()
+                with zipfile.ZipFile(output, 'w', compression=zipfile.ZIP_STORED) as hap:
+                    payload = runtime_zip(self.assets)
+                    runtime_name = 'resources/rawfile/dsh-runtime/runtime.zip'
+                    library_name = 'libs/arm64-v8a/libdsh_linux.so'
+                    hap.writestr(runtime_name, payload)
+                    hap.writestr(library_name, b'' if flaw == 'empty-native' else b'fixture')
+                    if flaw == 'duplicate-runtime':
+                        hap.writestr(runtime_name, payload)
+                    if flaw == 'duplicate-native':
+                        hap.writestr(library_name, b'fixture')
+                with zipfile.ZipFile(output) as hap, self.assertRaises(ValueError):
+                    self.check.verify_hap_archive(hap, linux_mode='required')
+
 
 class HapStagingTests(unittest.TestCase):
-    def stage(self, *, assets=True, native=True):
+    def stage(self, *, assets=True, native=True, linux_mode=None, finish=None):
         with tempfile.TemporaryDirectory(prefix='linux-hap-assets-') as temporary:
             root = Path(temporary)
             app = root / 'app'
@@ -255,9 +304,30 @@ class HapStagingTests(unittest.TestCase):
             transport = root / 'transport.zip'
             with zipfile.ZipFile(transport, 'w', compression=zipfile.ZIP_STORED) as archive:
                 archive.writestr('dsh-runtime/runtime.zip', runtime_zip(source_assets if assets else None))
+            if finish:
+                # Exercise the real post-build gate. The fake Flutter command
+                # only writes a small ZIP, not a compilable/real device HAP.
+                (helpers / 'patch_framework.py').write_text('from pathlib import Path\nPath(' + repr(str(observed)) + ').write_text("reached")\n')
+                for name in ('vendor_platform_switches.py', 'prepare-forks.py'):
+                    (helpers / name).write_text('pass\n')
+                (app / 'ohos/pubspec_overrides.ohos.yaml').write_text('')
+                final_payload = root / 'final-runtime.zip'
+                final_payload.write_bytes(runtime_zip(source_assets if assets and finish not in ('drop-assets', 'drop-both') else None))
+                flutter.write_text('#!/usr/bin/env python3\n'
+                    'from pathlib import Path\nimport sys, zipfile\n'
+                    'if sys.argv[1:2] == ["build"]:\n'
+                    '    hap = Path("ohos/entry/build/default/outputs/default/entry-default-unsigned.hap")\n'
+                    '    hap.parent.mkdir(parents=True, exist_ok=True)\n'
+                    '    with zipfile.ZipFile(hap, "w", compression=zipfile.ZIP_STORED) as archive:\n'
+                    '        archive.write(' + repr(str(final_payload)) + ', "resources/rawfile/dsh-runtime/runtime.zip")\n'
+                    + ('        archive.writestr("libs/arm64-v8a/libdsh_linux.so", b"packaging fixture")\n'
+                       if native and finish not in ('drop-native', 'drop-both') else '        pass\n'))
             env = {**os.environ, 'FLUTTER_OHOS': str(flutter), 'DSH_OHOS_NATIVE_LIBS': str(libs),
                    'DSH_NODE_HEADERS': str(root), 'DSH_OHOS_RUNTIME': str(transport)}
-            result = subprocess.run(['bash', str(helpers / 'build-hap.sh'), '--debug'], env=env,
+            args = ['bash', str(helpers / 'build-hap.sh'), '--debug']
+            if linux_mode is not None:
+                args += ['--linux-mode', linux_mode]
+            result = subprocess.run(args, env=env,
                                     capture_output=True, text=True, timeout=30)
             self.assertFalse((app / 'ohos/entry/src/main/resources/rawfile/dsh-runtime').exists())
             self.assertFalse((app / 'ohos/entry/libs/arm64-v8a/libdsh_linux.so').exists())
@@ -280,6 +350,148 @@ class HapStagingTests(unittest.TestCase):
         result, reached = self.stage(assets=False, native=True)
         self.assertTrue(reached, result.stderr)
         self.assertEqual(result.returncode, 73)
+
+    def test_declared_optional_allows_base_hap(self):
+        result, reached = self.stage(assets=False, native=False, linux_mode='optional')
+        self.assertTrue(reached, result.stderr)
+        self.assertEqual(result.returncode, 73)
+
+    def test_declared_required_rejects_absent_before_sdk(self):
+        for native in (False, True):
+            with self.subTest(native=native):
+                result, reached = self.stage(assets=False, native=native, linux_mode='required')
+                self.assertFalse(reached, result.stderr)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('Linux', result.stderr)
+                self.assertIn('required', result.stderr)
+
+    def test_declared_required_complete_pair_reaches_sdk(self):
+        result, reached = self.stage(assets=True, native=True, linux_mode='required')
+        self.assertTrue(reached, result.stderr)
+        self.assertEqual(result.returncode, 73)
+
+    def test_required_build_rechecks_fresh_hap_after_packaging(self):
+        for finish in ('complete', 'drop-assets', 'drop-native', 'drop-both'):
+            with self.subTest(finish=finish):
+                result, reached = self.stage(assets=True, native=True, linux_mode='required', finish=finish)
+                self.assertTrue(reached, result.stderr)
+                if finish == 'complete':
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertIn('"linuxAvailable": true', result.stdout)
+                else:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn('Linux assets validation failed', result.stderr)
+
+    def test_optional_complete_input_cannot_lose_linux_in_output(self):
+        for finish in ('complete', 'drop-assets', 'drop-native', 'drop-both'):
+            with self.subTest(finish=finish):
+                result, reached = self.stage(assets=True, native=True, linux_mode='optional', finish=finish)
+                self.assertTrue(reached, result.stderr)
+                if finish == 'complete':
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                else:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn('Linux assets validation failed', result.stderr)
+
+    def test_default_build_cannot_silently_drop_an_actual_linux_input(self):
+        # No new CLI option here: the previous build entry really accepted
+        # an incomplete final ZIP even when its staging inputs were complete.
+        for finish in ('drop-assets', 'drop-native', 'drop-both'):
+            with self.subTest(finish=finish):
+                result, reached = self.stage(assets=True, native=True, finish=finish)
+                self.assertTrue(reached, result.stderr)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('Linux assets validation failed', result.stderr)
+
+    def test_optional_base_and_library_only_can_build_final_hap(self):
+        for native in (False, True):
+            with self.subTest(native=native):
+                result, reached = self.stage(assets=False, native=native, linux_mode='optional', finish='complete')
+                self.assertTrue(reached, result.stderr)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn('"linuxAvailable": false', result.stdout)
+
+
+class RunnerModeTests(unittest.TestCase):
+    def test_public_ci_entry_gates_required_before_dependency_install(self):
+        for mode, assets, native, reaches in [('optional', False, False, True),
+                                              ('optional', True, False, False),
+                                              ('required', False, False, False),
+                                              ('required', True, False, False),
+                                              ('required', False, True, False),
+                                              ('required', True, True, True)]:
+            with self.subTest(mode=mode, assets=assets, native=native), tempfile.TemporaryDirectory() as d:
+                root = Path(d)
+                script = root / 'tooling/ohos/ci/package-hap.sh'
+                script.parent.mkdir(parents=True)
+                shutil.copy2(ROOT / 'tooling/ohos/ci/package-hap.sh', script)
+                composition = root / 'runtime/ohos/package/composition.json'
+                composition.parent.mkdir(parents=True)
+                composition.write_text('{"installation":{"npmVersion":"fixture"}}')
+                libs = root / 'libs'; libs.mkdir()
+                (libs / 'libdsh_image_codec.so').write_bytes(b'fixture')
+                if native: (libs / 'libdsh_linux.so').write_bytes(b'fixture')
+                sdk = root / 'sdk'; sdk.mkdir()
+                aot = root / 'aot'; aot.mkdir()
+                asset_path = root / 'assets'
+                if assets: fixture(asset_path)
+                marker = root / 'npm-reached'
+                stubs = root / 'bin'; stubs.mkdir()
+                npm = stubs / 'npm'
+                npm.write_text('#!/bin/sh\ntouch ' + str(marker) + '\nexit 73\n')
+                npm.chmod(0o755)
+                env = {**os.environ, 'PATH': str(stubs) + os.pathsep + os.environ['PATH'],
+                       'OHOS_SDK': str(sdk), 'DSH_OHOS_NATIVE_LIBS': str(libs),
+                       'DSH_NODE_HEADERS': str(root), 'DSH_OHOS_LINUX_MODE': mode,
+                       'DSH_OHOS_LINUX_ASSETS': str(asset_path) if assets else ''}
+                result = subprocess.run(['bash', str(script), str(aot), str(root / 'out.hap')], env=env,
+                                        capture_output=True, text=True, timeout=20)
+                self.assertEqual(marker.exists(), reaches, result.stderr)
+                if reaches:
+                    self.assertEqual(result.returncode, 73)
+                else:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn('Linux', result.stderr)
+
+    def test_check_arkts_full_preflight_validates_linux_before_sdk_work(self):
+        for mode, assets, reaches in [('optional', False, True), ('required', False, False), ('required', True, True)]:
+            with self.subTest(mode=mode, assets=assets), tempfile.TemporaryDirectory() as d:
+                root = Path(d)
+                helpers = root / 'tooling/ohos'; helpers.mkdir(parents=True)
+                shutil.copy2(ROOT / 'tooling/ohos/check-arkts.sh', helpers / 'check-arkts.sh')
+                checks = root / 'runtime/ohos/package'; checks.mkdir(parents=True)
+                shutil.copy2(ROOT / 'runtime/ohos/package/linux-assets.py', checks / 'linux-assets.py')
+                marker = root / 'native-assets-reached'
+                (helpers / 'native_assets.py').write_text('from pathlib import Path\nPath(' + repr(str(marker)) + ').touch()\nraise SystemExit(73)\n')
+                sdk = root / 'sdk'
+                for name in ('ets', 'js', 'native', 'toolchains'):
+                    part = sdk / name; part.mkdir(parents=True)
+                    (part / 'oh-uni-package.json').write_text('{"apiVersion":26,"version":"26.0.0.38"}')
+                aot = root / 'aot'
+                (aot / 'arm64-v8a').mkdir(parents=True); (aot / 'flutter_assets').mkdir()
+                (aot / 'arm64-v8a/app.so').touch(); (aot / 'flutter_assets/AssetManifest.bin').touch()
+                libs = root / 'native'; libs.mkdir()
+                for name in ('libnode.so', 'libdsh_flock.so', 'libdsh_require_builtin.so'):
+                    (libs / name).write_bytes(b'fixture')
+                if assets: (libs / 'libdsh_linux.so').write_bytes(b'fixture')
+                (root / 'node_api.h').touch()
+                asset_path = root / 'assets'; fixture(asset_path)
+                transport = root / 'transport.zip'
+                with zipfile.ZipFile(transport, 'w', compression=zipfile.ZIP_STORED) as archive:
+                    archive.writestr('dsh-runtime/runtime.zip', runtime_zip(asset_path if assets else None))
+                source = root / 'app/ohos'; source.mkdir(parents=True)
+                stubs = root / 'bin'; stubs.mkdir()
+                for name in ('node', 'java'):
+                    tool = stubs / name; tool.write_text('#!/bin/sh\nexit 77\n'); tool.chmod(0o755)
+                env = {**os.environ, 'PATH': str(stubs) + os.pathsep + os.environ['PATH'],
+                       'NODE': str(stubs / 'node'), 'JAVA_HOME': ''}
+                result = subprocess.run(['bash', str(helpers / 'check-arkts.sh'), '--sdk', str(sdk),
+                    '--source', str(source), '--work', str(root / 'work'), '--full',
+                    '--aot', str(aot), '--native', str(libs), '--runtime', str(transport),
+                    '--node-headers', str(root), '--linux-mode', mode], env=env, capture_output=True, text=True, timeout=20)
+                self.assertEqual(marker.exists(), reaches, result.stderr)
+                self.assertNotEqual(result.returncode, 0)
+                if not reaches: self.assertIn('Linux assets are required', result.stderr)
 
 
 if __name__ == '__main__':

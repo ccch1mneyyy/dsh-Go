@@ -3,6 +3,7 @@
 #
 # Output: dsh-go-ohos-<sha>-unsigned-nopack.hap (no licensed companion pack;
 # release maintainers inject whale-girl.zip locally before publishing).
+# The bootstrap native set also omits the optional Linux guest.
 name: OHOS HAP (public)
 
 on:
@@ -214,6 +215,7 @@ jobs:
         env:
           AOT_PATH: ${{ runner.temp }}/ohos-aot
           TARGET_SHA: ${{ needs.resolve.outputs.sha }}
+          DSH_OHOS_LINUX_MODE: optional
         run: |
           set -euo pipefail
           export OHOS_SDK="$HOME/.cache/dsh-ohos-sdk-api26"

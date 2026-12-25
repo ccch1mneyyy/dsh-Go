@@ -30,7 +30,7 @@ You can add DSH to this phone anytime: tap **Install runtime** on the engine pag
 <!-- nav: commonSettings,linuxTitle -->
 `Settings › Linux environment` · [Open](dshgo://open/linux)
 
-Runs command-line tools such as gh and Python on this phone. This row exists only on HarmonyOS, in the Capabilities group of the settings home; it can be turned on only while the local engine runs.
+Runs command-line tools such as gh and Python on this phone. This row exists only on HarmonyOS, in the Capabilities group of the settings home; it can be turned on only while the local engine runs. Linux is an optional capability of the HAP itself: not every build contains the guest library and installation assets. If you see `ERR_OHOS_LINUX_ASSETS_UNAVAILABLE`, use a complete HAP verified to include Linux. Restarting the app, changing the proxy or reinstalling Linux cannot supply missing packaged files.
 
 - Turn on **Turn on Linux**. The first time downloads a 3.5 MB base system and installs it, which takes a minute or two; the switch shows the step it is on: downloading the base system, preparing disks, starting, installing tools. After that it starts in seconds.
 - The switch is remembered: left on, Linux comes back on by itself each time the local engine starts.

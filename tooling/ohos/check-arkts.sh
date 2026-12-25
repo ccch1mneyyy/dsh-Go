@@ -26,6 +26,7 @@
 #   --runtime ZIP     dsh-runtime-rawfile.zip, one Stored dsh-runtime/runtime.zip
 #                     (runtime/ohos/package/compose-runtime.py)
 #   --node-headers D  Node 24.22.1 src/ or include/node, for CMakeLists.txt's N-API gate
+#   --linux-mode optional|required   require the packaged Linux guest in a full HAP
 #
 # Then tooling/ohos/audit-hap.py lists the HAP against those inputs.
 #
@@ -68,6 +69,7 @@ WERROR=0
 CLEAN=0
 DISTRIBUTION=""
 FULL=0
+LINUX_MODE=optional
 AOT=""
 NATIVE=""
 RUNTIME=""
@@ -84,6 +86,7 @@ while [ $# -gt 0 ]; do
     --clean) CLEAN=1; shift ;;
     --distribution) DISTRIBUTION="${2:?--distribution needs debug, device or store}"; shift 2 ;;
     --full) FULL=1; shift ;;
+    --linux-mode) LINUX_MODE="${2:?--linux-mode needs optional or required}"; shift 2 ;;
     --aot) AOT="${2:?--aot needs a directory}"; shift 2 ;;
     --native) NATIVE="${2:?--native needs a directory}"; shift 2 ;;
     --runtime) RUNTIME="${2:?--runtime needs a zip}"; shift 2 ;;
@@ -91,6 +94,11 @@ while [ $# -gt 0 ]; do
     *) die "unknown option: $1" ;;
   esac
 done
+case "$LINUX_MODE" in
+  optional|required) ;;
+  *) die "unknown Linux build mode: $LINUX_MODE" ;;
+esac
+[ "$LINUX_MODE" != required ] || [ "$FULL" = 1 ] || die "--linux-mode required needs --full"
 
 NODE="${NODE:-node}"
 JAVA="${JAVA_HOME:+$JAVA_HOME/bin/}java"
@@ -122,6 +130,10 @@ if [ "$FULL" = 1 ]; then
       "$NATIVE/libdsh_flock.so" "$NATIVE/libdsh_require_builtin.so" "$NODE_HEADERS/node_api.h"; do
     [ -f "$file" ] || die "$file is missing"
   done
+  LINUX_INPUT_REPORT="$(python3 -I -B "$REPO/runtime/ohos/package/linux-assets.py" --runtime-transport "$RUNTIME" \
+    --native-directory "$NATIVE" --linux-mode "$LINUX_MODE")" || die "Linux capability inputs did not pass verification"
+  printf '%s\n' "$LINUX_INPUT_REPORT"
+  OUTPUT_LINUX_MODE="$(python3 -I -c 'import json,sys; print(json.load(sys.stdin)["outputLinuxMode"])' <<< "$LINUX_INPUT_REPORT")"
   # Dart hooks built the AOT's native assets for another libc; each needs its OH build here.
   python3 -I -B "$REPO/tooling/ohos/native_assets.py" --aot "$AOT" --native "$NATIVE" >/dev/null ||
     die "--native lacks an OH build of the AOT's native assets (see above)"
@@ -615,7 +627,7 @@ PY
 
 if [ "$FULL" = 1 ] && [ -f "$HAP" ]; then
   python3 -I -B "$REPO/tooling/ohos/audit-hap.py" --hap "$HAP" --sdk "$SDK" --aot "$AOT" --native "$NATIVE" \
-    --runtime "$RUNTIME" --node-headers "$NODE_HEADERS" --report "$RUN_ROOT/hap-audit.json" || status=1
+    --runtime "$RUNTIME" --node-headers "$NODE_HEADERS" --linux-mode "$OUTPUT_LINUX_MODE" --report "$RUN_ROOT/hap-audit.json" || status=1
 fi
 # Stable paths remain convenience copies; the unique run directory is authoritative.
 for file in hvigor.log diagnostics.txt build-identity.json diagnostic-source-paths.json hms-stubs.json hap-audit.json; do

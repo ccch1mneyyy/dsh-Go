@@ -19,6 +19,28 @@ if [[ ! -f "$IMAGE_CODEC" || ! -s "$IMAGE_CODEC" || ! -r "$IMAGE_CODEC" ]]; then
   exit 1
 fi
 
+# The ordinary public build can deliberately omit Linux. Full release builds
+# must declare required and pass the real verified assets; never infer it from
+# unsigned/signed mode or from a HAP filename.
+LINUX_MODE="${DSH_OHOS_LINUX_MODE:-optional}"
+case "$LINUX_MODE" in
+  optional|required) ;;
+  *) printf '%s\n' "package-hap: unknown Linux build mode: $LINUX_MODE" >&2; exit 2 ;;
+esac
+LINUX_ARGS=()
+if [[ -n "${DSH_OHOS_LINUX_ASSETS:-}" ]]; then
+  [[ -d "$DSH_OHOS_LINUX_ASSETS" ]] || { printf '%s\n' 'package-hap: Linux assets directory does not exist' >&2; exit 1; }
+  LINUX_ARGS=(--linux-assets "$DSH_OHOS_LINUX_ASSETS")
+fi
+if [[ ${#LINUX_ARGS[@]} != 0 && ! -s "$DSH_OHOS_NATIVE_LIBS/libdsh_linux.so" ]]; then
+  printf '%s\n' 'package-hap: supplied Linux assets require libdsh_linux.so' >&2
+  exit 1
+fi
+if [[ "$LINUX_MODE" == required && ( ${#LINUX_ARGS[@]} == 0 || ! -s "$DSH_OHOS_NATIVE_LIBS/libdsh_linux.so" ) ]]; then
+  printf '%s\n' 'package-hap: Linux is required; provide DSH_OHOS_LINUX_ASSETS and libdsh_linux.so' >&2
+  exit 1
+fi
+
 WORK="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/dsh-go-ohos.XXXXXXXX")"
 trap 'rm -rf -- "$WORK"' EXIT
 
@@ -43,10 +65,10 @@ python3 -I -B runtime/ohos/package/compose-runtime.py --target ohos --node "$NOD
   --target-report "$PREPARED/target-report.json" --prepared-inputs "$PREPARED/prepared-inputs.json" \
   --regex-artifact "$PROCESS/build/re2js-unicode.mjs" --esbuild-prefix "$ESBUILD" \
   --runtime-core app/ohos/entry/src/main/ets/runtime/RuntimeCore.ets \
-  --imports-report "$WORK/imports.json" --out "$WORK/composed"
+  --imports-report "$WORK/imports.json" --out "$WORK/composed" "${LINUX_ARGS[@]}"
 
 bash tooling/ohos/check-arkts.sh --sdk "$OHOS_SDK" --work "$WORK/arkts" --full --hms-stubs \
   --aot "$AOT" --native "$DSH_OHOS_NATIVE_LIBS" --node-headers "$DSH_NODE_HEADERS" \
-  --runtime "$WORK/composed/dsh-runtime-rawfile.zip"
+  --runtime "$WORK/composed/dsh-runtime-rawfile.zip" --linux-mode "$LINUX_MODE"
 
 cp -- "$WORK"/arkts/check-*/app/ohos/entry/build/default/outputs/default/entry-default-unsigned.hap "$HAP"
