@@ -687,19 +687,38 @@ class AgentContextUsage {
   final List<({String name, int tokens, String? server})> tools;
 }
 
+/// The cursor is scoped to one feed incarnation. Seed events stand in for
+/// omitted history until the preceding page replaces them.
+class AgentHistoryWindow {
+  const AgentHistoryWindow(this.epoch, this.before, this.seed);
+  final String epoch;
+  final int before;
+  final List<JsonMap> seed;
+
+  static AgentHistoryWindow? parse(Object? value) {
+    final map = asMap(value);
+    final epoch = asString(map?['epoch']), before = asInt(map?['before']);
+    if (epoch == null || before == null) return null;
+    return AgentHistoryWindow(epoch, before, asListOrEmpty(map?['seed']).map(asMapOrEmpty).toList());
+  }
+}
+
 /// An attached session: its identity, capabilities and the log so far.
 class AgentAttachment {
-  const AgentAttachment({required this.session, required this.capabilities, required this.events});
+  const AgentAttachment({required this.session, required this.capabilities, required this.events, this.window});
+  final AgentHistoryWindow? window;
 
   factory AgentAttachment.fromJson(Object? json) {
     final map = asMapOrEmpty(json);
     final caps = AgentSessionCapabilities.fromJson(map['capabilities']);
+    final window = AgentHistoryWindow.parse(map['window']);
     return AgentAttachment(
+      window: window,
       session: AgentLiveSession.fromJson(map),
       capabilities: asBool(map['syntheticBypass']) == true && !caps.syntheticBypass
           ? caps.copyWith(syntheticBypass: true)
           : caps,
-      events: asListOrEmpty(map['events']).map(asMapOrEmpty).toList(growable: false),
+      events: [...?window?.seed, ...asListOrEmpty(map['events']).map(asMapOrEmpty)],
     );
   }
 
@@ -869,6 +888,14 @@ class AgentChannel {
 
   Future<AgentAttachment> attach(String key) => _attachment('attach', {'key': key});
 
+  Future<({AgentHistoryWindow? window, List<JsonMap> events})> historyBefore(String key, AgentHistoryWindow cursor) async {
+    final page = asMapOrEmpty(await request('agent-history', {
+      'key': key, 'epoch': cursor.epoch, 'before': cursor.before,
+    }));
+    final window = AgentHistoryWindow.parse(page['window']);
+    return (window: window, events: <JsonMap>[...?window?.seed, ...asListOrEmpty(page['events']).map(asMapOrEmpty)]);
+  }
+
   Future<void> detach(String key) async {
     _detachSeq[key] = (_detachSeq[key] ?? 0) + 1;
     _feeds.leave(key);
@@ -876,7 +903,7 @@ class AgentChannel {
   }
 
   /// A session as [op] answers it: read as a feed where the Host links, else
-  /// with its whole log in the answer.
+  /// with events in the answer. Older Hosts ignore the window hint.
   Future<AgentAttachment> _attachment(String op, Map<String, Object?> args) async {
     var linked = _linkedValue;
     if (linked == null) {
@@ -888,8 +915,8 @@ class AgentChannel {
         throw const DshClosedException('agent attachment detached');
       }
     }
-    if (!linked) return AgentAttachment.fromJson(await request(op, args));
-    return _feeds.follow(asMapOrEmpty(await request(op, {...args, 'feed': true})), const Duration(seconds: 90));
+    if (!linked) return AgentAttachment.fromJson(await request(op, {...args, if (_remote == null) 'window': 30}));
+    return _feeds.follow(asMapOrEmpty(await request(op, {...args, 'feed': true, 'window': 30})), const Duration(seconds: 90));
   }
 
   Future<bool> _link() async {

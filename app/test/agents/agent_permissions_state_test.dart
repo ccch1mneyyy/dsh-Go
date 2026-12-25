@@ -330,6 +330,60 @@ void main() {
     expect(capturedRef.read(agentChatDefaultsProvider('claude')).mode, 'default');
   });
 
+  test('history prepend keeps an approval arriving while paging and replaces the seed once', () async {
+    const host = HostRef.ssh('pc-window');
+    final tempDir = await Directory.systemTemp.createTemp('agent_window_');
+    addTearDown(() => tempDir.delete(recursive: true));
+    SharedPreferences.setMockInitialValues({'agent_session.ssh.pc-window.claude': jsonEncode({'sessionId': 's1', 'cwd': '/work'})});
+    final server = _FakeAgentServer();
+    server.handlers['attach'] = (req, s) => s.push({
+      'id': req['id'], 'ok': true,
+      'result': {
+        ..._attachment('claude', 's1', events: [
+          {'type': 'user.message', 'id': 'new', 'text': 'new'},
+        ]),
+        'window': {'epoch': 'e', 'before': 4, 'seed': [{'type': 'session.title', 'title': 'live'}]},
+      },
+    });
+    server.handlers['agent-history'] = (req, s) {
+      expect(req['before'], 4);
+      s.push({'op': 'events', 'key': 'claude/s1', 'events': [
+        {'type': 'permission.request', 'request': {'requestId': 'p', 'toolName': 'Bash'}},
+      ]});
+      s.push({'id': req['id'], 'ok': true, 'result': {'events': [
+        {'type': 'session.title', 'title': 'earlier'},
+        {'type': 'user.message', 'id': 'old', 'text': 'old'},
+      ]}});
+    };
+    final client = server.client();
+    addTearDown(client.close);
+    final container = ProviderContainer(overrides: [
+      activeHostProvider.overrideWith(() => _FixedHost(host)),
+      agentBackendChoiceProvider.overrideWith(() => _FixedChoice('claude')),
+      agentTranscriptCacheProvider.overrideWithValue(AgentTranscriptCache(root: () async => tempDir)),
+      activeConnectionProvider.overrideWithValue(
+        AsyncData<HostConnection?>(HostConnection(client: client, isLocal: false, kind: HostKind.ssh, hostId: 'pc-window')),
+      ),
+    ]);
+    addTearDown(container.dispose);
+    final ready = Completer<void>();
+    final sub = container.listen(agentChatProvider, (_, view) {
+      if (view.session != null && !ready.isCompleted) ready.complete();
+    });
+    addTearDown(sub.close);
+    await ready.future.timeout(const Duration(seconds: 3));
+    expect(container.read(agentChatProvider).transcript.title, 'live');
+    final controller = container.read(agentChatProvider.notifier);
+    await Future.wait([controller.loadOlder(), controller.loadOlder()]);
+    await controller.loadOlder();
+    await Future<void>.delayed(Duration.zero);
+    final view = container.read(agentChatProvider);
+    expect(server.requests.where((r) => r['op'] == 'agent-history'), hasLength(1));
+    expect(view.transcript.title, 'earlier');
+    expect(view.items, hasLength(2));
+    expect(view.approvals.single.eventId, 'p');
+  });
+
   test('create passes default mode, setMode surfaces errors, and allowForSession switches to bypass with fallback', () async {
     const host = HostRef.ssh('pc-live');
     final tempDir = await Directory.systemTemp.createTemp('agent_perm_live_');

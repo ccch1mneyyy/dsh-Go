@@ -24,6 +24,7 @@ import 'network_route.dart';
 class DshRemoteRelayBackend
     implements
         RelayBackend,
+        RelayHostResolver,
         RelayNetworkBackend,
         RelayPairingBackend,
         RelayMultiHostBackend,
@@ -161,6 +162,22 @@ class DshRemoteRelayBackend
     return [for (final h in hosts) _host(h)];
   });
 
+  Future<remote.RemoteHost?> _resolveHost(String id) async {
+    final target = await account.resolveHost(id);
+    if (target == null) {
+      _hosts.remove(id);
+    } else {
+      _hosts[id] = target;
+    }
+    return target;
+  }
+
+  @override
+  Future<RelayHost?> resolveHost(String hostId) => _map(() async {
+    final target = await _resolveHost(hostId);
+    return target == null ? null : _host(target);
+  });
+
   @override
   void approveHost(RelayHost host) {
     final fp = host.fingerprint;
@@ -288,11 +305,7 @@ class DshRemoteRelayBackend
 
   @override
   Future<DshClient> connectHost(RelayHost host, {RelayStateCallback? onState}) => _map(() async {
-    var target = _hosts[host.id];
-    if (target == null) {
-      await listHosts();
-      target = _hosts[host.id];
-    }
+    final target = _hosts[host.id] ?? await _resolveHost(host.id);
     if (target == null) {
       throw HostLinkError(HostLinkErrorKind.notLoggedIn, appL10n.remoteErrHostNotInAccount);
     }

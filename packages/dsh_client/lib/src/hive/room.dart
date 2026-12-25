@@ -50,6 +50,8 @@ class RoomRecord {
   final String by;
 
   late final String? say = asString(json['say']);
+  bool get _speechOnly => json['speechOnly'] == true;
+  bool get _spoke => say != null || _speechOnly;
 
   /// Pictures and files the person said along with it; empty when none, and from a Host that has no files.
   List<RoomFile> get files => [
@@ -249,7 +251,8 @@ class RoomLog {
 
   /// Whether it was news.
   bool know(RoomRecord record) {
-    if (_records.containsKey(record.id)) return false;
+    final old = _records[record.id];
+    if (old != null && (!old._speechOnly || record._speechOnly)) return false;
     _records[record.id] = record;
     _sorted = _view = null;
     return true;
@@ -258,7 +261,11 @@ class RoomLog {
   /// What this copy and [others] know together: one of them when it knows it all.
   static RoomLog merged(List<RoomLog> logs) {
     final [most, ...rest] = [...logs]..sort((a, b) => b._records.length - a._records.length);
-    if (rest.every((log) => log._records.keys.every(most._records.containsKey))) return most;
+    bool covers(RoomRecord record) {
+      final held = most._records[record.id];
+      return held != null && (!held._speechOnly || record._speechOnly);
+    }
+    if (rest.every((log) => log._records.values.every(covers))) return most;
     final all = RoomLog();
     for (final log in logs) {
       log._records.values.forEach(all.know);
@@ -317,7 +324,7 @@ class RoomView {
   late final bool settled = _settled();
 
   bool _settled() {
-    final asked = records.lastIndexWhere((record) => record.by == roomYou && record.say != null);
+    final asked = records.lastIndexWhere((record) => record.by == roomYou && record._spoke);
     final int since;
     if (tasks.isNotEmpty) {
       if (!allFinished) return false;
@@ -337,7 +344,7 @@ class RoomView {
         .skip(since + 1)
         .any(
           (record) =>
-              record.by != roomYou && ((record.say != null && record.to.contains(roomYou)) || record.trouble != null),
+              record.by != roomYou && ((record._spoke && record.to.contains(roomYou)) || record.trouble != null),
         );
   }
 

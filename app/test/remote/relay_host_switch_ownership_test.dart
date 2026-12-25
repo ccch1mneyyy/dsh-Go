@@ -219,6 +219,18 @@ void main() {
   _LoopbackBinding();
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
+  test('pure Relay link opens without describing a sibling', () async {
+    final fixture = await _Fixture.start(attach: false);
+    final owner = fixture.container.listen(hostLinkProvider(fixture.hostA), (_, _) {});
+    addTearDown(owner.close);
+    fixture.server.requests.clear();
+    final opening = owner.read()!.open();
+    await fixture.gate.entered.future.timeout(_guard);
+    fixture.gate.release();
+    await opening.timeout(_guard);
+    expect(fixture.server.requests, isNot(contains('GET /api/v1/devices/${fixture.b.deviceId}')));
+  });
+
   test('network kicks probe a healthy data plane instead of replacing it on route changes', () async {
     final server = await FakeRemoteServer.start();
     addTearDown(() => server.close().timeout(_guard));

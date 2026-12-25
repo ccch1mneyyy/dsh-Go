@@ -773,7 +773,7 @@ export class Rooms {
       return;
     }
     const { title, cwd } = room.log.about ?? {}, nodes = [...new Set([...room.seats.values()].map(seat => seat.node))];
-    this.#node.feed('hive').append({ room: room.id, title, cwd, nodes, ...(room.streams && { sync: 1 }) }, { k: `r/${room.id}`, x: `r/${room.id}` });
+    this.#node.feed('hive').append({ room: room.id, title, cwd, nodes, window: 1, ...(room.streams && { sync: 1 }) }, { k: `r/${room.id}`, x: `r/${room.id}` });
   }
 
   #change(room, by, task, change) {
@@ -2000,6 +2000,30 @@ export class Rooms {
   }
 
   // ── for people ─────────────────────────────────────────────────────────────
+
+  // Snapshot and feed cursor must refer to the same write, even when another Host is contributing.
+  window(id, before) {
+    const records = this.#known(id).log.all();
+    const messages = records.filter(record => record.say);
+    const end = before === undefined ? messages.length : messages.findIndex(record => record.id === before);
+    if (end < 0) throw new PeerError('unknown room message');
+    const start = Math.max(0, end - 30);
+    const page = { messages: messages.slice(start, end), before: start ? messages[start].id : null };
+    if (before !== undefined) return page;
+
+    // Keep every task branch and seat transition. Only two older speech positions can
+    // affect settled: the last request and the last reply addressed to the person.
+    const state = records.filter(record => !record.say);
+    const asked = messages.findLast(record => record.by === YOU);
+    const reply = messages.findLast(record => record.by !== YOU && record.to?.includes(YOU));
+    for (const record of [asked, reply]) {
+      if (!record || page.messages.includes(record)) continue;
+      const { id, at, time, by, to } = record;
+      state.push({ id, at, time, by, to, speechOnly: true });
+    }
+    const feed = this.#node.feed(`t/${id}`);
+    return { ...page, state, position: { epoch: feed.epoch, after: feed.head } };
+  }
 
   /** Resolve and validate structured member specs against reachable agents. */
   #resolveMembers(there, rawMembers, { folders = {}, modes = {}, first = [] } = {}) {

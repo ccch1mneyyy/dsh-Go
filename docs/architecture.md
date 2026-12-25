@@ -204,6 +204,12 @@ OpenAI 官方登录（`openai-siwc`）由 `app/assets/engine/auth/siwc/provider.
 
 外部 Agent 的本地网关在 OpenAI Chat 和 Responses 的同协议转发及互转中传递缓存亲和标识。渠道未预设会话头时，网关将标识写入 `session-id` 和 `x-session-id`。同协议转发保留原请求体，可直接用作请求头的原有 `prompt_cache_key` 会复用。仅提供会话头或跨协议转换时按渠道派生标识，互转到官方端点时还会填入 `prompt_cache_key`。网关统计的输入总量包含缓存读取和写入，转换 Anthropic 用量时单独拆分，未报告的缓存数保持缺失。回归见 `runtime/tests/agent-host-gateway-server.test.mjs` 与 `runtime/tests/agent-host-gateway-translate.test.mjs`。
 
+### 2.5 首屏窗口与连接解析
+
+- 直连房间以 `window: 1` 声明 `room-window` 能力：先取席位、任务等状态与最近发言，从同一快照的 `epoch/after` 接续实时事件。上翻以最早发言 ID 作 `before`，不回退实时游标。邻居和旧端沿用原订阅。
+- 外部 Agent 的 `open/attach` 在 feed 模式下协商 `window: 30`；`agent-history` 用 `epoch` 和 `before` 读取旧页，失效窗口不能混入新会话。未协商时沿用原传输；普通 DSH 的 `session/follow`、`session/page` 和 `TurnWindow` 不变。
+- 纯 Relay 连接优先解析所选设备。保留授权目录、身份校验和首次信任确认；不支持定向解析的后端回退完整列表。
+
 ## 3. 按功能找文件 & 改法速查矩阵
 
 | 功能垂线 | UI 入口 | State / 核心逻辑 | Client / Bridge / 原生 / 云端 | 关键契约 / 生成脚本 | 最小验证命令 |

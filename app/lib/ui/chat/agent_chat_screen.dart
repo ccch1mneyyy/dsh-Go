@@ -1130,7 +1130,14 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
                       child: NotificationListener<ScrollMetricsNotification>(
                         onNotification: (n) => _onListScroll(n.depth, n.metrics),
                         child: NotificationListener<ScrollNotification>(
-                          onNotification: (n) => _onListScroll(n.depth, n.metrics),
+                          onNotification: (n) {
+                            if (n.depth == 0 && n.metrics.extentBefore < 200 &&
+                                ((n is ScrollUpdateNotification && (n.scrollDelta ?? 0) < 0) ||
+                                    (n is OverscrollNotification && n.overscroll < 0))) {
+                              unawaited(controller.loadOlder());
+                            }
+                            return _onListScroll(n.depth, n.metrics);
+                          },
                           child: AgentChatList(
                             items: view.items,
                             turns: view.turns,

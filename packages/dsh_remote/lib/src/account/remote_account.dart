@@ -1063,11 +1063,17 @@ class RemoteAccount {
 
   /// Hosts on this account with presence, versions and pin status. Fetches
   /// every Host's descriptor (identity key) in parallel.
-  Future<List<RemoteHost>> listHosts() => _guard(() async {
+  Future<List<RemoteHost>> listHosts() => _listHosts();
+
+  /// Keep the directory membership check, but never wait on unrelated peers.
+  Future<RemoteHost?> resolveHost(String hostId) async => (await _listHosts(only: hostId)).firstOrNull;
+
+  Future<List<RemoteHost>> _listHosts({String? only}) => _guard(() async {
     final listings = await _withToken(api.listHosts);
+    final selected = only == null ? listings : listings.where((h) => h.deviceId == only).take(1);
     final pins = await _loadPins();
     return Future.wait(
-      listings.map((listing) async {
+      selected.map((listing) async {
         final peer = await _withToken((token) => api.device(token, listing.deviceId));
         final pin = pins[listing.deviceId];
         final key = peer.role == 'host' && identityKeyPattern.hasMatch(peer.identityKey) ? peer.identityKey : null;

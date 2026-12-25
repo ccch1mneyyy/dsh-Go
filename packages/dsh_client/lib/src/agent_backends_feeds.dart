@@ -54,7 +54,7 @@ class _AgentFeeds {
     var session = _sessions.remove(key);
     if (session?.feed != feed) {
       session?.leave();
-      session = _SessionFeed(node, key, feed, _push);
+      session = _SessionFeed(node, key, feed, _push, asMap(view['window']));
     }
     _sessions[key] = session!;
     for (final old in _sessions.values.where((s) => !s.followed).take(math.max(0, _sessions.length - _keep)).toList()) {
@@ -79,7 +79,13 @@ class _AgentFeeds {
 }
 
 class _SessionFeed {
-  _SessionFeed(this._node, this.key, this.feed, this._push);
+  _SessionFeed(this._node, this.key, this.feed, this._push, this._window) {
+    final cursor = AgentHistoryWindow.parse(_window);
+    if (cursor != null) _copy.restart(cursor.epoch, cursor.before - 1);
+  }
+
+  // Reconnect keeps the original lower bound together with the cached suffix.
+  JsonMap? _window;
 
   final HiveNode _node;
   final String key;
@@ -128,6 +134,7 @@ class _SessionFeed {
 
   void _take(List<FeedEntry> entries, FeedChange change) {
     if (change.reset) {
+      _window = null;
       _copy.restart(change.epoch, change.floor ?? 0);
       _state = null;
       if (_told == null) _resetPending = true;
@@ -177,7 +184,7 @@ class _SessionFeed {
       _told = at;
       _tell(reset: reset);
     });
-    return AgentAttachment.fromJson({...view, ...?_state, 'events': _eventsAfter(0)});
+    return AgentAttachment.fromJson({...view, ...?_state, 'window': _window, 'events': _eventsAfter(0)});
   }
 
   void _tell({bool reset = false}) {

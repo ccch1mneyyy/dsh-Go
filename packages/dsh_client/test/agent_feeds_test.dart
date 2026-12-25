@@ -21,7 +21,7 @@ class _Socket extends StreamView<dynamic> implements WebSocket {
   void send(Object? message) {
     if (incoming.isClosed) return;
     final text = jsonEncode(message);
-    host.bytes += text.length;
+    host.bytes += utf8.encode(text).length;
     incoming.add(text);
   }
 
@@ -37,6 +37,7 @@ class _Socket extends StreamView<dynamic> implements WebSocket {
         answer({'v': 1, 'node': host.node.id});
         link = host.node.link(request['node']! as String, send);
       case 'attach':
+        expect(request['window'], 30);
         answer({
           'key': key,
           'sessionId': 's1',
@@ -44,6 +45,10 @@ class _Socket extends StreamView<dynamic> implements WebSocket {
           ...?host.attachFields,
           if (request['feed'] == true) 'feed': '${host.node.id}/s/$key' else 'events': host.events,
         });
+      case 'agent-history':
+        expect(request['epoch'], host.node.feed('s/$key').epoch);
+        expect(request['before'], 371);
+        answer({'events': host.events.sublist(340, 370)});
       case 'permission':
         answer(host.already == null ? {} : {'already': host.already});
       case 'detach':
@@ -100,6 +105,33 @@ Iterable<Object?> texts(List<Map<String, Object?>> events) => events.map((event)
 Future<void> settle() => Future<void>.delayed(const Duration(milliseconds: 20));
 
 void main() {
+  test('window subscribes at the cursor, then pages without disturbing live events', () async {
+    final host = _Host();
+    for (var i = 1; i <= 400; i++) { host.say('message $i ${'x' * 150}'); }
+    final channel = host.channel();
+    host.attachFields = {
+      'window': {
+        'epoch': host.node.feed('s/$key').epoch, 'before': 371,
+        'seed': [{'type': 'session.title', 'title': 'saved'}],
+      },
+    };
+    final attached = await channel.attach(key);
+    expect(attached.events, hasLength(31));
+    expect(attached.events.first['title'], 'saved');
+    expect(attached.events[1]['text'], startsWith('message 371 '));
+    final bytes = host.bytes;
+    host.attachFields = null;
+    host.bytes = 0;
+    expect((await host.channel().attach(key)).events, hasLength(400));
+    print('agent feed downstream bytes: window=$bytes full=${host.bytes}');
+    expect(bytes, lessThan(host.bytes ~/ 8));
+    final pushed = channel.pushes.where((push) => push is AgentEventsPush).cast<AgentEventsPush>().first;
+    host.say('live');
+    final page = await channel.historyBefore(key, attached.window!);
+    expect(page.events.last['text'], startsWith('message 370 '));
+    expect(texts((await pushed).events), ['live']);
+  });
+
   test('attaching brings the log, then what follows, each once', () async {
     final host = _Host()
           ..say('one')

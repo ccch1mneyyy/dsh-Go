@@ -59,6 +59,7 @@ import { FileUploads } from './file-upload.js';
 import { readInstructionFile, writeInstructionFile } from './instruction-files.js';
 import { dshStoreHome, normalizeCatalogRows } from './catalog-filter.js';
 import { dshPreview } from './dsh-history.js';
+import { sessionPage } from './hub-window.js';
 import { newId } from '../hive/feed.js';
 import { Node } from '../hive/node.js';
 
@@ -1424,12 +1425,14 @@ export class AgentHub {
   }
 
   /** Attach to a live session: its log so far, then every later batch. */
-  attach(key, listener) {
+  attach(key, listener, window) {
     const live = this.#require(key);
     live.clients.add(listener);
     live.lastActive = Date.now();
     return {
-      key, events: logOf(live), submissions: [...live.submissions.values()].map(entry => entry.receipt),
+      key, ...(window === 30 ? sessionPage(live.feed) : {
+        events: logOf(live), submissions: [...live.submissions.values()].map(entry => entry.receipt),
+      }),
       ...this.#describe(live), detach: () => {
         live.clients.delete(listener);
         live.lastActive = Date.now();
@@ -1439,23 +1442,32 @@ export class AgentHub {
     };
   }
 
-  /** A live session for a client that reads its feed: everything but the events. */
-  async view(key) {
+  historyBefore(key, epoch, before) {
+    const { feed } = this.#require(key);
+    if (epoch !== feed.epoch || !Number.isSafeInteger(before) || before <= feed.floor || before > feed.head) {
+      throw new AgentError('stale-window', 'the session history has changed');
+    }
+    return sessionPage(feed, before);
+  }
+
+  /** The reader fetches the suffix itself over its link, starting at before - 1. */
+  async view(key, window) {
     const live = this.#require(key), capabilities = await this.capabilities(key);
     if (this.#live.get(key) !== live) throw new AgentError('not-live', 'this session is no longer running on the host');
     live.awaited = Date.now() + FOLLOW_GRACE_MS;
     if (this.#idleMs === 0) setTimeout(() => this.#reap(), FOLLOW_GRACE_MS + 1).unref?.();
-    return { key, feed: `${this.node.id}/s/${key}`, submissions: [...live.submissions.values()].map(entry => entry.receipt), ...this.#describe(live), capabilities };
+    return { key, feed: `${this.node.id}/s/${key}`, ...this.#describe(live), capabilities,
+      ...(window === 30 ? { window: sessionPage(live.feed).window } : { submissions: [...live.submissions.values()].map(entry => entry.receipt) }) };
   }
 
   // Capabilities can outlive their session. Fence the actual synchronous
   // attachment, after the caller resumes from discovery.
-  async prepareAttachment(key) {
+  async prepareAttachment(key, window) {
     const live = this.#require(key);
     const capabilities = await this.capabilities(key);
     return listener => {
       if (this.#live.get(key) !== live) throw new AgentError('not-live', 'this session is no longer running on the host');
-      return { ...this.attach(key, listener), capabilities };
+      return { ...this.attach(key, listener, window), capabilities };
     };
   }
 

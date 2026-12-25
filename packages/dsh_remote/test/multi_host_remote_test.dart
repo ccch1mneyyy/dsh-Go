@@ -52,6 +52,41 @@ void main() {
     await server.close();
   });
 
+  for (final separate in [false, true]) {
+    test('resolveHost reads only the selected descriptor (separate presence: $separate)', () async {
+      server.separatePresence = separate;
+      server.deviceResponseBytes = 0;
+      await account.listHosts();
+      final fullBytes = server.deviceResponseBytes;
+      server.deviceResponseBytes = 0;
+      server.requests.clear();
+      final target = await account.resolveHost(targetB.id);
+      expect(target!.identityKey, targetB.identityKey);
+      expect(target.membershipId, targetB.membershipId);
+      expect(target.trust, RemoteHostTrust.unpinned);
+      expect(target.online, isTrue);
+      expect(server.requests, [
+        'GET /api/v1/devices',
+        'GET /api/v1/devices/${targetB.id}',
+        if (separate) 'GET /api/v1/devices/${targetB.id}/presence',
+      ]);
+      expect(server.deviceResponseBytes, lessThan(fullBytes));
+      print('device JSON bytes: list=$fullBytes target=${server.deviceResponseBytes}');
+    });
+  }
+
+  test('resolveHost preserves pins and requires directory membership', () async {
+    await account.connectHost(targetA, muxOptions: _fastMux);
+    await account.disconnectHost(targetA.id);
+    expect((await account.resolveHost(targetA.id))!.trust, RemoteHostTrust.pinned);
+    server.devices[targetA.id]!.descriptor['identityKey'] = targetB.identityKey;
+    expect((await account.resolveHost(targetA.id))!.trust, RemoteHostTrust.keyChanged);
+    await account.removeHost(targetA.id);
+    server.requests.clear();
+    expect(await account.resolveHost(targetA.id), isNull);
+    expect(server.requests, ['GET /api/v1/devices']);
+  });
+
   test('two distinct hosts stay live simultaneously and close independently', () async {
     final clientA = await account.connectHost(targetA, muxOptions: _fastMux);
     final clientB = await account.connectHost(targetB, muxOptions: _fastMux);

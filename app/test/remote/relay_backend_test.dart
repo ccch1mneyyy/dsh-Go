@@ -30,6 +30,12 @@ class _StatefulRelay extends FakeRelayBackend {
 }
 
 void main() {
+  test('legacy relay backends still resolve by exact id from the directory', () async {
+    final backend = FakeRelayBackend(user: sampleRelayUser);
+    expect(await resolveRelayHost(backend, sampleRelayHosts.last.id), same(sampleRelayHosts.last));
+    expect(await resolveRelayHost(backend, 'missing'), isNull);
+  });
+
   group('failure mapping', () {
     HostLinkError map(String code, {bool retryable = false}) =>
         DshRemoteRelayBackend.describe(remote.RemoteFailure(code, 'x', retryable: retryable), '家里的 Mac');

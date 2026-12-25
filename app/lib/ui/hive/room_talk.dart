@@ -5,6 +5,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollDirection;
 
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
@@ -68,7 +69,16 @@ class _RoomTalkState extends State<RoomTalk> {
   void didUpdateWidget(RoomTalk old) {
     super.didUpdateWidget(old);
     final before = _entries.length;
+    final anchor = _away && _settled > 0 ? _entries[_settled - 1].id : null;
     _entries = roomEntries(widget.room, widget.model.events);
+    // Prepending history moves the read boundary, unlike a live append.
+    if (anchor != null) {
+      final at = _entries.indexWhere((entry) => entry.id == anchor);
+      if (at >= 0) {
+        _settled = at + 1;
+        return;
+      }
+    }
     if (_settled > _entries.length || !_away && _settled == before) _settled = _entries.length;
   }
 
@@ -80,6 +90,13 @@ class _RoomTalkState extends State<RoomTalk> {
 
   void _scrolled() {
     final position = _scroll.position, up = position.pixels - position.minScrollExtent;
+    final room = widget.room, watch = room.source.watch;
+    if (position.extentAfter < 160 &&
+        position.userScrollDirection == ScrollDirection.reverse &&
+        watch != null &&
+        watch.hasEarlier(room.id)) {
+      unawaited(hiveTry(context, () => watch.loadEarlier(room.id)));
+    }
     // Further off than a line: the person is reading.
     final away = _away ? up > 8 : up > 72;
     if (away == _away) return;

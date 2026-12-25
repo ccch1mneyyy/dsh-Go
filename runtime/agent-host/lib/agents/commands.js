@@ -123,15 +123,15 @@ function parseMemberSpec(raw, { allowFirst = false } = {}) {
 }
 
 /** Default unary snapshot: briefly borrow an attachment and retain no listener. */
-export async function agentSnapshot(hub, key) {
-  const attach = await hub.prepareAttachment(key);
+export async function agentSnapshot(hub, key, window) {
+  const attach = await hub.prepareAttachment(key, window);
   const { detach, ...view } = attach(() => {});
   detach();
   return view;
 }
 
 export function createAgentCommands(hub, {
-  attach = key => agentSnapshot(hub, key),
+  attach = (key, window) => agentSnapshot(hub, key, window),
   push = () => {},
   catalog = async (backend, { cwd, locale }) => ({ sessions: await hub.sessions(backend, { cwd, locale }) }),
 } = {}) {
@@ -144,6 +144,11 @@ export function createAgentCommands(hub, {
       return {};
     },
     // Rooms (rooms.js): what they look like is read from their feeds.
+    async 'room-window'(message) {
+      const room = str(message.room, 64), before = str(message.before, 512);
+      if (!room || (message.before !== undefined && !before)) throw bad('invalid room or before');
+      return fitting(message, hub.rooms.window(room, before), 'too-large', 'room window');
+    },
     async 'room-open'(message) {
       const text = str(message.text, 100_000);
       if (!text?.trim()) throw bad('text and agents are required');
@@ -458,12 +463,16 @@ export function createAgentCommands(hub, {
       if (!backendId) throw bad('backend is required');
       const mode = str(message.mode, 128) || undefined;
       const key = await hub.start({ backendId, target: targetOf(message.target), locale: message.lang, ...(mode ? { mode } : {}) });
-      return message.feed === true ? hub.view(key) : attach(key);
+      return message.feed === true ? hub.view(key, message.window) : attach(key, message.window);
     },
     // `feed`: the client reads the session's feed over its link, so only the rest is answered.
     async attach(message) {
       const key = str(message.key, 1024) ?? '';
-      return message.feed === true ? hub.view(key) : attach(key);
+      return message.feed === true ? hub.view(key, message.window) : attach(key, message.window);
+    },
+    'agent-history'(message) {
+      const page = hub.historyBefore(str(message.key, 1024) ?? '', message.epoch, message.before);
+      return fitting(message, page, 'agent-history-too-large', 'agent history page');
     },
     async close(message) {
       await hub.close(str(message.key, 1024) ?? '');
