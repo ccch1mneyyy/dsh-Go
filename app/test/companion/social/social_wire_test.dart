@@ -368,6 +368,10 @@ void main() {
   for (final (status, note, failure) in [
     (400, 'Unsupported request parameter', SocialFailure.draftFailed),
     (400, 'Unknown model', SocialFailure.noModel),
+    (404, 'Not found', SocialFailure.draftFailed),
+    (404, 'Model not found', SocialFailure.noModel),
+    (400, 'Invalid model input: messages must alternate', SocialFailure.draftFailed),
+    (404, 'Unknown model parameter: temperature', SocialFailure.draftFailed),
     (403, 'Insufficient balance', SocialFailure.draftFailed),
   ]) {
     test('phone HTTP $status distinguishes the rejected request from an unknown model: $note', () async {
@@ -381,6 +385,26 @@ void main() {
         _failure(failure),
       );
       expect(calls, 1);
+    });
+  }
+
+  for (final (code, message, expected) in [
+    (404, 'Not found', SocialFailure.offline),
+    (404, 'Model not found', SocialFailure.noModel),
+    ('model_not_found', 'Not found', SocialFailure.noModel),
+    (404, 'Model service: path not found', SocialFailure.offline),
+    (400, 'Invalid model input: messages must alternate', SocialFailure.offline),
+    (404, 'Unknown model parameter: temperature', SocialFailure.offline),
+  ]) {
+    test('phone SSE rejection distinguishes model evidence: $code, $message', () async {
+      final event = {'type': 'error', 'error': {'code': code, 'message': message}};
+      final usage = _Usage();
+      final phone = _phone(usage, (_) async => http.Response('data: ${jsonEncode(event)}\n\n', 200));
+      await expectLater(
+        phone.read(socialCardDrafterProvider).draft(base: _guest, persona: '', variant: 0),
+        _failure(expected),
+      );
+      expect(usage.receipts.single.partial, isTrue);
     });
   }
 

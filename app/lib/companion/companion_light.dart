@@ -75,9 +75,37 @@ List<CompanionLine> companionLightContext(Iterable<CompanionLine> lines, {int wi
 
 enum CompanionLightFailure { noKey, badKey, noModel, noCredit, busy, network, server }
 
-/// What an answer other than 200 means to the person. Services disagree on the
-/// status (a spent balance comes as 402, 403 or 429), so their words go first.
-CompanionLightFailure _refusal(int status, String note) {
+// A provider can reject the request path as well as the selected model. A
+// numeric 404 alone does not identify which resource was missing.
+final _missingModel = RegExp(
+  r'^(?:(?:invalid|unknown|missing) model(?:\s*:\s*[\w./-]+)?'
+  r'|(?:the )?model(?:\s+[`"\x27][^`"\x27]{1,80}[`"\x27])?\s+(?:(?:does|was|is)\s+)?not\s+(?:exist|found)'
+  r'|模型不存在)[.!。]?$',
+  caseSensitive: false,
+);
+
+bool _identifiesMissingModel(Object? error) {
+  if (error is Map) {
+    const codes = {'model_not_found', 'unknown_model', 'invalid_model', 'missing_model'};
+    if ([error['code'], error['type']].whereType<String>().any((code) => codes.contains(code.toLowerCase()))) {
+      return true;
+    }
+    error = error['message'];
+  }
+  return error is String && _missingModel.hasMatch(error.trim());
+}
+
+Object? _httpRejection(String note) {
+  try {
+    final data = jsonDecode(note);
+    return data is Map ? data['error'] ?? data : note;
+  } on FormatException {
+    return note;
+  }
+}
+
+/// Services disagree on status; preserve explicit quota and model evidence.
+CompanionLightFailure _refusal(int status, String note, Object? error) {
   final words = note.toLowerCase();
   if (status == 402 ||
       RegExp(r'insufficient.{0,12}(quota|balance|credit|fund)|credit balance|arrearage|余额|欠费').hasMatch(words)) {
@@ -85,9 +113,7 @@ CompanionLightFailure _refusal(int status, String note) {
   }
   return switch (status) {
     401 || 403 => CompanionLightFailure.badKey,
-    404 => CompanionLightFailure.noModel,
-    400 when RegExp(r'model.{0,80}not.{0,4}(exist|found)|(invalid|unknown) model|模型不存在').hasMatch(words) =>
-      CompanionLightFailure.noModel,
+    0 || 400 || 404 when _identifiesMissingModel(error) => CompanionLightFailure.noModel,
     429 => CompanionLightFailure.busy,
     _ => CompanionLightFailure.server,
   };
@@ -629,7 +655,7 @@ Stream<String> _streamCompanionMessage({
       // The body is only a note, read for a moment and a few hundred bytes at most.
       final note = await _note(response.stream, exchange);
       if (exchange.abort.isCompleted) return;
-      throw CompanionLightError(_refusal(response.statusCode, note), '${response.statusCode} $note');
+      throw CompanionLightError(_refusal(response.statusCode, note, _httpRejection(note)), '${response.statusCode} $note');
     }
     final events = _boundedMessageBytes(response.stream)
         .transform(utf8.decoder)
@@ -675,7 +701,7 @@ Stream<String> _streamCompanionMessage({
         final busy = kind == 'overloaded_error' || kind == 'rate_limit_error';
         if (busy && onlyHeartbeats) initialProviderRejection = kind as String;
         throw CompanionLightError(
-          busy ? CompanionLightFailure.busy : _refusal(code is int ? code : 0, '$error'),
+          busy ? CompanionLightFailure.busy : _refusal(code is int ? code : 0, '$error', error),
           error is Map ? '${error['message']}' : '$error',
         );
       }

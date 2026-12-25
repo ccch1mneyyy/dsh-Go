@@ -2142,27 +2142,36 @@ void main() {
   for (final afterOpening in [false, true]) {
     test('a configured model rejecting one line keeps the same outing (after opening: $afterOpening)', () async {
       var calls = 0;
+      final model = _ResumableVisitModel(() => false);
       final route = CompanionLightMemoryTransport(
         mind: const CompanionMind.deepseek(apiKey: 'fixture-key'),
-        client: () => MockClient((_) async {
-          calls++;
-          return http.Response('Unsupported request parameter.', 422);
+        client: () => MockClient((request) async {
+          if (++calls == 1) return http.Response('Unsupported request parameter.', 422);
+          final body = jsonDecode(request.body) as Map;
+          final reply = await model.call(
+            system: body['system'] as String,
+            input: (body['messages'] as List).last['content'] as String,
+            maxTokens: body['max_tokens'] as int,
+          );
+          final events = [
+            {'type': 'content_block_delta', 'delta': {'type': 'text_delta', 'text': reply}},
+            {'type': 'message_delta', 'delta': {'stop_reason': 'end_turn'}},
+            {'type': 'message_stop'},
+          ];
+          return http.Response.bytes(utf8.encode(events.map((e) => 'data: ${jsonEncode(e)}\n\n').join()), 200);
         }),
       );
       final porch = ProviderContainer(overrides: [companionSocialRouteProvider.overrideWithValue(() async => route)]);
       addTearDown(porch.dispose);
+      await enableDialogues();
       if (afterOpening) {
-        await enableDialogues();
         await openDialogue();
         await syncReply(host, guest);
       }
       guest.visitModel = porch.read(visitRunnerProvider);
       guest.restart();
       await guest.actions.sync();
-      if (!afterOpening) {
-        await pair();
-        await guest.actions.sendVisit(host.id, gift: VisitGift.tea);
-      }
+      if (!afterOpening) await guest.actions.sendVisit(host.id, gift: VisitGift.tea);
       await guest.until((s) => s.visitFailure != null);
       expect(guest.state.visitFailure, SocialFailure.visitFailed);
       expect(guest.state.hasRetryableVisits, isTrue);
@@ -2172,10 +2181,24 @@ void main() {
       expect(trip.transcript.map((line) => line.text), acceptedText);
       await guest.actions.sync();
       expect(calls, 1);
+      final posts = (worker.mailPosts[host.id] ?? 0) + 1;
       await guest.actions.retryVisit(visitId: trip.visitId!);
-      await guest.until((s) => s.hasRetryableVisits && calls == 2);
-      expect(guest.state.outing!.visitId, trip.visitId);
-      expect(guest.state.outing!.transcript.map((line) => line.text), acceptedText);
+      await worker.untilMailPosts(host.id, posts);
+      if (!afterOpening) {
+        await syncReply(host, guest);
+        await syncReply(guest, host);
+      }
+      await syncReply(host, guest);
+      await syncReply(guest, host);
+      await host.actions.sync();
+      await guest.until((s) => s.homecoming != null);
+      await host.until((s) => s.postcards.isNotEmpty);
+      expect(guest.state.hasRetryableVisits, isFalse);
+      expect(guest.state.postcards.single.id, trip.visitId);
+      expect(host.state.postcards.single.id, 'received.${guest.id}.${trip.visitId}');
+      for (final card in [guest.state.postcards.single, host.state.postcards.single]) {
+        expect(card.transcript.map((line) => (line.speaker, line.text)), _dialogueLines.map((line) => (line.speaker, line.text)));
+      }
     });
   }
 
