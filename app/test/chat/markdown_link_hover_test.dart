@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import 'package:dsh_app/ui/chat/render/markdown_body.dart';
 import 'package:dsh_app/ui/chat/render/markdown_image.dart';
+import 'package:dsh_app/ui/chat/render/markdown_link_hover.dart';
 import 'package:dsh_app/ui/theme/theme.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -107,6 +108,70 @@ void main() {
     await t.pump(const Duration(seconds: 1));
     expect(find.text('/pending.md'), findsNothing);
     expect(t.takeException(), isNull);
+  });
+
+  for (final pending in [false, true]) {
+    testWidgets('stationary pointer is revalidated after width reflow (pending=$pending)', (t) async {
+      const source = 'A fairly long prefix before the [Link](/relayout.md).\n\nAdditional content\n\nMore content';
+      await t.pumpWidget(_app(source, width: 185));
+      await t.pumpAndSettle();
+      final mouse = await t.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: const Offset(700, 500));
+      addTearDown(mouse.removePointer);
+      final point = _range(t, 'Link').$2.first.center;
+      await mouse.moveTo(point);
+      await t.pump();
+      if (!pending) {
+        await t.pump(const Duration(seconds: 1));
+        await t.pump();
+        expect(find.text('/relayout.md'), findsOneWidget);
+      }
+      await t.pumpWidget(_app(source, width: 390));
+      await t.pump();
+      expect(_range(t, 'Link').$2.every((rect) => !rect.contains(point)), isTrue);
+      await t.pump(const Duration(seconds: 1));
+      await t.pump();
+      expect(find.text('/relayout.md'), findsNothing);
+    });
+  }
+
+  testWidgets('stationary pointer keeps a valid destination on benign layout and drops a removed nested link', (
+    t,
+  ) async {
+    final text = ValueNotifier('[Inner](/child-link.md)');
+    addTearDown(text.dispose);
+    await t.pumpWidget(
+      MaterialApp(
+        theme: buildLightTheme(),
+        home: Scaffold(
+          body: MarkdownLinkHover(
+            source: 'unchanged outer source',
+            child: ValueListenableBuilder(
+              valueListenable: text,
+              builder: (context, value, child) => Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  MarkdownBody(text: value),
+                  const SizedBox(height: 120),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    final mouse = await t.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: const Offset(700, 500));
+    addTearDown(mouse.removePointer);
+    await _hover(t, mouse, _range(t, 'Inner').$2.first.center);
+    expect(find.text('/child-link.md'), findsOneWidget);
+    text.value = '[Inner](/child-link.md) and some more';
+    await t.pumpAndSettle();
+    expect(find.text('/child-link.md'), findsOneWidget);
+    text.value = 'Plain text';
+    await t.pumpAndSettle();
+    expect(find.text('/child-link.md'), findsNothing);
   });
 
   testWidgets('scrolling cannot strand a tooltip above a different line', (t) async {

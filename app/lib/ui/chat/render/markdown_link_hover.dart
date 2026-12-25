@@ -46,7 +46,8 @@ class _MarkdownLinkHoverState extends State<_LinkPreview> {
   final _portal = OverlayPortalController();
   Timer? _delay;
   String? _target;
-  VoidCallback? _lastTap;
+  bool _framePending = false;
+  int _generation = 0;
   Offset _anchor = Offset.zero;
   Offset _pointer = Offset.zero;
   ScrollPosition? _scroll;
@@ -65,7 +66,8 @@ class _MarkdownLinkHoverState extends State<_LinkPreview> {
   }
 
   String? _at(Offset global) {
-    final box = context.findRenderObject() as RenderBox;
+    final box = context.findRenderObject();
+    if (box is! RenderBox || !box.attached || !box.hasSize) return null;
     final hit = BoxHitTestResult();
     box.hitTest(hit, position: box.globalToLocal(global));
     for (final entry in hit.path) {
@@ -73,8 +75,6 @@ class _MarkdownLinkHoverState extends State<_LinkPreview> {
       if (paragraph is! InlineTapTargets) continue;
       final tap = paragraph.runAt(paragraph.globalToLocal(global), requireHandler: true)?.onTap;
       if (tap == null) return null;
-      if (identical(tap, _lastTap)) return _target;
-      _lastTap = tap;
       return _link(paragraph.text, tap);
     }
     return null;
@@ -91,28 +91,48 @@ class _MarkdownLinkHoverState extends State<_LinkPreview> {
     _anchor = (context.findRenderObject() as RenderBox).globalToLocal(_pointer);
     _scroll = Scrollable.maybeOf(context)?.position;
     _scroll?.addListener(_clear);
-    _delay = Timer(TooltipTheme.of(context).waitDuration ?? const Duration(milliseconds: 450), _portal.show);
+    final generation = _generation;
+    _watchLayout();
+    _delay = Timer(TooltipTheme.of(context).waitDuration ?? const Duration(milliseconds: 450), () {
+      // A frame may be queued for layout without a new pointer event. Show
+      // only after that frame has resolved the actual span under the pointer.
+      final binding = WidgetsBinding.instance;
+      binding.addPostFrameCallback((_) {
+        if (!mounted || generation != _generation || !_stillOverTarget()) return;
+        _portal.show();
+      });
+      binding.ensureVisualUpdate();
+    });
   }
 
   void _clear() {
+    _generation++;
     _delay?.cancel();
+    _delay = null;
     _scroll?.removeListener(_clear);
     _scroll = null;
     _target = null;
-    _lastTap = null;
     if (_portal.isShowing) _portal.hide();
   }
 
-  @override
-  void didUpdateWidget(_LinkPreview oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.source != widget.source && _target != null) {
-      // A streamed/replaced reply can remove the glyph under a stationary
-      // pointer. Don't leave the old destination above its replacement.
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && _target != null && _at(_pointer) != _target) _clear();
-      });
-    }
+  bool _stillOverTarget() {
+    if (_target == null) return false;
+    if (_at(_pointer) == _target) return true;
+    _clear();
+    return false;
+  }
+
+  // Recheck after any real frame while a hover is pending or visible: width,
+  // fonts, descendant cards and other layout changes need not change source.
+  // addPostFrameCallback itself never requests a frame, so an idle tooltip
+  // has no polling timer or continuous rendering cost.
+  void _watchLayout() {
+    if (_framePending || _target == null) return;
+    _framePending = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _framePending = false;
+      if (mounted && _stillOverTarget()) _watchLayout();
+    });
   }
 
   @override
