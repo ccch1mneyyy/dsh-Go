@@ -1,11 +1,14 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:dsh_app/state/account_state.dart';
 import 'package:dsh_app/state/computers_state.dart';
 import 'package:dsh_app/state/hosts_state.dart';
 import 'package:dsh_app/state/hive_room_cache.dart';
 import 'package:dsh_app/state/hive_state.dart';
+import 'package:dsh_app/state/settings_state.dart';
 import 'package:dsh_client/dsh_client.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'hive_sample.dart';
@@ -16,7 +19,68 @@ class _Selected extends HiveWatch {
   final String preferredRoom;
 }
 
+class _Account extends AccountController {
+  @override
+  AccountState build() => const AccountState(phase: AccountPhase.signedOut);
+  @override
+  bool get readListIdentityKnown => state.phase != AccountPhase.unknown;
+  @override
+  bool readListIdentityFor(DshClient client) => readListIdentityKnown;
+
+  void publish(AccountState next) => state = next;
+}
+
 void main() {
+  test('same identity retains the watch until confirmation is revoked', () async {
+    final client = DshClient(DshConnection(Uri.parse('http://127.0.0.1:1')))..agentHost = () async => null;
+    addTearDown(client.close);
+    final account = _Account();
+    final container = ProviderContainer(
+      overrides: [
+        diskHiveRoomCache,
+        accountProvider.overrideWith(() => account),
+        settingsProvider.overrideWithBuild((ref, notifier) => AppSettings(loaded: true, hiveAcross: false)),
+      ],
+    );
+    addTearDown(container.dispose);
+    final sub = container.listen(hiveWatchProvider(client), (_, _) {});
+    final watch = sub.read();
+    final cache = container.read(hiveRoomCacheProvider(client));
+    expect(cache, isNotNull);
+    account.publish(const AccountState(phase: AccountPhase.signedOut, connected: true));
+    await container.pump();
+    expect(sub.read(), same(watch));
+    expect(container.read(hiveRoomCacheProvider(client)), same(cache));
+    account.publish(const AccountState());
+    await container.pump();
+    expect(container.read(hiveRoomCacheProvider(client)), isNull);
+    expect(sub.read(), isNot(same(watch)));
+  });
+
+  test('one account selection survives restart without sharing client checkpoints', () async {
+    final root = await Directory.systemTemp.createTemp();
+    addTearDown(() => root.delete(recursive: true));
+    DiskHiveRoomCache open(String client, HiveRoomSelection selection) =>
+        DiskHiveRoomCache(client, () async => root, selection: selection);
+    final account = HiveRoomSelection('account');
+    final a = open('a', account), b = open('b', account);
+    await a.write('node', {'a': 1});
+    expect(await b.read('node'), isNull);
+    await a.select('node', 'newer');
+    await b.select('node', 'older');
+    expect(a.selected, isNull);
+    expect(b.selected, ('node', 'older'));
+    final restored = HiveRoomSelection('account');
+    final first = open('a', restored), last = open('b', restored);
+    await first.loadSelection();
+    await last.loadSelection();
+    expect(first.selected, isNull);
+    expect(last.selected, ('node', 'older'));
+    final other = open('b', HiveRoomSelection('other'));
+    await other.loadSelection();
+    expect(other.selected, isNull);
+  });
+
   test('only confirmed Relay identities or matching paired keys may cache', () {
     const user = RelayUser(id: 'account', displayName: 'user');
     const paired = PairedComputer(id: 'pc', name: 'same', key: 'known');

@@ -31,12 +31,15 @@ String? confirmedHiveKey(RelayAccountState account, RelayHost host, {PairedCompu
   return host.identityKey;
 }
 
-final diskHiveRoomCache = hiveRoomCacheProvider.overrideWith((ref, client) {
+typedef _Scope = ({String account, String client});
+
+final _scopeProvider = Provider.autoDispose.family<_Scope?, DshClient>((ref, client) {
   final account = ref.watch(accountProvider);
   final controller = ref.read(accountProvider.notifier);
   if (!controller.readListIdentityKnown) return null;
   final id = account.profile?.id ?? '';
   final scope = ['hive-v2', account.phase.name, id];
+  final accountKey = ReadListIdentity.of(scope).digest;
   if (!controller.readListIdentityFor(client)) {
     final relay = ref.watch(relayAccountProvider);
     if (relay.isLoading || relay.hasError || relay.value == null) return null;
@@ -66,13 +69,35 @@ final diskHiveRoomCache = hiveRoomCacheProvider.overrideWith((ref, client) {
     if (key == null) return null;
     scope.addAll([state.server, state.user!.provider ?? '', state.user!.id, key]);
   }
-  return DiskHiveRoomCache(ReadListIdentity.of(scope).digest, getApplicationCacheDirectory);
+  return (account: accountKey, client: ReadListIdentity.of(scope).digest);
+});
+
+class HiveRoomSelection {
+  HiveRoomSelection(this._account);
+  final String _account;
+  (String, String, String)? _choice;
+}
+
+final _selectionProvider = Provider.autoDispose.family<HiveRoomSelection, String>(
+  (ref, account) => HiveRoomSelection(account),
+);
+
+final diskHiveRoomCache = hiveRoomCacheProvider.overrideWith((ref, client) {
+  final scope = ref.watch(_scopeProvider(client));
+  if (scope == null) return null;
+  return DiskHiveRoomCache(
+    scope.client,
+    getApplicationCacheDirectory,
+    selection: ref.watch(_selectionProvider(scope.account)),
+  );
 });
 
 /// The node is minted at Host startup. A different process must start at zero.
 class DiskHiveRoomCache implements HiveRoomCache {
-  DiskHiveRoomCache(this._scope, this._root);
+  DiskHiveRoomCache(this._scope, this._root, {HiveRoomSelection? selection})
+    : _selection = selection ?? HiveRoomSelection(_scope);
 
+  final HiveRoomSelection _selection;
   final String _scope;
   final Future<Directory> Function() _root;
   // Queue before resolving the directory: a new instance may resolve it first.
@@ -80,7 +105,7 @@ class DiskHiveRoomCache implements HiveRoomCache {
   static Future<void> drain() => _writes;
 
   Future<File> _file(String? node) async {
-    final key = ReadListIdentity.of([_scope, node]).digest;
+    final key = ReadListIdentity.of([node == null ? _selection._account : _scope, node]).digest;
     return File('${(await _root()).path}/hive-v1/$key');
   }
 
@@ -143,18 +168,22 @@ class DiskHiveRoomCache implements HiveRoomCache {
   Future<void> write(String node, Map<String, Object?> snapshot) => _write(node, snapshot);
 
   @override
-  (String, String)? selected;
+  (String, String)? get selected {
+    final choice = _selection._choice;
+    return choice != null && choice.$1 == _scope ? (choice.$2, choice.$3) : null;
+  }
 
   @override
   Future<void> loadSelection() async {
-    if (await _read(null) case {'node': final String node, 'room': final String room}) {
-      selected ??= (node, room);
+    if (_selection._choice != null) return;
+    if (await _read(null) case {'scope': final String scope, 'node': final String node, 'room': final String room}) {
+      _selection._choice ??= (scope, node, room);
     }
   }
 
   @override
   Future<void> select(String node, String room) {
-    selected = (node, room);
-    return _write(null, {'node': node, 'room': room});
+    _selection._choice = (_scope, node, room);
+    return _write(null, {'scope': _scope, 'node': node, 'room': room});
   }
 }
