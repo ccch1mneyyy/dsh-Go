@@ -72,6 +72,7 @@ If the AI reports unsupported: screen reading, tapping inside other apps, readin
 On HarmonyOS's local engine, these commands rely on the Linux environment (see [Engine and remote hosts](03-engine-hosts.md#linux-environment)). Check the page status:
 
 - **Off**: turn on **Turn on Linux** and wait until first-time setup finishes before retrying (commands fail immediately rather than queuing during setup).
+- **Unavailable** with a prompt to reopen the app: this is not necessarily a missing-asset problem. Check the actual HAP on a build computer from the repository checkout with `python3 -I -B runtime/ohos/package/linux-assets.py --hap <HAP> --linux-mode required`. The diagnostic code `ERR_OHOS_LINUX_ASSETS_UNAVAILABLE` may not appear on the page. If the HAP lacks these files, reopening or reinstalling Linux cannot add them; do not delete existing Linux data for this reason. Use a verified full HAP or a remote host instead.
 - Engine not running: start the local engine first; if asked to reopen the app, tap **Reopen app** or restart manually, then turn Linux on.
 - Existing Linux data incompatible (often after an app update): tap **Reinstall Linux** (clears packages inside Linux, keeps workspace files), then turn on **Turn on Linux**.
 - **Failed** or an error code: include the code and a diagnostics bundle when reporting.

@@ -30,7 +30,7 @@ DSH 可以直接运行在这台手机上（本机引擎），也可以运行在�
 <!-- nav: commonSettings,linuxTitle -->
 `设置 › Linux 环境` · [打开](dshgo://open/linux)
 
-在手机里运行 gh、Python 这类命令行工具。这一行只在鸿蒙版有，在设置首页「能力」分组里；要本机引擎在运行才能开。
+在手机里运行 gh、Python 这类命令行工具。这一行只在鸿蒙版有，在设置首页「能力」分组里；要本机引擎在运行才能开。Linux 是可选整包能力，并非每个鸿蒙 HAP 都携带客体运行库和安装资产。Linux 页面可能显示**暂不可用**并提示重新打开 App；这个状态本身不能确定是否缺少包内文件。可在构建电脑的仓库目录中用 `python3 -I -B runtime/ohos/package/linux-assets.py --hap <HAP> --linux-mode required` 检查实际 HAP。诊断代码 `ERR_OHOS_LINUX_ASSETS_UNAVAILABLE` 可能有记录而未显示在页面上。若确认缺件，请使用经验证的完整 HAP；重新打开 App、切换代理或重新安装 Linux 都不能补齐包内文件。
 
 - 打开**开启 Linux**。第一次会下载约 3.5 MB 的基础系统并安装，大约一两分钟，开关下面显示进行到哪一步：下载基础系统、准备磁盘、启动、安装工具。之后再开几秒就好。
 - 开关会记住：开着的话，以后每次本机引擎启动都会自动接着打开 Linux。

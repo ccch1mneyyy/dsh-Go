@@ -55,7 +55,7 @@ python3 -I -B tooling/ohos/build-linux-assets.py \
   --agent runtime/ohos/linux/guest-agent.py \
   --output /outputs/linux-images
 
-# 2. 组装含 Linux 资产的运行时（HAP 构建与 audit-hap.py 要求六资产与 libdsh_linux.so 成对存在）
+# 2. 组装含 Linux 资产的运行时（有资产时必须配套 libdsh_linux.so）
 python3 -I -B runtime/ohos/package/compose-runtime.py \
   --target ohos --dsh-prefix /outputs/prepared/dsh --process-prefix /outputs/prepared/process \
   --target-report /outputs/prepared/target-report.json --prepared-inputs /outputs/prepared/prepared-inputs.json \
@@ -64,6 +64,16 @@ python3 -I -B runtime/ohos/package/compose-runtime.py \
   --node /tools/node --runtime-core app/ohos/entry/src/main/ets/runtime/RuntimeCore.ets \
   --out /outputs/runtime-with-linux
 ```
+
+## 包的能力契约
+
+基础 HAP、组件测试可使用 `--linux-mode optional`：允许不带 Linux，甚至只构建 native library 组件，此时检查结果为 `linuxAvailable: false`，不能宣称可运行 Linux 客体。如果 optional 输入实际包含完整资产与原生库，最终 HAP 也必须保留这项能力；Linux 完整包应在构建及发布前明确指定 `--linux-mode required`，缺少六件资产或原生库时退出非零，随后再检查实际 HAP（不能只依据构建机上的输入）。完整包的构建步骤：
+
+- `build-hap.sh --linux-mode required` 使用前一步的 runtime ZIP 和包含已核验 `libdsh_linux.so` 的原生库目录。
+- Linux runner 的 `check-arkts.sh --full ... --linux-mode required` 贯穿 SDK 前预检及最终 HAP 审计。使用 `tooling/ohos/ci/package-hap.sh` 时设置 `DSH_OHOS_LINUX_MODE=required`、`DSH_OHOS_LINUX_ASSETS=<六资产目录>` 并提供原生库。
+- 正式发布前可以只读检查任何实物 HAP，不需要 SDK：`python3 -I -B runtime/ohos/package/linux-assets.py --hap /path/to/app.hap --linux-mode required`。这确认完整资产身份及库条目存在，不替代 ELF/ABI 审计、真实客体启动或设备测试。
+
+公开的无伙伴包工作流使用预构建 native bootstrap，明确 optional，省略 Linux。仓库提供的私有发布仓工作流模板 `tooling/ohos/ci/harmony-hap.yml` 声明 required；维护者需要将它同步部署，并在 self-hosted runner 配好上述真实输入，否则构建应失败而非输出缺件的完整包。签名状态和 `--distribution` 只决定签名/权限，不代表包含 Linux；发布流水线必须自行明确其产物能力，不能凭 HAP 文件名推断。
 
 ## 验证入口
 

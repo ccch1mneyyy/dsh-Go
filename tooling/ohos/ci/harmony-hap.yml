@@ -1,4 +1,7 @@
 # Install as .github/workflows/harmony-hap.yml in the private build repository.
+# Release builds include Linux: the self-hosted runner must supply DSH_OHOS_LINUX_ASSETS
+# (six verified assets) together with its matching libdsh_linux.so in DSH_OHOS_NATIVE_LIBS.
+# The public bootstrap workflow is a separate intentionally optional base build.
 name: Build unsigned dsh-Go HarmonyOS HAP
 
 on:
@@ -71,9 +74,16 @@ jobs:
         id: build
         env:
           AOT_PATH: ${{ runner.temp }}/dsh-go-aot-${{ github.run_id }}-${{ github.run_attempt }}
+          DSH_OHOS_LINUX_MODE: required
         run: |
           hap="$RUNNER_TEMP/dsh-go-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-unsigned.hap"
           bash tooling/ohos/ci/package-hap.sh "$AOT_PATH" "$hap"
+          # A selected older revision may ignore DSH_OHOS_LINUX_MODE.
+          # Require its checker to understand required mode and to confirm
+          # the exact final artifact before exposing any upload path.
+          linux_report="$(python3 -I -B runtime/ohos/package/linux-assets.py --hap "$hap" --linux-mode required)"
+          printf '%s\n' "$linux_report"
+          python3 -I -B -c 'import json,sys; r=json.load(sys.stdin); sys.exit(0 if isinstance(r,dict) and r.get("linuxMode")=="required" and r.get("linuxAvailable") is True and r.get("outputLinuxMode")=="required" else "Selected source did not verify a Linux-complete HAP")' <<< "$linux_report"
           echo "hap=$hap" >> "$GITHUB_OUTPUT"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

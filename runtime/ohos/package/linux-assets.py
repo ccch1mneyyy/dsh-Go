@@ -26,6 +26,7 @@ ARCHIVE = {'url': 'https://repo.huaweicloud.com/alpine/v3.24/releases/riscv64/al
            'bytes': 3451625, 'sha256': '010683db6c73b3ad1c334fc8f93f64ae748ef67ae6d69e964929aeaf8517bff3'}
 MAX_FILE = 512 * 1024 * 1024
 MAX_MANIFEST = 65536
+MAX_ROOT_MANIFEST = 16 * 1024 * 1024  # single-zip32 runtime composer limit
 CHUNK = 1024 * 1024
 
 
@@ -155,12 +156,47 @@ def publish_assets(image, destination):
             shutil.rmtree(staging)
 
 
-def verify_runtime_archive(bundle, native_libraries):
-    """Check the actual inner ZIP; library-only component builds remain valid."""
+def verify_root_manifest_members(bundle, verified):
+    """Linux files must also be installed by the root runtime manifest."""
+    try:
+        entry = runtime_entry(bundle, 'manifest.json')
+    except ValueError as error:
+        raise ValueError('Linux runtime root manifest must be one ordinary Stored entry') from error
+    mode = (entry.external_attr >> 16) & 0xffff
+    if stat.S_IFMT(mode) not in (0, stat.S_IFREG):
+        raise ValueError('Linux runtime root manifest must be a regular file')
+    if not 0 < entry.file_size <= MAX_ROOT_MANIFEST:
+        raise ValueError('Linux runtime root manifest exceeds its size limit')
+    root = json.loads(bundle.read(entry).decode('utf-8'), object_pairs_hook=unique_object)
+    rows = root.get('files') if isinstance(root, dict) else None
+    if not isinstance(rows, list):
+        raise ValueError('Linux runtime root manifest must contain a files list')
+    expected = {DIRECTORY + '/' + row['path']: (row['size'], row['sha256'])
+                for row in verified['files']}
+    actual = {}
+    for row in rows:
+        if not isinstance(row, dict) or not isinstance(row.get('path'), str):
+            raise ValueError('Invalid Linux runtime root manifest file row')
+        path = row['path']
+        if path != DIRECTORY and not path.startswith(DIRECTORY + '/'):
+            continue
+        if path in actual or path not in expected or type(row.get('size')) is not int:
+            raise ValueError('Linux runtime root manifest contains duplicate, extra or invalid asset row')
+        actual[path] = (row['size'], row.get('sha256'))
+    if actual != expected:
+        raise ValueError('Linux runtime root manifest asset membership or bytes/SHA256 differs')
+
+
+def verify_runtime_archive(bundle, native_libraries, *, linux_mode='optional'):
+    """Validate the actual pair; only a build that claims Linux must include it."""
+    if linux_mode not in ('optional', 'required'):
+        raise ValueError('Unknown Linux build mode')
     root = 'files/' + DIRECTORY
     entries = [entry for entry in bundle.infolist()
                if entry.filename == root or entry.filename.startswith(root + '/')]
     if not entries:
+        if linux_mode == 'required':
+            raise ValueError('Linux assets are required by this build but absent; supply the six signed assets and libdsh_linux.so')
         return None
     expected = {root + '/' + name for name in NAMES}
     names = [entry.filename for entry in entries]
@@ -186,21 +222,72 @@ def verify_runtime_archive(bundle, native_libraries):
             raise ValueError('Packaged Linux asset size differs from installation manifest')
         with bundle.open(entry) as stream:
             check_stream(stream, manifest[role])
-    return receipt(manifest, data)
+    verified = receipt(manifest, data)
+    verify_root_manifest_members(bundle, verified)
+    return verified
+
+
+def runtime_entry(bundle, name, *, transport=False):
+    matches = [entry for entry in bundle.infolist() if entry.filename == name]
+    if (len(matches) != 1 or (transport and len(bundle.infolist()) != 1)
+            or matches[0].compress_type != zipfile.ZIP_STORED or matches[0].flag_bits & 9
+            or matches[0].is_dir()):
+        raise ValueError('Expected one unencrypted Stored ' + name)
+    return matches[0]
+
+
+def verify_runtime_transport(bundle, native_libraries, *, linux_mode='optional'):
+    entry = runtime_entry(bundle, 'dsh-runtime/runtime.zip', transport=True)
+    with bundle.open(entry) as stream, zipfile.ZipFile(stream) as payload:
+        return verify_runtime_archive(payload, native_libraries, linux_mode=linux_mode)
+
+
+def verify_hap_archive(hap, *, linux_mode='optional'):
+    """Inspect the final artifact, independently of the producer's input manifest."""
+    entry = runtime_entry(hap, 'resources/rawfile/dsh-runtime/runtime.zip')
+    library = [item for item in hap.infolist() if item.filename == 'libs/arm64-v8a/libdsh_linux.so']
+    if library:
+        item = library[0]
+        mode = (item.external_attr >> 16) & 0xffff
+        if (len(library) != 1 or not item.file_size or item.is_dir() or item.flag_bits & 1
+                or stat.S_IFMT(mode) not in (0, stat.S_IFREG)):
+            raise ValueError('Packaged libdsh_linux.so must be one nonempty ordinary unencrypted file')
+    # Capability evidence only, not a substitute for audit-hap.py's actual ELF/ABI check.
+    libraries = {'libdsh_linux.so'} if library else set()
+    with hap.open(entry) as stream, zipfile.ZipFile(stream) as payload:
+        return verify_runtime_archive(payload, libraries, linux_mode=linux_mode)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--runtime-zip', type=Path, required=True)
-    parser.add_argument('--native-directory', type=Path, required=True)
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument('--runtime-zip', type=Path, help='Inner runtime.zip')
+    source.add_argument('--runtime-transport', type=Path, help='compose-runtime.py dsh-runtime-rawfile.zip')
+    source.add_argument('--hap', type=Path, help='Final HAP (inspect the actual nested archive and native entry)')
+    parser.add_argument('--native-directory', type=Path, help='Native inputs; needed with runtime ZIPs')
+    parser.add_argument('--linux-mode', choices=('optional', 'required'), default='optional')
     args = parser.parse_args()
-    libraries = {'libdsh_linux.so'} if (args.native_directory / 'libdsh_linux.so').is_file() else set()
+    if args.hap:
+        if args.native_directory is not None:
+            parser.error('--hap inspects the packaged native library; do not supply --native-directory')
+    elif not args.native_directory or not args.native_directory.is_dir():
+        parser.error('--native-directory must be an existing directory with runtime inputs')
     try:
-        with zipfile.ZipFile(args.runtime_zip) as bundle:
-            result = verify_runtime_archive(bundle, libraries)
+        with zipfile.ZipFile(args.hap or args.runtime_zip or args.runtime_transport) as bundle:
+            if args.hap:
+                result = verify_hap_archive(bundle, linux_mode=args.linux_mode)
+            else:
+                native = args.native_directory / 'libdsh_linux.so'
+                libraries = {'libdsh_linux.so'} if native.is_file() and native.stat().st_size else set()
+                verify = verify_runtime_archive if args.runtime_zip else verify_runtime_transport
+                result = verify(bundle, libraries, linux_mode=args.linux_mode)
     except (ValueError, OSError, zipfile.BadZipFile) as error:
         parser.exit(1, f'Linux assets validation failed: {error}\n')
-    print(json.dumps({'linuxAssets': result}, sort_keys=True))
+    # A complete optional input becomes a required output: packaging must not
+    # silently drop a capability that was present in the actual inputs.
+    print(json.dumps({'linuxMode': args.linux_mode, 'linuxAvailable': result is not None,
+                      'outputLinuxMode': 'required' if result is not None else 'optional',
+                      'linuxAssets': result}, sort_keys=True))
 
 
 if __name__ == '__main__':
