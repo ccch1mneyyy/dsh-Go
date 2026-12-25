@@ -4,6 +4,7 @@ import { appendFile, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/pro
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { AgentError } from '../agent-host/lib/agents/errors.js';
 import { KINDS } from '../agent-host/lib/agents/room-names.js';
 import { nextTaskId } from '../agent-host/lib/agents/rooms.js';
 import { createAgentCommands, runAgentCommand } from '../agent-host/lib/agents/commands.js';
@@ -201,6 +202,43 @@ test('a seat keeps its session while that one sleeps, and says so when it is los
   assert.equal(again.said(id).at(-1), 'b: b here');
   await here(['b/1 idle b', 'a/1 idle a']);
 });
+
+for (const error of [
+  new AgentError('login-required', 'run claude login on the host, then close and resume this session'),
+  new AgentError('timeout', 'session resume timed out'),
+  Object.assign(new Error('connection reset by peer'), { code: 'ECONNRESET' }),
+  new Error('session backend not found'),
+]) {
+  test(`a sleeping seat keeps its session after a failed resume: ${error.message}`, async t => {
+    const play = async ({ key }) => `here in ${key}`;
+    const s = await stage(undefined, ['a'], play);
+    const id = await s.rooms.open({ agents: ['a'], cwd: '/work', text: 'remember me' });
+    await s.settle();
+    await s.rooms.dispose();
+
+    const again = await stage(t, ['a'], play, s.dataRoot);
+    const attempts = [], open = again.driver.open;
+    again.driver.open = async (agent, cwd, session, ...rest) => {
+      attempts.push(session);
+      if (attempts.length === 1) throw error;
+      return open(agent, cwd, session, ...rest);
+    };
+    await again.rooms.say({ room: id, to: 'a', text: 'first wake' }); await again.settle();
+    assert.deepEqual(attempts, ['1'], 'no fresh open or immediate retry');
+    assert.equal(again.sessions.size, 0);
+    assert.equal(again.rooms.asleep().find(seat => seat.room === id)?.key, 'a/1');
+    assert.deepEqual(again.room(id).all().filter(r => r.trouble).map(r => [r.by, r.trouble]), [['a', error.message]]);
+
+    await again.rooms.say({ room: id, to: 'a', text: 'try again' }); await again.settle();
+    assert.deepEqual(attempts, ['1', '1']);
+    const resumed = again.sessions.get('a/1');
+    assert.ok(resumed.resumed);
+    assert.match(resumed.heard[0], /- the person: first wake/);
+    assert.doesNotMatch(resumed.heard[0], /this one is new|- the person: remember me/);
+    assert.equal(again.said(id).at(-1), 'a: here in a/1');
+    assert.equal(again.room(id).all().some(r => r.afresh), false);
+  });
+}
 
 test('a record the host was cut off in costs only itself', async t => {
   const play = async ({ text, agent }) => (/says to you/.test(text) ? `${agent} here` : 'PASS');

@@ -6,6 +6,7 @@ import { Node } from '../../agent-host/lib/hive/node.js';
 import { RoomLog } from '../../agent-host/lib/hive/room.js';
 import { Neighbours } from '../../agent-host/lib/agents/neighbours.js';
 import { Peers } from '../../agent-host/lib/agents/peers.js';
+import { AgentError } from '../../agent-host/lib/agents/errors.js';
 import { Rooms } from '../../agent-host/lib/agents/rooms.js';
 
 export const tick = () => new Promise(resolve => setImmediate(resolve));
@@ -30,7 +31,7 @@ export async function stage(t, agents, play, dataRoot, id = 'host') {
   };
   const driver = {
     owns: () => true, agents: async () => agents.map(id => ({ id, label: id.toUpperCase() })),
-    open: async (agent, cwd, session) => { if (forgotten.has(`${agent}/${session}`)) throw new Error('no such session'); const key = `${agent}/${session ?? ++opened}`; if (!sessions.has(key)) sessions.set(key, { agent, cwd, busy: false, heard: [], pictures: [], said: [], turns: 0, resumed: Boolean(session) }); return key; },
+    open: async (agent, cwd, session) => { if (forgotten.has(`${agent}/${session}`)) throw new AgentError('not-found', 'no such session'); const key = `${agent}/${session ?? ++opened}`; if (!sessions.has(key)) sessions.set(key, { agent, cwd, busy: false, heard: [], pictures: [], said: [], turns: 0, resumed: Boolean(session) }); return key; },
     deliver: async (key, id, text, pictures = []) => { if (sessions.get(key).agent === 'mute' || sessions.get(key).refuses) return { accepted: false, reason: sessions.get(key).refuses === true ? 'busy right now' : sessions.get(key).refuses || 'no model is chosen' }; sessions.get(key).pictures.push(pictures); void run(key, id, text); return { accepted: true }; },
     stop: async key => { sessions.get(key).stop = true; }, idle: key => sessions.has(key) && !sessions.get(key).busy,
     describe: key => sessions.has(key) ? { key, agent: sessions.get(key).agent, label: sessions.get(key).agent.toUpperCase(), cwd: sessions.get(key).cwd ?? '/work', busy: sessions.get(key).busy } : undefined,
@@ -52,7 +53,7 @@ export async function stage(t, agents, play, dataRoot, id = 'host') {
   const room = id => { const log = new RoomLog('reader'); for (const [, record] of node.feed(`t/${id}`).entries.values()) log.know(record); return log; };
   const said = id => room(id).all().filter(record => record.say).map(({ by, say }) => `${by}: ${say}`);
   const tasks = id => [...room(id).board().values()].map(({ title, state, who, result }) => [title, state, who, result].filter(Boolean).join(' '));
-  return { node, peers, rooms, sessions, forgotten, open: agent => driver.open(agent, "/work"), running: () => running, settle, room, said, tasks, dataRoot, talk: (key, text) => run(key, undefined, text), person: async (agent, text) => { const key = await driver.open(agent, '/work'); await run(key, undefined, text); return key; } };
+  return { node, peers, rooms, driver, sessions, forgotten, open: agent => driver.open(agent, "/work"), running: () => running, settle, room, said, tasks, dataRoot, talk: (key, text) => run(key, undefined, text), person: async (agent, text) => { const key = await driver.open(agent, '/work'); await run(key, undefined, text); return key; } };
 }
 export const idOf = (text, title) => new RegExp(`- (t\\w+) "${title}"`).exec(text)[1];
 export const offered = text => /Take it \(work with take: "(t\w+)"\)/.exec(text)?.[1];

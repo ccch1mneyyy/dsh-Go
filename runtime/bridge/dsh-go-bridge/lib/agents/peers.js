@@ -140,7 +140,7 @@ export class Peers {
     return !this.expects(key) && !this.#parties.get(key)?.turn && Boolean(this.#driver(key)?.idle(key));
   }
 
-  /** A session with `agent`: the one `key` names while it can be had, else a new one, of which `afresh` is told. */
+  /** Only replace a saved session when the driver says it is gone. */
   async open(agent, cwd, key, afresh, options) {
     if (key && this.describe(key)) {
       const desc = this.describe(key);
@@ -157,7 +157,18 @@ export class Peers {
     }
     for (const driver of this.#drivers) {
       if (!(await driver.agents()).some(({ id }) => id === agent)) continue;
-      if (key) try { return await (options ? driver.open(agent, cwd, key.slice(key.indexOf('/') + 1), options) : driver.open(agent, cwd, key.slice(key.indexOf('/') + 1))); } catch { afresh?.(); }
+      if (key) {
+        const sessionId = key.slice(key.indexOf('/') + 1);
+        try {
+          return await (options ? driver.open(agent, cwd, sessionId, options) : driver.open(agent, cwd, sessionId));
+        } catch (error) {
+          // WebDSH carries only the message from dsh-peer, not an error code.
+          const gone = error?.code == null ? error?.message === `session "${sessionId}" not found`
+            : error.code === 'not-found' || error.code === 'session/not-found' || error.code === 'NOT_RESUMABLE';
+          if (!gone) throw error;
+          afresh?.();
+        }
+      }
       return options ? driver.open(agent, cwd, undefined, options) : driver.open(agent, cwd);
     }
     throw new PeerError(`there is no ${agent} on this host`);
