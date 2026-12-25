@@ -76,6 +76,8 @@ export class RemoteManager extends EventEmitter {
   #peerPool = new ClientHivePool();
   #refreshPromises = new Map(); // role ('host'|'client') -> Promise<string>
   #hosts = [];
+  #roomRevoked = new WeakSet();
+  #roomKeys = new WeakMap();
   #authGen = 0;
   #oauthSeq = 0;
   #oauthPending = null; // AbortController while startOAuthQr is in-flight
@@ -861,6 +863,7 @@ export class RemoteManager extends EventEmitter {
     const listed = await this.#withClientToken(token => api.listDevices(token));
     if (this.#closed || gen !== this.#authGen) return this.state();
     const others = listed.filter(item => item.deviceId !== this.#store.host.deviceId);
+    const denied = new Set();
     const detailed = await Promise.all(others.map(async item => {
       try {
         const desc = await this.#withClientToken(token => api.getDeviceDescriptor(token, item.deviceId));
@@ -874,7 +877,9 @@ export class RemoteManager extends EventEmitter {
           fingerprint: key ? formatFingerprint(identityFingerprint(key)) : null,
           harnessVersion: desc.harnessVersion ?? item.harnessVersion ?? null,
         };
-      } catch {
+      } catch (error) {
+        if (error instanceof RemoteApiError && ([403, 404].includes(error.status)
+          || ['DEVICE_NOT_FOUND', 'DEVICE_REVOKED', 'MEMBERSHIP_REQUIRED'].includes(error.code))) denied.add(item.deviceId);
         return {
           id: item.deviceId,
           name: item.name,
@@ -888,6 +893,17 @@ export class RemoteManager extends EventEmitter {
     }));
     if (this.#closed || gen !== this.#authGen) return this.state();
     this.#hosts = detailed;
+    // A refresh can observe a removal/key change before an existing tunnel goes down.
+    for (const tunnel of this.#peerPool.roomCandidates()) {
+      const id = tunnel.hostId;
+      const host = detailed.find(h => h.id === id);
+      const expected = tunnel.hostIdentityKey ?? this.#store.pins[id]?.identityKey ?? this.#roomKeys.get(tunnel);
+      if (!host || denied.has(id) || (host.identityKey && expected && host.identityKey !== expected)) {
+        this.#roomRevoked.add(tunnel);
+      } else if (host.identityKey && !tunnel.hostIdentityKey) {
+        this.#roomKeys.set(tunnel, host.identityKey);
+      }
+    }
     this.#changedSoon();
     return this.state();
   }
@@ -931,6 +947,34 @@ export class RemoteManager extends EventEmitter {
     });
     this.#changedSoon();
     return this.state();
+  }
+
+  #roomTargets() {
+    const targets = new Map();
+    const { signedIn, hostOnly, client, pins } = this.#store;
+    if (this.#closed || !signedIn || hostOnly || !client.tokens?.accessToken) return targets;
+    const seen = new Set();
+    for (const id of this.#peerPool.connectedHostIds) {
+      const tunnel = this.#peerPool.get(id);
+      const node = tunnel.remoteNodeId;
+      if (seen.has(node)) { targets.delete(node); continue; }
+      seen.add(node);
+      if (!node || tunnel.roomNode !== node || this.#roomRevoked.has(tunnel) || !tunnel.hostIdentityKey
+        || (this.#roomKeys.has(tunnel) && this.#roomKeys.get(tunnel) !== tunnel.hostIdentityKey)
+        || pins[id]?.identityKey !== tunnel.hostIdentityKey) continue;
+      targets.set(node, tunnel);
+    }
+    return targets;
+  }
+
+  roomTargets() {
+    return { nodes: [...this.#roomTargets().keys()] };
+  }
+
+  async sayRoom(message) {
+    const tunnel = this.#roomTargets().get(message.node);
+    if (!tunnel) throw new RemoteApiError('HOST_OFFLINE', 'No trusted direct Remote room connection.');
+    return tunnel.sayRoom(message);
   }
 
   disconnectHost(hostId) {

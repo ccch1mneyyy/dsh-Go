@@ -157,6 +157,7 @@ class HiveHostView {
     required this.talk,
     this.attachments,
     this.isPhone = false,
+    this.remoteRoomNode,
     this.neighbours = const [],
     this.deletedRooms = const {},
   });
@@ -181,6 +182,9 @@ class HiveHostView {
 
   /// True when this Host runs inside the mobile app's own runtime (`here.phone`).
   final bool isPhone;
+
+  /// Direct Remote sibling for text only, never a general RPC route.
+  final String? remoteRoomNode;
 
   /// Other reachable Hosts discovered behind this Host over the [HiveNode] mesh.
   final List<HiveHostView> neighbours;
@@ -239,7 +243,12 @@ class HiveWatch {
     _again?.cancel();
     _again = null;
     _pushes ??= _channel.pushes.listen((push) {
-      if (push is AgentChannelDown) _retry();
+      if (push is AgentChannelDown) {
+        _remoteGeneration++;
+        _targets = {};
+        _tell();
+        _retry();
+      }
     });
     try {
       return await _join();
@@ -273,6 +282,7 @@ class HiveWatch {
     final host = _channel._feeds.host!;
     _stopNodes ??= _channel._feeds.node.listenNodes((_) => _syncNeighbours());
     if (host == _host) {
+      if (_remoteEnabled) unawaited(refreshRemoteRoomTargets());
       _syncNeighbours();
       return true; // what was followed goes on by itself
     }
@@ -287,6 +297,8 @@ class HiveWatch {
     _deletedRooms.clear();
     _talk = [];
     _host = host;
+    _targets = {};
+    if (_remoteEnabled) unawaited(refreshRemoteRoomTargets());
     final previous = _supported;
     final supported = _supported = Completer<bool>();
     if (previous != null && !previous.isCompleted) previous.complete(supported.future);
@@ -336,7 +348,9 @@ class HiveWatch {
       if (node.nextHop(id) != host) continue;
       final neighbour = _neighbours[id] = _NeighbourWatch(id);
       _followNeighbour(neighbour);
+      changed = true;
     }
+    if (changed && _remoteEnabled) unawaited(refreshRemoteRoomTargets());
     if (changed) _tell();
   }
 
@@ -359,14 +373,10 @@ class HiveWatch {
                 }
               }
               if (!neighbour.feeds.containsKey('talk')) {
-                neighbour.feeds['talk'] = node.subscribe(
-                  '${neighbour.nodeId}/talk',
-                  (talkEntries, change) {
-                    neighbour.talk = _mergeTalk(change.reset ? const [] : neighbour.talk, talkEntries);
-                    _tell();
-                  },
-                  onGone: () => neighbour.feeds.remove('talk'),
-                );
+                neighbour.feeds['talk'] = node.subscribe('${neighbour.nodeId}/talk', (talkEntries, change) {
+                  neighbour.talk = _mergeTalk(change.reset ? const [] : neighbour.talk, talkEntries);
+                  _tell();
+                }, onGone: () => neighbour.feeds.remove('talk'));
               }
             }
           }
@@ -395,23 +405,19 @@ class HiveWatch {
   void _followNeighbourRoom(_NeighbourWatch neighbour, String id) {
     if (neighbour.feeds.containsKey('t/$id') || neighbour.deletedRooms.contains(id)) return;
     final log = neighbour.rooms.putIfAbsent(id, RoomLog.new);
-    neighbour.feeds['t/$id'] = _channel._feeds.node.subscribe(
-      '${neighbour.nodeId}/t/$id',
-      (entries, _) {
-        for (final entry in entries) {
-          // File/made `here` is relative to the directly linked Host that answers `room-file`/`room-made`.
-          if (RoomRecord.fromJson(entry.body, host: () => asString(_here['id'])) case final record?) {
-            log.know(record);
-            if (record.deleted) {
-              neighbour.deletedRooms.add(id);
-              neighbour.rooms.remove(id);
-            }
+    neighbour.feeds['t/$id'] = _channel._feeds.node.subscribe('${neighbour.nodeId}/t/$id', (entries, _) {
+      for (final entry in entries) {
+        // File/made `here` is relative to the directly linked Host that answers `room-file`/`room-made`.
+        if (RoomRecord.fromJson(entry.body, host: () => asString(_here['id'])) case final record?) {
+          log.know(record);
+          if (record.deleted) {
+            neighbour.deletedRooms.add(id);
+            neighbour.rooms.remove(id);
           }
         }
-        _tell();
-      },
-      onGone: () => neighbour.feeds.remove('t/$id'),
-    );
+      }
+      _tell();
+    }, onGone: () => neighbour.feeds.remove('t/$id'));
   }
 
   void _dropRoom(String id) {
@@ -480,6 +486,7 @@ class HiveWatch {
     JsonMap here,
     Map<String, RoomLog> rooms,
     List<HiveTalk> talk, {
+    String? remoteRoomNode,
     List<HiveHostView> neighbours = const [],
     Set<String> deletedRooms = const {},
   }) {
@@ -490,6 +497,7 @@ class HiveWatch {
         if (entry.value.view().deleted) entry.key,
     };
     return HiveHostView(
+      remoteRoomNode: remoteRoomNode,
       id: asString(here['id']) ?? '',
       name: asString(here['name']) ?? '',
       agents: [
@@ -554,7 +562,13 @@ class HiveWatch {
       final id = asString(neighbour.here['id']) ?? '';
       if (id.isEmpty || !seenHosts.add(id)) continue;
       neighbours.add(
-        _viewOf(neighbour.here, neighbour.rooms, neighbour.talk, deletedRooms: neighbour.deletedRooms),
+        _viewOf(
+          neighbour.here,
+          neighbour.rooms,
+          neighbour.talk,
+          remoteRoomNode: _targets.contains(neighbour.nodeId) ? neighbour.nodeId : null,
+          deletedRooms: neighbour.deletedRooms,
+        ),
       );
     }
     view = _viewOf(_here, _rooms, _talk, neighbours: neighbours, deletedRooms: _deletedRooms);
@@ -589,7 +603,8 @@ class HiveWatch {
     Map<String, String> folders,
     Map<String, String> modes,
     List<String> first,
-  })? _legacyOpenPayload({
+  })?
+  _legacyOpenPayload({
     required List<RoomMemberSpec> members,
     required String? cwd,
     required Map<String, String> folders,
@@ -791,6 +806,40 @@ class HiveWatch {
     if (clearEffort || effort == '') 'effort': null else 'effort': ?effort,
     'reset': ?reset,
   });
+
+  bool _remoteEnabled = false;
+  int _remoteGeneration = 0;
+  Set<String> _targets = {};
+
+  /// Only the desktop owner channel opts in. Never infer permission from a mesh route.
+  Future<void> refreshRemoteRoomTargets() async {
+    if (_closed) return;
+    _remoteEnabled = true;
+    final generation = ++_remoteGeneration;
+    if (_host == null) return;
+    Set<String> nodes = {};
+    try {
+      final result = await _channel.request('remote-room-targets', {});
+      nodes = asListOrEmpty(asMapOrEmpty(result)['nodes']).whereType<String>().toSet();
+    } on DshException {
+      // A disconnected or older host supplies no writable neighbours.
+    }
+    if (_closed || generation != _remoteGeneration) return;
+    _targets = nodes;
+    _tell();
+  }
+
+  Future<void> sayRemote(String node, String room, String text, {String? to}) async {
+    final neighbour = _neighbours[node];
+    if (_closed ||
+        !_targets.contains(node) ||
+        neighbour == null ||
+        neighbour.gone ||
+        !neighbour.rooms.containsKey(room)) {
+      throw const DshRemoteException('HOST_OFFLINE', 'Remote room is no longer connected');
+    }
+    await _channel.request('remote-room-say', {'node': node, 'room': room, 'text': text, 'to': ?to});
+  }
 
   /// Speaks in a room: to everybody, or to the seat [to], with [attachments] if any. Only for a Host
   /// that takes them ([HiveHostView.attachments]): an older one would drop them without a word.

@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -471,6 +471,8 @@ function createMockRemoteServer({
     }
 
     if (req.method === 'GET' && path.startsWith('/api/v1/routing/hosts/')) {
+      const target = devices.get(decodeURIComponent(path.split('/').at(-1)));
+      await target?.beforeRouting?.();
       return sendErr(res, 404, 'NOT_FOUND');
     }
 
@@ -482,6 +484,17 @@ function createMockRemoteServer({
     if (req.method === 'GET' && devMatch) {
       const target = devices.get(decodeURIComponent(devMatch[1]));
       if (!target || target.revoked || target.account !== caller.account) return sendErr(res, 404, 'DEVICE_NOT_FOUND');
+      if (target.holdDescriptor) {
+        const hold = target.holdDescriptor;
+        delete target.holdDescriptor;
+        await hold();
+      }
+      if (target.descriptorFailure) {
+        const failure = target.descriptorFailure;
+        delete target.descriptorFailure;
+        const [status, code] = await failure();
+        return sendErr(res, status, code);
+      }
       return sendJson(res, 200, {
         ...target.descriptor,
         membershipId: `account:${target.account}`,
@@ -972,6 +985,29 @@ async function apiPost(hostUrl, token, path, body) {
   return { status: res.status, body: await res.json() };
 }
 
+test('desktop ping waits for companion proof publication', TIMEOUT, async t => {
+  const dataRoot = mkdtempSync(join(testHome, 'startup-'));
+  const proof = join(dataRoot, 'local-owner.json');
+  const lock = `${proof}.lock`;
+  writeFileSync(proof, '{}');
+  mkdirSync(lock);
+  const starting = startAgentHost({ dataRoot });
+  t.after(async () => (await starting).close());
+  const file = join(dataRoot, 'host.json');
+  const ping = async () => {
+    const { url, token } = JSON.parse(readFileSync(file, 'utf8'));
+    return (await apiGet(url, token, '/dsh-go/v1/agent-host?ping=1')).status;
+  };
+  try {
+    await until(() => existsSync(file));
+    assert.equal(await ping(), 503);
+  } finally {
+    rmdirSync(lock);
+  }
+  await starting;
+  assert.equal(await ping(), 200);
+});
+
 async function apiGet(hostUrl, token, path) {
   const res = await fetch(new URL(path, hostUrl), {
     headers: token ? { authorization: `Bearer ${token}` } : {},
@@ -1321,6 +1357,12 @@ for (const mode of ['control-relay', 'relay-attach', 'webrtc']) {
     assert.equal(noDsh.error.code, 'DSH_NOT_AVAILABLE');
 
     // 4. agentBackends/call (list + open + submit), watch, and image
+    for (const op of ['remote-room-targets', 'remote-room-say']) {
+      const denied = await client.rpc('harness.remote.call', {
+        endpoint: 'agentBackends/call', payload: { args: { request: { op } } },
+      });
+      assert.equal(denied.value.error.code, 'unknown-op');
+    }
     const listed = await client.rpc('harness.remote.call', {
       endpoint: 'agentBackends/call', payload: { args: { request: { op: 'list' } } },
     });
@@ -1458,6 +1500,50 @@ test('multi-host concurrent Hive across Remote tunnels (A -> B & C simultaneousl
   assert.deepEqual(privateBEntries, []);
   assert.deepEqual(privateAEntries, []);
 
+  // The regular owner cookie is shared with gateway/SSH clients, not proof of local desktop ownership.
+  const file = join(a.dataRoot, 'local-owner.json');
+  const { localOwner, pid } = JSON.parse(readFileSync(file, 'utf8'));
+  assert.equal(pid, process.pid);
+  if (process.platform !== 'win32') assert.equal(statSync(file).mode & 0o777, 0o600);
+  assert.equal(readFileSync(join(a.dataRoot, 'host.json'), 'utf8').includes(localOwner), false);
+  assert.equal(JSON.stringify(connC.body).includes(localOwner), false);
+  const channel = async proof => {
+    const cookie = `dsh-go-agents-auth=${a.token}` + (proof ? `; dsh_local_owner=${proof}` : '');
+    const ws = new WebSocket(`ws://${a.url.host}/dsh-go/v1/agent-backends/channel`, { headers: { cookie } });
+    undo(() => ws.close());
+    const next = () => new Promise((resolve, reject) => {
+      ws.onmessage = event => resolve(JSON.parse(event.data));
+      ws.onerror = () => reject(new Error('owner socket failed'));
+    });
+    assert.equal((await next()).op, 'ready');
+    return (op, params = {}) => {
+      const reply = next();
+      ws.send(JSON.stringify({ id: 1, op, ...params }));
+      return reply;
+    };
+  };
+  const say = 'remote-room-say', targets = 'remote-room-targets';
+  const message = { node: b.host.hub.node.id, room: 'same', text: 'hello', to: 'seat' };
+  for (const proof of [undefined, 'wrong']) {
+    const other = await channel(proof);
+    assert.equal((await other(targets)).error.code, 'unknown-op');
+    assert.equal((await other(say, message)).error.code, 'unknown-op');
+  }
+  const request = await channel(localOwner);
+  assert.deepEqual(new Set((await request(targets)).result.nodes), new Set([message.node, c.host.hub.node.id]));
+  const sent = [];
+  for (const peer of [b, c]) peer.host.hub.rooms.say = async body => sent.push([peer.name, body]);
+  for (const extra of [{ files: [] }, { method: 'list' }, { text: ' ' }, { to: [] }, { room: null }]) {
+    assert.equal((await request(say, { ...message, ...extra })).error.code, 'bad-request');
+  }
+  for (const node of ['b', b.hostDeviceId, a.host.hub.node.id]) {
+    assert.equal((await request(say, { ...message, node })).ok, false);
+  }
+  assert.deepEqual((await request(say, message)).result, {});
+  assert.deepEqual(sent, [[b.name, { room: 'same', text: 'hello', to: 'seat' }]]);
+  c.host.hub.rooms.say = async () => { throw new Error('missing room'); };
+  assert.equal((await request(say, { ...message, node: c.host.hub.node.id })).ok, false);
+
   // CLI remote subcommands against live A!
   const cliJson = async (...args) => {
     const { stdout } = await execFileAsync(process.execPath, [CLI, 'remote', ...args, '--data', a.dataRoot, '--json'], { timeout: 10_000 });
@@ -1474,6 +1560,71 @@ test('multi-host concurrent Hive across Remote tunnels (A -> B & C simultaneousl
   const afterDiscB = await cliJson('disconnect', b.hostDeviceId);
   assert.deepEqual(afterDiscB.connectedHostIds, [c.hostDeviceId]);
   assert.equal(afterDiscB.connectedHostId, c.hostDeviceId);
+  assert.deepEqual((await request(targets)).result.nodes, [c.host.hub.node.id]);
+  assert.equal((await request(say, message)).error.code, 'HOST_OFFLINE');
+  assert.equal(sent.length, 1);
+  const replacement = a.host.hub.node.link(c.host.hub.node.id, () => {});
+  assert.deepEqual((await request(targets)).result.nodes, []);
+  replacement.down();
+  const device = mock.state.devices.get(b.hostDeviceId);
+  const blocked = Promise.withResolvers(), release = Promise.withResolvers();
+  device.holdDescriptor = () => { blocked.resolve(); return release.promise; };
+  const pending = a.host.remote.connectHost(b.hostDeviceId);
+  await blocked.promise;
+  const original = device.descriptor.identityKey;
+  try {
+    device.descriptor.identityKey = toBase64Url(generateKey().publicKey);
+    await a.host.remote.refreshHosts();
+  } finally {
+    device.descriptor.identityKey = original;
+    release.resolve();
+    await pending;
+  }
+  assert.deepEqual((await request(targets)).result.nodes, []);
+  assert.equal((await request(say, message)).error.code, 'HOST_OFFLINE');
+  const routing = Promise.withResolvers(), continueRouting = Promise.withResolvers();
+  device.beforeRouting = () => { routing.resolve(); return continueRouting.promise; };
+  const connecting = a.host.remote.connectHost(b.hostDeviceId);
+  await routing.promise;
+  try {
+    device.descriptorFailure = () => [404, 'DEVICE_NOT_FOUND'];
+    await a.host.remote.refreshHosts();
+  } finally {
+    delete device.beforeRouting;
+    continueRouting.resolve();
+    await connecting;
+  }
+  assert.deepEqual((await request(targets)).result.nodes, []);
+  assert.equal((await request(say, message)).error.code, 'HOST_OFFLINE');
+  assert.equal(sent.length, 1);
+  const started = Promise.withResolvers(), resume = Promise.withResolvers();
+  device.descriptorFailure = () => { started.resolve(); return resume.promise; };
+  const refreshing = a.host.remote.refreshHosts();
+  await started.promise;
+  try {
+    await a.host.remote.connectHost(b.hostDeviceId);
+    assert.deepEqual((await request(targets)).result.nodes, [message.node]);
+  } finally {
+    resume.resolve([404, 'DEVICE_NOT_FOUND']);
+    await refreshing;
+  }
+  assert.deepEqual((await request(targets)).result.nodes, []);
+  await a.host.remote.connectHost(b.hostDeviceId);
+  device.descriptorFailure = () => [503, 'UNAVAILABLE'];
+  await a.host.remote.refreshHosts();
+  assert.deepEqual((await request(targets)).result.nodes, [message.node]);
+  const descriptor = mock.state.devices.get(b.hostDeviceId).descriptor;
+  const previousKey = descriptor.identityKey;
+  descriptor.identityKey = toBase64Url(generateKey().publicKey);
+  await a.host.remote.refreshHosts();
+  assert.deepEqual((await request(targets)).result.nodes, []);
+  assert.equal((await request(say, message)).ok, false);
+  descriptor.identityKey = previousKey;
+  await a.host.remote.connectHost(b.hostDeviceId);
+  assert.deepEqual((await request(targets)).result.nodes, [message.node]);
+  await a.host.remote.removeHost(b.hostDeviceId);
+  assert.deepEqual((await request(targets)).result.nodes, []);
+  assert.equal((await request(say, message)).ok, false);
 
   // Disconnect all via CLI
   const afterDiscAll = await cliJson('disconnect');

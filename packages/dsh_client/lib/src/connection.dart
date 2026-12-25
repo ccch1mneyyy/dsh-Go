@@ -207,11 +207,13 @@ class DshConnection {
     Uri baseUri, {
     this.hostHeader,
     this.cookie,
+    String? localOwner,
     HttpClient? httpClient,
     this.connectTimeout = const Duration(seconds: 10),
     this.requestTimeout = const Duration(seconds: 120),
     DshTracer? tracer,
   }) : baseUri = _normalizeBase(baseUri),
+       _localOwner = localOwner,
        _http = httpClient ?? HttpClient(),
        _ownsClient = httpClient == null,
        _usesDefaultHttp = httpClient == null && HttpOverrides.current == null,
@@ -226,6 +228,7 @@ class DshConnection {
 
   /// `http://127.0.0.1:3080` (plus an optional mount path, no trailing `/`).
   final Uri baseUri;
+  final String? _localOwner;
 
   /// Overrides the `Host` header (`host:port`); defaults to [baseUri]'s authority.
   final String? hostHeader;
@@ -585,6 +588,10 @@ class DshConnection {
   Future<WebSocket> connectWebSocket(String path, {Duration? timeout}) async {
     final headers = <String, Object>{if (cookie != null) 'Cookie': cookie!.header, 'Host': ?hostHeader};
     final uri = webSocketUri(path);
+    if (_localOwner != null && uri.host == '127.0.0.1' && uri.authority == hostHeader &&
+        path == '/dsh-go/v1/agent-backends/channel' && cookie != null) {
+      headers['Cookie'] = '${cookie!.header}; dsh_local_owner=$_localOwner';
+    }
     var abandoned = false;
     try {
       return await WebSocket.connect(uri.toString(), headers: headers, customClient: _http)

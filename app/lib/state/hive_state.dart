@@ -323,6 +323,15 @@ class HiveSource {
 /// The phone first, then the Host the App works with when that is another device.
 final hiveSourcesProvider = Provider.autoDispose<List<HiveSource>>((ref) => _hiveSources(ref, across: true));
 
+// Keep capability discovery off the view stream: its replies update that same stream.
+final _remoteRoomTargetsProvider = Provider.autoDispose<void>((ref) {
+  final client = ref.watch(thisHostAgentsConnectionProvider)?.client;
+  if (client == null) return;
+  final watch = ref.watch(hiveWatchProvider(client));
+  ref.watch(thisComputerProvider.select((c) => c.remoteAccount));
+  unawaited(watch.refreshRemoteRoomTargets());
+});
+
 /// The same without the paired computers: nothing is connected for it that the chat does
 /// not hold already. What the key in the chat's header goes by.
 final hiveNearProvider = Provider.autoDispose<HiveModel>((ref) => HiveModel.of(_hiveSources(ref, across: false)));
@@ -382,6 +391,7 @@ List<HiveSource> _hiveSources(Ref ref, {required bool across}) {
   // connected for as long as it is shown.
   final hiveAcross = ref.watch(settingsProvider.select((s) => s.loaded && s.hiveAcross));
   if (!hiveAcross) return near;
+  if (isDesktop) ref.watch(_remoteRoomTargetsProvider);
   ref.watch(_hiveIntroductionsProvider);
   final computers = ref.watch(computersProvider.select((s) => s.computers));
   final sshHosts = ref.watch(hostsProvider.select((s) => s.ssh));
@@ -697,6 +707,7 @@ class HiveRoom {
   const HiveRoom({
     required this.id,
     required this.source,
+    this.sayRemote,
     required this.log,
     required this.view,
     required this.cells,
@@ -707,6 +718,10 @@ class HiveRoom {
 
   /// The device through which the person takes part.
   final HiveSource source;
+
+  /// Text only. Never expose the local owner channel as the neighbour’s management channel.
+  final Future<void> Function(String text, {String? to})? sayRemote;
+
   final RoomLog log;
   final RoomView view;
 
@@ -865,12 +880,20 @@ class HiveModel {
         ...seats,
         for (final seat in shown.formerSeats.values) seat.id: absent(id, seat, key: 'former:$id/${seat.id}'),
       };
-      // Prefer a directly watched Host holding a copy of this room; a room seen only on a
-      // remote mesh neighbour is kept read-only so RPCs are not sent to the wrong Host.
+      // Only a direct holder can manage a room or accept attachments.
       final directHolder = [
         for (final (device, _) in copies)
           if (device.source.direct && device.source.watch != null) device,
       ].firstOrNull;
+      Future<void> Function(String text, {String? to})? sayRemote;
+      if (isDesktop && directHolder == null) {
+        for (final (device, _) in copies) {
+          final source = device.source, node = source.view.remoteRoomNode, watch = source.watch;
+          if (source.direct || node == null || watch == null) continue;
+          sayRemote = (text, {to}) => watch.sayRemote(node, id, text, to: to);
+          break;
+        }
+      }
       final firstSource = copies.first.$1.source;
       final roomSource =
           directHolder?.source ??
@@ -888,6 +911,7 @@ class HiveModel {
         HiveRoom(
           id: id,
           source: roomSource,
+          sayRemote: sayRemote,
           log: log,
           view: shown,
           cells: seats,

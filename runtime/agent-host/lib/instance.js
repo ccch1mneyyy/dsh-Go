@@ -55,6 +55,11 @@ export async function lastHost(dataRoot) {
   try { return JSON.parse(await read(fileOf(dataRoot))); } catch { return undefined; }
 }
 
+// host.json travels over SSH and CLI discovery. Keep the extra desktop proof local.
+export function claimLocalOwner(dataRoot, localOwner) {
+  return claim(join(dataRoot, 'local-owner.json'), JSON.stringify({ pid: process.pid, localOwner }), () => false);
+}
+
 /** Records [instance] as the host of [dataRoot]; answers how to take that back. */
 export async function claimHost(dataRoot, instance) {
   return claim(fileOf(dataRoot), JSON.stringify(instance), async left => {

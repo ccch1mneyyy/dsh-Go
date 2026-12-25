@@ -603,7 +603,9 @@ test('agent-host and bridge lib/agents modules remain in sync', () => {
   const hostRoutesBody = readFileSync(new URL('routes.js', hostDir), 'utf8').split("import { AgentError } from './hub.js';")[1];
   const bridgeRoutesBody = readFileSync(new URL('routes.js', bridgeDir), 'utf8').split("import { AgentError } from './hub.js';")[1];
   assert.ok(hostRoutesBody && bridgeRoutesBody);
-  assert.equal(hostRoutesBody, bridgeRoutesBody, 'routes.js implementation must stay identical between agent-host and bridge');
+  // Only the standalone owner WS injects local commands, never the shared Remote command table.
+  const sharedRoutes = hostRoutesBody.replaceAll(', localOwnerCommands)', ')').replace('    ...localOwnerCommands,\n', '');
+  assert.equal(sharedRoutes, bridgeRoutesBody, 'shared routes.js implementation must stay identical between agent-host and bridge');
 
   const hostBundle = readFileSync(new URL('../vendor/agent-backends/agent-backends.mjs', hostDir), 'utf8');
   const bridgeBundle = readFileSync(new URL('../vendor/agent-backends/agent-backends.mjs', bridgeDir), 'utf8');

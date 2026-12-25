@@ -93,7 +93,7 @@ export function createAgentRoutes({ send, getHub }) {
     return true;
   }
 
-  function upgrade(req, socket, head, peer) {
+  function upgrade(req, socket, head, peer, localOwnerCommands) {
     if (disposed || peer?.signal?.aborted) {
       socket.end('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
       return;
@@ -104,7 +104,7 @@ export function createAgentRoutes({ send, getHub }) {
     connection.once('close', () => connections.delete(connection));
     const revoked = () => connection.close(1008, 'owner connection closed');
     peer?.signal?.addEventListener('abort', revoked, { once: true });
-    serve(connection, getHub());
+    serve(connection, getHub(), localOwnerCommands);
     connection.once('close', () => peer?.signal?.removeEventListener('abort', revoked));
   }
 
@@ -119,7 +119,7 @@ export function createAgentRoutes({ send, getHub }) {
 }
 
 /** One client's channel: its attachments end with the socket, the sessions do not. */
-export function serve(connection, hub) {
+export function serve(connection, hub, localOwnerCommands) {
   const attached = new Map();
   const catalogStop = new AbortController();
   // Per key, the newest attach still waiting for capabilities: a later
@@ -181,6 +181,7 @@ export function serve(connection, hub) {
 
   const ops = {
     ...createAgentCommands(hub, { attach, push, catalog }),
+    ...localOwnerCommands,
     link(message) {
       const peer = str(message.node, 64);
       if (!peer) throw new AgentError('bad-request', 'node is required');

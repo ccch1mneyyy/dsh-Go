@@ -8,10 +8,12 @@ import { createDsh } from './dsh.js';
 import { createWebHive } from './web-hive.js';
 import { Gateway } from './gateway/gateway.js';
 import { RemoteManager } from './remote/manager.js';
-import { claimHost, DEFAULT_DATA_ROOT, lastHost } from './instance.js';
+import { RemoteApiError } from './remote/server-api.js';
+import { claimHost, claimLocalOwner, DEFAULT_DATA_ROOT, lastHost } from './instance.js';
 import { readAutostart, setAutostart } from './service/autostart.js';
 import { readInstalled, RUNNER } from './service/install.js';
-import { AgentHub } from './agents/hub.js';
+import { AgentError, AgentHub } from './agents/hub.js';
+import { agentString } from './agents/commands.js';
 import { CliEnvironmentManager } from './agents/cli-env.js';
 import { dshMcpServers } from './agents/dsh-ask.js';
 import { AGENTS_CHANNEL_PATH, createAgentRoutes } from './agents/routes.js';
@@ -22,6 +24,26 @@ const GATEWAY_PATH = '/dsh-go/v1/gateway';
 const REMOTE_ACCOUNT_PATH = '/dsh-go/v1/remote-account';
 const DSH_PATH = '/dsh-go/v1/dsh';
 const COOKIE = 'dsh-go-agents-auth';
+
+function roomCommands(remote) {
+  return {
+    'remote-room-targets': () => remote.roomTargets(),
+    async 'remote-room-say'(message) {
+      const { node, room, text, to } = message;
+      if (message.op !== 'remote-room-say' || Object.keys(message).some(k => !['op', 'id', 'node', 'room', 'text', 'to'].includes(k))
+        || !agentString(node, 64)?.trim() || !agentString(room, 64)?.trim()
+        || !agentString(text, 100_000)?.trim() || (to !== undefined && !agentString(to, 128)?.trim())) {
+        throw new AgentError('bad-request', 'Expected node, room, text and optional to.');
+      }
+      try {
+        return await remote.sayRoom({ node, room, text, to });
+      } catch (failure) {
+        if (failure instanceof RemoteApiError) throw new AgentError(failure.code, failure.message);
+        throw failure;
+      }
+    },
+  };
+}
 
 function send(res, status, body) {
   const bytes = Buffer.from(JSON.stringify(body));
@@ -56,9 +78,10 @@ export async function startAgentHost({ host = '127.0.0.1', port = 0, dataRoot = 
   const last = await lastHost(dataRoot), lastPort = Number(last?.url?.split(':').at(-1));
   const token = last?.token ?? randomBytes(32).toString('base64url');
   const expected = Buffer.from(token);
-  const matches = value => {
+  const localOwner = randomBytes(32).toString('base64url');
+  const matches = (value, secret = expected) => {
     const actual = Buffer.from(value ?? '');
-    return actual.length === expected.length && timingSafeEqual(actual, expected);
+    return actual.length === secret.length && timingSafeEqual(actual, secret);
   };
   const authenticated = req => matches(req.headers.authorization?.match(/^Bearer (.+)$/i)?.[1])
     || (req.headers.cookie ?? '').split(';').some(part => {
@@ -71,7 +94,7 @@ export async function startAgentHost({ host = '127.0.0.1', port = 0, dataRoot = 
   const hub = new AgentHub({ dataRoot, logger: diagnosticLog, appVersion: VERSION, mcpServers: dshMcpServers, peers: [webHive.driver], cliEnv, ...hubOptions });
   const routes = createAgentRoutes({ send, getHub: () => hub });
   const startedAt = Date.now();
-  let closing, release, restarting, gateway, remote, autostartReading;
+  let closing, release, releaseOwner, restarting, gateway, remote, autostartReading;
   const dsh = createDsh({ dataRoot, cliEnv, webHive, ...dshOptions });
 
   const server = createServer((req, res) => {
@@ -102,6 +125,8 @@ export async function startAgentHost({ host = '127.0.0.1', port = 0, dataRoot = 
       send(res, 200, { name: 'dsh-go-agent-host', version: VERSION });
       return;
     }
+    // The root identifies the instance, but desktop discovery must not cache a missing proof.
+    if (!remote) return error(res, 503, 'starting', 'agent host is starting');
     if (url.pathname === SERVICE_PATH) return service(req, res, url);
     if (url.pathname === GATEWAY_PATH) return gateway.handle(req, res, url, { send, readJson, error });
     if (url.pathname === REMOTE_ACCOUNT_PATH) return remote.handle(req, res, url, { send, readJson: r => readJson(r, 16384), error });
@@ -191,7 +216,11 @@ export async function startAgentHost({ host = '127.0.0.1', port = 0, dataRoot = 
     if (!authenticated(req)) return reject('401 Unauthorized');
     if (req.headers.origin !== undefined && req.headers.origin !== `http://${req.headers.host}`) return reject('403 Forbidden');
     if (url.pathname !== AGENTS_CHANNEL_PATH) return reject('404 Not Found');
-    routes.upgrade(req, socket, head);
+    if (!remote) return reject('503 Service Unavailable');
+    const loopback = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(socket.remoteAddress);
+    const proof = req.headers.cookie?.match(/(?:^|;\s*)dsh_local_owner=([^;]+)/)?.[1];
+    const owner = loopback && matches(proof, Buffer.from(localOwner));
+    routes.upgrade(req, socket, head, undefined, owner ? roomCommands(remote) : undefined);
   });
 
   const listen = async at => { server.listen(at, host); await once(server, 'listening'); };
@@ -215,6 +244,7 @@ export async function startAgentHost({ host = '127.0.0.1', port = 0, dataRoot = 
     // Left in place for the one that takes over.
     finally {
       if (dshStopped) await dshStopped.catch(() => {});
+      await releaseOwner?.();
       if (!restart) await release?.();
     }
   })();
@@ -225,6 +255,7 @@ export async function startAgentHost({ host = '127.0.0.1', port = 0, dataRoot = 
   const local = { '0.0.0.0': '127.0.0.1', '::': '[::1]' }[address.address] ?? hostname;
   try {
     release = await claimHost(dataRoot, { v: 1, url: `http://${local}:${address.port}`, token, pid: process.pid, version: VERSION, build, program: process.execPath });
+    releaseOwner = await claimLocalOwner(dataRoot, localOwner);
     await webHive.start(hub);
     gateway = new Gateway({
       dataRoot, version: VERSION, token: () => token, node: () => hub.node, dsh, logger: diagnosticLog,

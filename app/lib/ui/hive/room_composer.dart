@@ -18,10 +18,9 @@ import 'hive_files.dart';
 /// The line to write on in a room, as the chat's own is: whom the words are for, the words
 /// with what goes along, and sending them. What is not sent yet is kept here.
 class RoomComposer extends ConsumerStatefulWidget {
-  const RoomComposer({super.key, required this.room, required this.watch, required this.to, required this.onEverybody});
+  const RoomComposer({super.key, required this.room, required this.to, required this.onEverybody});
 
   final HiveRoom room;
-  final HiveWatch watch;
 
   /// Whom the words are for; null: everybody.
   final RoomSeat? to;
@@ -40,7 +39,13 @@ class RoomComposerState extends ConsumerState<RoomComposer> {
   final _files = <DraftAttachment>[];
 
   /// What this Host takes; null: words alone.
-  HiveAttachmentLimits? get _limits => widget.room.source.view.attachments;
+  HiveAttachmentLimits? get _limits => widget.room.source.watch == null ? null : widget.room.source.view.attachments;
+
+  @override
+  void didUpdateWidget(RoomComposer oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (_limits == null) _files.clear();
+  }
 
   @override
   void dispose() {
@@ -52,6 +57,7 @@ class RoomComposerState extends ConsumerState<RoomComposer> {
   void focus() => _line.requestFocus();
 
   void _add(HiveAttachmentLimits limits, List<DraftAttachment> picked, {String? problem}) {
+    if (_limits == null) return;
     final (:ok, problem: said) = admitHiveDrafts(limits, _files, picked, problem: problem);
     if (ok.isNotEmpty) {
       Feel.tick();
@@ -102,10 +108,12 @@ class RoomComposerState extends ConsumerState<RoomComposer> {
   }
 
   Future<bool> _send(String text) async {
+    final watch = widget.room.source.watch;
+    if (watch == null) return hiveTry(context, () => widget.room.sayRemote!(text, to: widget.to?.id));
     final files = List.of(_files);
     final sent = await hiveTry(
       context,
-      () => widget.watch.say(
+      () => watch.say(
         widget.room.id,
         text.isEmpty ? context.l10n.hiveFilesOnly : text,
         to: widget.to?.id,

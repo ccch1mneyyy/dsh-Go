@@ -258,6 +258,26 @@ class LocalHost {
     }
   }
 
+  // The regular host descriptor is also read over SSH. The companion proof stays local.
+  Future<String?> localOwner(AgentHostPlace found) async {
+    try {
+      final raw = await _read(File('${place.data.path}/host.json'));
+      final current = AgentHostPlace.parse(raw);
+      if (current == null || current.port != found.port || current.token != found.token) return null;
+      final owner = await _read(File('${place.data.path}/local-owner.json'));
+      if (owner == null) return null;
+      if (jsonDecode(raw!) case {'pid': final int pid}) {
+        if (jsonDecode(owner) case {'pid': final int other, 'localOwner': final String proof}) {
+          if (pid == other && RegExp(r'^[a-zA-Z0-9_-]+$').hasMatch(proof)) return proof;
+        }
+      }
+    } on FormatException {
+      return null;
+    }
+    return null;
+  }
+
+
   static Future<String?> _read(File file) async {
     try {
       return await file.readAsString();
@@ -507,7 +527,15 @@ class LocalComputerController extends ThisComputerController {
         await _remoteSub?.cancel();
         _remoteSub = null;
         _connection?.close();
-        final connection = _connection = found.connection(Uri(scheme: 'http', host: '127.0.0.1', port: found.port));
+        final owner = await ref.read(localHostProvider).localOwner(found);
+        if (!_current(round)) return;
+        final authority = '127.0.0.1:${found.port}';
+        final connection = _connection = DshConnection(
+          Uri.http(authority, ''),
+          hostHeader: authority,
+          cookie: DshCookie(name: 'dsh-go-agents-auth', value: found.token, authority: authority),
+          localOwner: owner,
+        );
         _place = found;
         _ups++;
         if (!_placed.isCompleted) _placed.complete(found);
