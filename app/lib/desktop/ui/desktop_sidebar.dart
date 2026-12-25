@@ -39,6 +39,7 @@ import '../../ui/remote/channels/agent_route_chip.dart';
 import '../../ui/remote/channels/channel_bits.dart' show agentHasChannels;
 import '../../ui/shell/drawer/drawer_actions.dart' show openDrawerViewOptions;
 import '../../ui/shell/drawer/drawer_filter_bar.dart';
+import '../../ui/shell/drawer/selection_bars.dart';
 import '../../ui/shell/sessions_drawer.dart';
 import '../../ui/theme/app_icons.dart';
 import '../../ui/theme/theme.dart';
@@ -354,6 +355,7 @@ class _Chats extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = context.l10n, theme = Theme.of(context), colors = DshColors.of(context);
     final external = ref.watch(activeAgentBackendProvider) != null;
+    final selecting = ref.watch(drawerSelectionChromeProvider);
     final switcher =
         ref.watch(workspacesProvider.select((s) => s.ready)) || ref.watch(drawerScopeProvider)?.readOnly == true;
     return Material(
@@ -364,45 +366,46 @@ class _Chats extends ConsumerWidget {
           RepaintBoundary(
             child: DesktopAgentSwitcher(onChatShown: onChatShown, onSignIn: onAgentSignIn),
           ),
-          Padding(
-            padding: const EdgeInsets.only(right: DesktopSidebar.edge),
-            child: Row(
-              children: [
-                Expanded(
-                  child: switcher
-                      ? WorkspaceSwitcher(onManage: onManageWorkspaces)
-                      : Padding(
-                          padding: const EdgeInsets.only(left: 20),
-                          child: Text(
-                            l10n.desktopRecent,
-                            style: theme.textTheme.labelMedium?.copyWith(color: colors.textTertiary),
+          if (selecting)
+            const DrawerSelectionHeader(compact: true)
+          else
+            Padding(
+              padding: const EdgeInsets.only(right: DesktopSidebar.edge),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: switcher
+                        ? WorkspaceSwitcher(onManage: onManageWorkspaces)
+                        : Padding(
+                            padding: const EdgeInsets.only(left: 20),
+                            child: Text(
+                              l10n.desktopRecent,
+                              style: theme.textTheme.labelMedium?.copyWith(color: colors.textTertiary),
+                            ),
                           ),
-                        ),
-                ),
-                if (!external) ...[
-                  DesktopKey(
-                    icon: AppIcons.more,
-                    tooltip: l10n.shellChatList,
-                    onPressed: () => openDrawerViewOptions(context, ref),
                   ),
-                  const SizedBox(width: 2),
+                  if (!external) ...[
+                    DesktopKey(
+                      icon: AppIcons.more,
+                      tooltip: l10n.shellChatList,
+                      onPressed: () => openDrawerViewOptions(context, ref),
+                    ),
+                    const SizedBox(width: 2),
+                  ],
+                  DesktopKey(
+                    icon: AppIcons.newChat,
+                    tooltip: '${l10n.commonNewChat}  ${commandKeys('N')}',
+                    onPressed: onNewChat,
+                  ),
                 ],
-                DesktopKey(
-                  icon: AppIcons.newChat,
-                  tooltip: '${l10n.commonNewChat}  ${commandKeys('N')}',
-                  onPressed: onNewChat,
-                ),
-              ],
+              ),
             ),
-          ),
-          if (!external) ...[
-            const SizedBox(height: 6),
-            const DrawerFilterBar(),
-          ],
+          if (!external) ...[const SizedBox(height: 6), const DrawerFilterBar()],
           const SizedBox(height: 4),
           Expanded(
             child: ScrollEdgeFade(child: DrawerSessionList(onClose: onChatShown)),
           ),
+          if (selecting) SelectionActionBar(ownerContext: context, ownerRef: ref),
         ],
       ),
     );

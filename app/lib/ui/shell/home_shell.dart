@@ -121,7 +121,12 @@ class _HomeShellState extends ConsumerState<HomeShell> with TickerProviderStateM
   @override
   void initState() {
     super.initState();
-    _drawer.addListener(() => _drawerOpen.value = _drawer.value > 0);
+    _drawer.addListener(() {
+      final open = _drawer.value > 0;
+      final wasOpen = _drawerOpen.value;
+      _drawerOpen.value = open;
+      if (wasOpen && !open) _retireHiddenSelection();
+    });
     _quickPanel.addListener(() => _quickPanelOpen.value = _quickPanel.value > 0);
     _petSettings = ref.read(petOverlayChannelProvider).settingsRequests.listen((_) {
       if (mounted) unawaited(PetSettingsPage.open(context));
@@ -185,6 +190,22 @@ class _HomeShellState extends ConsumerState<HomeShell> with TickerProviderStateM
 
   /// The columns as last built; what ≡ does depends on them.
   AdaptiveLayout _layout = const AdaptiveLayout.compact();
+
+  /// The overlay and persistent sidebar can both be mounted. Only this
+  /// shell knows whether either conversation list is visible; a hidden
+  /// overlay must never cancel a selection made in the visible sidebar.
+  void _retireHiddenSelection() {
+    if (_drawerOpen.value || _layout.left == LeftPane.sidebar) return;
+    if (ref.read(drawerSelectionProvider) == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted &&
+          !_drawerOpen.value &&
+          _layout.left != LeftPane.sidebar &&
+          ref.read(drawerSelectionProvider) != null) {
+        ref.read(drawerSelectionProvider.notifier).end();
+      }
+    });
+  }
 
   /// ≡ (the header's, or the rail's): pull the drawer over, or fold / unfold
   /// the sidebar of a wide window.
@@ -347,6 +368,10 @@ class _HomeShellState extends ConsumerState<HomeShell> with TickerProviderStateM
     // opening a DSH conversation from the drawer goes back to DSH.
     final engine = ref.watch(activeAgentBackendProvider);
     final external = engine != null;
+    ref.listen(activeAgentBackendProvider, (previous, next) {
+      // The external engine has a different list, not the DSH selection.
+      if (previous != next) ref.read(drawerSelectionProvider.notifier).end();
+    });
     ref.listen(currentSessionProvider, (previous, next) {
       if (next != null && next != previous && ref.read(activeAgentBackendProvider) != null) {
         unawaited(ref.read(agentBackendChoiceProvider.notifier).select(null));
@@ -416,6 +441,7 @@ class _HomeShellState extends ConsumerState<HomeShell> with TickerProviderStateM
     // No quick panel beside a sidebar (the swipes are off there), or once
     // it's turned off: one left open goes, at once, as the window changes.
     final sidebar = layout.left == LeftPane.sidebar;
+    if (selecting) _retireHiddenSelection();
     // With a conversation open the panel has that to show, whatever shortcuts it lists.
     final quickPanelOn =
         !sidebar &&

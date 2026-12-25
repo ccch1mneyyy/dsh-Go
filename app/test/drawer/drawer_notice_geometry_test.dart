@@ -130,6 +130,24 @@ void main() {
     _expectInDrawer(tester, bar);
   });
 
+  testWidgets('large text multi-select retains the live identity bar rectangle and notice spacing', (tester) async {
+    usePhoneSurface(tester);
+    tester.platformDispatcher.textScaleFactorTestValue = 1.6;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final container = await _pump(tester);
+    final identity = tester.getRect(find.byType(IdentityBar));
+    container.read(drawerSelectionProvider.notifier)
+      ..start('s2')
+      ..toggle('s4');
+    await _settle(tester);
+    final bar = tester.getRect(find.byType(SelectionActionBar));
+    expect(bar, identity);
+    await tester.tap(find.text('归档'));
+    await _settle(tester);
+    _expectInDrawer(tester, bar);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('large text: still above the taller identity bar', (tester) async {
     usePhoneSurface(tester);
     tester.platformDispatcher.textScaleFactorTestValue = 1.6;
