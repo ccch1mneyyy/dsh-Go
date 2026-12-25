@@ -40,12 +40,20 @@ sealed class IslandPlatformEvent {
   const IslandPlatformEvent();
 }
 
-/// A WebView's renderer is gone (crashed or killed for memory). Every WebView
-/// of the app shares that renderer: every island is gone with it.
+/// The native callback's knowledge of why the renderer exited. WKWebView
+/// does not say whether the system killed it or it crashed.
+enum IslandRendererCause { crash, nonCrash, unknown }
+
+/// A WebView's renderer is gone. The host conservatively retires every island.
 final class IslandRendererGone extends IslandPlatformEvent {
-  const IslandRendererGone({required this.webViewId, required this.crashed});
+  const IslandRendererGone({required this.webViewId, required bool crashed})
+    : cause = crashed ? IslandRendererCause.crash : IslandRendererCause.nonCrash;
+  const IslandRendererGone.unknown({required this.webViewId}) : cause = IslandRendererCause.unknown;
   final int webViewId;
-  final bool crashed;
+  final IslandRendererCause cause;
+
+  /// For diagnostics; recovery must use [cause], not infer non-crash from false.
+  bool get crashed => cause == IslandRendererCause.crash;
 }
 
 /// `ComponentCallbacks2.onTrimMemory`.
@@ -125,7 +133,19 @@ class MethodChannelIslandPlatform extends IslandPlatform {
     switch (call.method) {
       case 'rendererGone':
         if (args is Map && args['id'] is int) {
-          _events.add(IslandRendererGone(webViewId: args['id'] as int, crashed: args['crashed'] == true));
+          final id = args['id'] as int;
+          final crashed = args['crashed'];
+          // Android's didCrash() distinguishes a crash from a system kill.
+          // OHOS's fork collapses several native causes (including abnormal
+          // and unknown termination) into false, so only its true is known.
+          // WebKit sends false as a placeholder; it cannot distinguish causes.
+          final android = !_ohos && defaultTargetPlatform == TargetPlatform.android;
+          final reasonKnown = android && crashed is bool || _ohos && crashed == true;
+          _events.add(
+            reasonKnown
+                ? IslandRendererGone(webViewId: id, crashed: crashed == true)
+                : IslandRendererGone.unknown(webViewId: id),
+          );
         }
       case 'trimMemory':
         if (args is Map && args['level'] is int) _events.add(IslandTrimMemory(args['level'] as int));

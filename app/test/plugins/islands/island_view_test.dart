@@ -66,6 +66,12 @@ double _webOpacity(WidgetTester tester) =>
 /// Every test ends by taking the islands down, so no grace timer outlives it.
 void _testIsland(String description, Future<void> Function(WidgetTester tester) body) {
   testWidgets(description, (tester) async {
+    // The host's async listener and the test's widget pumps must share the
+    // same FakeAsync zone; setUp runs before that zone is installed.
+    _web = FakeWebViewPlatform();
+    WebViewPlatform.instance = _web;
+    _platform = FakeIslandPlatform();
+    _host = IslandHost(platform: _platform, assets: TestIslandAssets());
     await body(tester);
     await tester.pumpWidget(const SizedBox());
     _host.dispose();
@@ -74,13 +80,6 @@ void _testIsland(String description, Future<void> Function(WidgetTester tester) 
 }
 
 void main() {
-  setUp(() {
-    _web = FakeWebViewPlatform();
-    WebViewPlatform.instance = _web;
-    _platform = FakeIslandPlatform();
-    _host = IslandHost(platform: _platform, assets: TestIslandAssets());
-  });
-
   // A platform view that isn't drawn has no window and no size on iOS.
   _testIsland('on iOS a WebView not ready yet is still drawn, then shown', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;

@@ -34,6 +34,17 @@ class IslandHost extends ChangeNotifier {
   final int islandMb;
 
   final _live = <String, IslandHandle>{};
+  // Ownership of opening/retiring is by handle, not just a reusable spec key.
+  final _starting = <IslandHandle, Future<bool>>{};
+  final _retiring = <IslandHandle, Future<bool>>{};
+  final _retiredWebViewIds = <int>{};
+  // IDs of this loss, including those that finish retirement before another
+  // callback for the same exit arrives. A previous loss must not veto this one.
+  final _rendererLossIds = <int>{};
+  int _rendererEpoch = 0;
+  bool _rendererRetiring = false;
+  bool _restoreOnForeground = false;
+  bool _reopenRequested = false;
 
   /// Specs that stay web links for now (each until its timer ends).
   final _failed = <String, Timer>{};
@@ -97,30 +108,48 @@ class IslandHost extends ChangeNotifier {
     required IslandTheme theme,
     List<String> labels = const [],
     bool visible = true,
+    bool Function()? mayAcquire,
   }) async {
+    final epoch = _rendererEpoch;
+    bool current() => !_disposed && !_rendererLost && epoch == _rendererEpoch && (mayAcquire?.call() ?? true);
+    if (!current()) return null;
     final warm = _live[spec.key];
     if (warm != null && warm.phase != IslandPhase.closed && warm.phase != IslandPhase.failed && warm.url == url) {
       attachView(warm);
+      if (!current() || !identical(_live[spec.key], warm)) {
+        detachView(warm);
+        return null;
+      }
       setVisible(warm, visible);
+      if (!current() || !identical(_live[spec.key], warm)) {
+        detachView(warm);
+        return null;
+      }
       return warm;
     }
     if (warm != null) await _close(warm);
-    if (!supported || _rendererLost) return null;
+    if (!current() || !supported) return null;
     final book = await assets.recipes;
+    if (!current() || !supported) return null;
     final target = book.targetFor(spec, labels: labels);
     if (target == null) return null;
     // From here on no awaits until the island is in the pool: two views
     // asking at once must see each other.
-    if (_live.containsKey(spec.key)) return acquire(spec, url: url, theme: theme, labels: labels, visible: visible);
+    if (_live.containsKey(spec.key))
+      return acquire(spec, url: url, theme: theme, labels: labels, visible: visible, mayAcquire: mayAcquire);
     final evict = evictionsFor(spec.form, _liveView, max, key: spec.key);
     if (evict == null) return null;
     for (final key in evict) {
       final handle = _live[key];
       if (handle != null) {
-        handle.giveUp(IslandFailure.evicted);
-        unawaited(_close(handle));
+        unawaited(_close(handle, because: IslandFailure.evicted));
       }
     }
+    // Eviction notifies synchronously; a listener can change the pool or
+    // renderer generation before we register a replacement.
+    if (!current()) return null;
+    if (_live.containsKey(spec.key))
+      return acquire(spec, url: url, theme: theme, labels: labels, visible: visible, mayAcquire: mayAcquire);
     final handle =
         IslandHandle(
             spec: spec,
@@ -136,10 +165,34 @@ class IslandHost extends ChangeNotifier {
           ..views = 1
           ..visible = visible
           ..lastSeen = DateTime.now();
+    final start = Completer<bool>();
+    _starting[handle] = start.future;
     _live[spec.key] = handle;
     if (!visible || _background) unawaited(handle.pause());
     notifyListeners();
-    await handle.start();
+    var startupOk = true;
+    var loadStarted = false;
+    bool ownsHandle() => identical(_live[spec.key], handle);
+    try {
+      // A synchronous observer may already have retired this handle or
+      // revoked the owner's admission while we were registering it.
+      if (current() && ownsHandle()) {
+        loadStarted = await handle.start(mayLoad: () => current() && ownsHandle());
+      }
+    } catch (_) {
+      startupOk = false;
+      unawaited(_close(handle));
+      rethrow;
+    } finally {
+      start.complete(startupOk);
+      _starting.remove(handle);
+    }
+    // No late acquisition from a renderer or owner that has since retired.
+    if (!ownsHandle()) return null;
+    if (!current() || !loadStarted) {
+      unawaited(_close(handle, because: IslandFailure.evicted));
+      return null;
+    }
     return handle;
   }
 
@@ -182,7 +235,7 @@ class IslandHost extends ChangeNotifier {
   void detachView(IslandHandle handle) {
     handle.views = (handle.views - 1).clamp(0, 1 << 20);
     handle.lastSeen = DateTime.now();
-    if (handle.views == 0) {
+    if (handle.views == 0 && identical(_live[handle.spec.key], handle)) {
       handle.visible = false;
       unawaited(handle.pause());
       // Turning off an overlay must stop its scripts and sound, not keep a
@@ -196,13 +249,13 @@ class IslandHost extends ChangeNotifier {
         if (handle.views == 0) unawaited(_close(handle));
       });
     }
-    notifyListeners();
+    notifyListenersIfLive();
   }
 
   /// The view's page is on top (or not): islands under another page count as
   /// off screen for the budget.
   void setVisible(IslandHandle handle, bool visible) {
-    if (handle.visible == visible) return;
+    if (_disposed || !identical(_live[handle.spec.key], handle) || handle.visible == visible) return;
     handle.visible = visible;
     handle.lastSeen = DateTime.now();
     if (!visible) {
@@ -213,34 +266,110 @@ class IslandHost extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// After the renderer died: islands may open again (the view's 重新打开).
+  /// The user explicitly reopens the pool (the view's 重新打开).
   void reopen() {
     if (!_rendererLost) return;
+    _reopenRequested = true;
+    _tryReopen();
+  }
+
+  void _tryReopen() {
+    if (_disposed || !_rendererLost || _background || _rendererRetiring) return;
+    if (!_restoreOnForeground && !_reopenRequested) return;
+    _restoreOnForeground = false;
+    _reopenRequested = false;
     _rendererLost = false;
+    _rendererLossIds.clear();
     notifyListeners();
   }
 
-  Future<void> _close(IslandHandle handle, {IslandFailure? because}) async {
+  Future<bool> _close(IslandHandle handle, {IslandFailure? because}) {
+    final existing = _retiring[handle];
+    if (existing != null) return existing;
+    // A detached old generation cannot cancel the new owner's hidden timer.
+    if (!identical(_live[handle.spec.key], handle)) return Future.value(true);
+    final retiring = Completer<bool>();
+    _retiring[handle] = retiring.future;
+    final starting = _starting[handle];
     _hiddenTimers.remove(handle.spec.key)?.cancel();
-    if (_live[handle.spec.key] == handle) _live.remove(handle.spec.key);
-    notifyListeners();
-    await handle.close(because: because);
+    _live.remove(handle.spec.key);
+    notifyListenersIfLive();
+    unawaited(() async {
+      var ok = false;
+      try {
+        // Even a failed destroy must not release a pending start. If setup
+        // had no id yet, start() destroys the late id itself.
+        final result = await Future.wait<bool>([
+          handle.close(because: because).then((_) => true, onError: (Object _) => false),
+          if (starting != null) starting,
+        ]);
+        ok = result.every((finished) => finished);
+      } catch (_) {
+        // Keep the renderer closed if cleanup failed, rather than auto retry.
+      } finally {
+        if (handle.webViewId case final id?) {
+          _retiredWebViewIds.add(id);
+          if (_rendererLost) _rendererLossIds.add(id);
+          if (_retiredWebViewIds.length > 256) _retiredWebViewIds.remove(_retiredWebViewIds.first);
+        }
+        _retiring.remove(handle);
+        retiring.complete(ok);
+      }
+    }());
+    return retiring.future;
   }
 
-  /// Closes every island matching [test].
+  /// Closes every island matching [test]. Explicit closures have one owner;
+  /// retire all of them without waiting between removal of individual handles.
   Future<void> closeWhere(bool Function(IslandHandle h) test, IslandFailure because) async {
-    for (final handle in [..._live.values.where(test)]) {
-      handle.giveUp(because);
-      await _close(handle, because: because);
+    await Future.wait([
+      for (final handle in [..._live.values.where(test)]) _close(handle, because: because),
+    ]);
+  }
+
+  void _rendererGone(IslandRendererGone event) {
+    // Only a callback from this generation (or one whose ownership is still
+    // unknown) can affect the current loss. A callback for a known previous
+    // WebView cannot close a replacement or veto a later recovery.
+    final id = event.webViewId;
+    final owned = [..._live.values, ..._retiring.keys].any((h) => h.webViewId == id);
+    if (_retiredWebViewIds.contains(id) && !owned && !_rendererLossIds.contains(id)) return;
+    if (_rendererLost) {
+      // A process may report the same exit for several WebViews. A later
+      // crash or unknown cause vetoes an automatic recovery, never arms it.
+      if (event.cause != IslandRendererCause.nonCrash) _restoreOnForeground = false;
+      return;
     }
+    _rendererLossIds.add(id);
+    for (final handle in [..._live.values, ..._retiring.keys]) {
+      if (handle.webViewId case final ownedId?) _rendererLossIds.add(ownedId);
+    }
+    _rendererLost = true;
+    _rendererEpoch++;
+    _rendererRetiring = true; // before any observer or _close can call reopen
+    _restoreOnForeground = _background && event.cause == IslandRendererCause.nonCrash;
+    final pending = <Future<bool>>[
+      ..._retiring.values,
+      for (final handle in [..._live.values]) _close(handle, because: IslandFailure.renderer),
+    ];
+    notifyListenersIfLive();
+    unawaited(
+      Future.wait(pending).then((results) {
+        if (_disposed) return;
+        _rendererRetiring = false;
+        if (results.any((ok) => !ok)) {
+          _restoreOnForeground = false;
+          _reopenRequested = false;
+        }
+        _tryReopen();
+      }),
+    );
   }
 
   void _onPlatform(IslandPlatformEvent event) {
     switch (event) {
       case IslandRendererGone():
-        // One renderer serves every WebView of the app: all islands are gone.
-        _rendererLost = true;
-        unawaited(closeWhere((_) => true, IslandFailure.renderer));
+        _rendererGone(event);
       case IslandTrimMemory(:final level):
         if (level >= 10) {
           unawaited(closeWhere((h) => !(h.visible && h.views > 0) || _background, IslandFailure.evicted));
@@ -263,6 +392,10 @@ class IslandHost extends ChangeNotifier {
     _background = false;
     _backgroundTimer?.cancel();
     _backgroundTimer = null;
+    if (_rendererLost) {
+      _tryReopen();
+      return;
+    }
     for (final h in _live.values) {
       if (h.visible && h.views > 0) unawaited(h.resume());
     }
