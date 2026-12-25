@@ -202,7 +202,9 @@ class HostSheet extends ConsumerWidget {
                       },
                     ),
                   SettingsTile(
-                    icon: ssh.isEmpty && unmergedRelays.isEmpty && computers.isEmpty ? AppIcons.add : AppIcons.configure,
+                    icon: ssh.isEmpty && unmergedRelays.isEmpty && computers.isEmpty
+                        ? AppIcons.add
+                        : AppIcons.configure,
                     tinted: false,
                     title: ssh.isEmpty && unmergedRelays.isEmpty && computers.isEmpty
                         ? l10n.remoteConnectComputer
@@ -225,6 +227,14 @@ class HostSheet extends ConsumerWidget {
     );
   }
 }
+
+// The link already distinguishes transient failures from those requiring
+// settings, sign-in or an identity decision. Do not infer recovery from copy.
+bool _canRetrySelected(HostLinkStatus? status) => switch (status?.phase) {
+  HostLinkPhase.failed => status?.error?.retryable == true,
+  HostLinkPhase.reconnecting => status?.error?.retryable ?? true,
+  _ => false,
+};
 
 class _HostRow extends ConsumerWidget {
   const _HostRow({
@@ -249,11 +259,31 @@ class _HostRow extends ConsumerWidget {
     // Live state for 本机 and the active remote host; presence for relay
     // hosts; nothing for idle SSH hosts (connecting just to show a dot
     // would cost a login).
-    final HostStatusView? view = host.isLocal || active
+    final snapshot = !host.isLocal && active ? ref.watch(hostLinkStatusProvider(host)) : null;
+    final status = snapshot == null || snapshot.isLoading || snapshot.hasError ? null : snapshot.value;
+    final target = !host.isThisComputer && _canRetrySelected(status) ? ref.read(hostLinkProvider(host)) : null;
+    final retry = target != null;
+    final HostStatusView? view = host.isLocal
         ? watchHostStatus(ref, host)
+        : active
+        ? HostStatusView.ofLink(status ?? HostLinkStatus.idle)
         : relay != null
         ? HostStatusView.ofRelayHost(relay!)
         : null;
+
+    void retrySelected() {
+      // A tap can land after connection recovery or a host switch, before
+      // this row is rebuilt. Never turn a stale retry into host activation.
+      if (ModalRoute.of(context)?.isCurrent != true ||
+          ref.read(activeHostProvider) != host ||
+          !identical(ref.read(hostLinkProvider(host)), target) ||
+          !_canRetrySelected(target?.status)) {
+        return;
+      }
+      ref.read(remoteConnectionProvider(host).notifier).retry();
+      Navigator.of(context).pop();
+    }
+
     return Semantics(
       key: ValueKey('host-row-${host.kind.name}-${host.id}'),
       selected: active,
@@ -263,7 +293,7 @@ class _HostRow extends ConsumerWidget {
         tinted: false,
         title: title,
         subtitle: subtitle,
-        onTap: onTap,
+        onTap: retry ? retrySelected : onTap,
         value: view == null
             ? null
             : Row(
@@ -271,10 +301,12 @@ class _HostRow extends ConsumerWidget {
                 children: [
                   AnimatedStatusDot(tone: view.tone, size: 7),
                   const SizedBox(width: 6),
-                  Text(view.label),
+                  Text(retry ? context.l10n.remoteReconnect : view.label),
                 ],
               ),
-        trailing: active ? Icon(AppIcons.selected, size: 20, color: scheme.primary) : const SizedBox(width: 20),
+        trailing: active
+            ? Icon(retry ? AppIcons.refresh : AppIcons.selected, size: 20, color: scheme.primary)
+            : const SizedBox(width: 20),
       ),
     );
   }
