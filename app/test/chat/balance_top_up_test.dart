@@ -4,6 +4,7 @@ import 'package:dsh_app/state/balance_state.dart';
 import 'package:dsh_app/ui/chat/balance_widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/harness.dart';
@@ -53,6 +54,105 @@ Future<void> _openEntry(WidgetTester tester, {required bool settings}) async {
 
 void main() {
   setUpAll(loadTestFonts);
+
+  const phones = TargetPlatformVariant({TargetPlatform.android, TargetPlatform.iOS});
+  testWidgets('closing the low-balance banner confirms briefly without turning reminders off', (tester) async {
+    await _openEntry(tester, settings: false);
+    final container = ProviderScope.containerOf(tester.element(find.byType(LowBalanceBanner)), listen: false);
+    await tester.tap(find.byTooltip('关闭'));
+    await tester.pumpAndSettle();
+    expect(find.text('去充值'), findsNothing);
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('本次打开不再提醒余额'), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 600));
+    await tester.pumpAndSettle();
+    expect(find.byType(SnackBar), findsNothing);
+    expect(container.read(balanceProvider).dismissed, isTrue);
+    expect(container.read(balanceProvider).threshold, defaultLowBalanceThreshold);
+  }, variant: phones);
+
+  for (final turnOff in [false, true]) {
+    testWidgets('accessible low-balance notice waits for ${turnOff ? 'turn off' : 'close'}', (tester) async {
+      tester.platformDispatcher.accessibilityFeaturesTestValue = const FakeAccessibilityFeatures(
+        accessibleNavigation: true,
+      );
+      addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+      await _openEntry(tester, settings: false);
+      final container = ProviderScope.containerOf(tester.element(find.byType(LowBalanceBanner)), listen: false);
+      await tester.tap(find.byTooltip('关闭'));
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 5));
+      final choice = turnOff ? find.text('不再提醒') : find.byTooltip('关闭');
+      expect(choice.hitTestable(), findsOneWidget);
+      await tester.tap(choice);
+      await tester.pumpAndSettle();
+      expect(find.byType(SnackBar), findsNothing);
+      expect(container.read(balanceProvider).threshold, turnOff ? 0 : defaultLowBalanceThreshold);
+    }, variant: phones);
+  }
+
+  for (final initiallyAccessible in [false, true]) {
+    testWidgets('queued low-balance notice uses current accessibility (initial: $initiallyAccessible)', (tester) async {
+      void accessibility(bool value) {
+        tester.platformDispatcher.accessibilityFeaturesTestValue = FakeAccessibilityFeatures(accessibleNavigation: value);
+      }
+
+      accessibility(initiallyAccessible);
+      addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+      await _openEntry(tester, settings: false);
+      final context = tester.element(find.byType(LowBalanceBanner));
+      final messenger = ScaffoldMessenger.of(context);
+      final balance = ProviderScope.containerOf(context, listen: false);
+      messenger.showSnackBar(const SnackBar(content: Text('queued first'), persist: true));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('关闭'));
+      await tester.pumpAndSettle();
+      expect(find.text('queued first'), findsOneWidget);
+      expect(find.text('本次打开不再提醒余额'), findsNothing);
+      accessibility(!initiallyAccessible);
+      await tester.pump();
+      messenger.removeCurrentSnackBar();
+      await tester.pumpAndSettle();
+      expect(find.text('本次打开不再提醒余额'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
+      if (initiallyAccessible) {
+        expect(find.byType(SnackBar), findsNothing);
+        expect(balance.read(balanceProvider).threshold, defaultLowBalanceThreshold);
+      } else {
+        expect(find.byTooltip('关闭').hitTestable(), findsOneWidget);
+        await tester.tap(find.text('不再提醒'));
+        await tester.pumpAndSettle();
+        expect(balance.read(balanceProvider).threshold, 0);
+        expect(find.byType(SnackBar), findsNothing);
+      }
+    }, variant: phones);
+  }
+
+  testWidgets('visible notice changes policy without closing its queued successor', (tester) async {
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    await _openEntry(tester, settings: false);
+    final messenger = ScaffoldMessenger.of(tester.element(find.byType(LowBalanceBanner)));
+    await tester.tap(find.byTooltip('关闭'));
+    await tester.pumpAndSettle();
+    messenger.showSnackBar(const SnackBar(content: Text('next notice'), persist: true));
+    await tester.pump(const Duration(milliseconds: 800));
+    tester.platformDispatcher.accessibilityFeaturesTestValue = const FakeAccessibilityFeatures(accessibleNavigation: true);
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 4));
+    expect(find.byTooltip('关闭').hitTestable(), findsOneWidget);
+    expect(find.text('next notice'), findsNothing);
+    tester.platformDispatcher.accessibilityFeaturesTestValue = const FakeAccessibilityFeatures(accessibleNavigation: false);
+    await tester.pump();
+    expect(find.byTooltip('关闭'), findsNothing);
+    await tester.pump(const Duration(milliseconds: 1250));
+    expect(find.text('本次打开不再提醒余额'), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pumpAndSettle();
+    expect(find.text('next notice'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 4));
+    expect(find.text('next notice'), findsOneWidget);
+  }, variant: phones);
 
   for (final settings in [true, false]) {
     final entry = settings ? 'balance sheet' : 'low-balance banner';
