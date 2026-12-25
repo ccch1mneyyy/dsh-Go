@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:dsh_app/companion/companion_memory_worker.dart'
-    show CompanionAuxiliaryError, CompanionAuxiliaryReply, CompanionMemoryTransport;
+    show CompanionAuxiliaryError, CompanionAuxiliaryProblem, CompanionAuxiliaryReply, CompanionMemoryTransport;
 import 'package:dsh_app/companion/companion_state.dart' show companionLightClientProvider;
 import 'package:dsh_app/companion/social/social_models.dart';
 import 'package:dsh_app/diagnostics/redact.dart' show redactionMark;
@@ -156,7 +156,7 @@ void main() {
     test('a local request-limit keeps the $action failure without dispatch or correction', () async {
       final transport = _RejectedTransport(
         const CompanionAuxiliaryError(
-          configuration: true,
+          problem: CompanionAuxiliaryProblem.request,
           notSent: true,
           terminal: 'preflight_error',
           code: 'request-limit',
@@ -176,20 +176,20 @@ void main() {
     });
   }
 
-  for (final (code, notSent, terminal, configuration, failure) in [
-    ('companion/auxiliary-busy', true, 'preflight_error', false, SocialFailure.rateLimited),
-    ('RATE_LIMIT', false, 'provider_error', false, SocialFailure.rateLimited),
-    ('companion/auxiliary-request-used', false, 'http_error', false, SocialFailure.offline),
+  for (final (code, notSent, terminal, problem, failure) in [
+    ('companion/auxiliary-busy', true, 'preflight_error', CompanionAuxiliaryProblem.other, SocialFailure.rateLimited),
+    ('RATE_LIMIT', false, 'provider_error', CompanionAuxiliaryProblem.other, SocialFailure.rateLimited),
+    ('companion/auxiliary-request-used', false, 'http_error', CompanionAuxiliaryProblem.other, SocialFailure.offline),
     // The same preflight terminal can accompany proven false or unknown dispatch.
-    ('INVALID_CREDENTIAL', true, 'preflight_error', true, SocialFailure.noModel),
-    ('INVALID_CREDENTIAL', false, 'preflight_error', true, SocialFailure.noModel),
+    ('INVALID_CREDENTIAL', true, 'preflight_error', CompanionAuxiliaryProblem.route, SocialFailure.noModel),
+    ('INVALID_CREDENTIAL', false, 'preflight_error', CompanionAuxiliaryProblem.route, SocialFailure.noModel),
     // A cancelled receipt is not itself evidence that no model request was sent.
-    ('cancelled', true, 'cancelled', false, SocialFailure.offline),
-    ('cancelled', false, 'cancelled', false, SocialFailure.offline),
+    ('cancelled', true, 'cancelled', CompanionAuxiliaryProblem.other, SocialFailure.offline),
+    ('cancelled', false, 'cancelled', CompanionAuxiliaryProblem.other, SocialFailure.offline),
   ]) {
     test('the social component maps $code (notSent=$notSent) and only counts possible model calls', () async {
       final transport = _RejectedTransport(
-        CompanionAuxiliaryError(configuration: configuration, notSent: notSent, terminal: terminal, code: code),
+        CompanionAuxiliaryError(problem: problem, notSent: notSent, terminal: terminal, code: code),
       );
       final usage = _Usage();
       final phone = _phone(usage, (_) async => fail('Unexpected phone HTTP call'), transport: transport);
@@ -211,7 +211,7 @@ void main() {
 
   test('a sent failed call retains observed partial usage once', () async {
     final transport = _RejectedTransport(
-      const CompanionAuxiliaryError(configuration: false, notSent: false, terminal: 'provider_error'),
+      const CompanionAuxiliaryError(problem: CompanionAuxiliaryProblem.other, notSent: false, terminal: 'provider_error'),
       sent: true,
       startUsage: {'input_tokens': 17, 'output_tokens': 0},
       finalUsage: {'output_tokens': 9},
@@ -364,6 +364,49 @@ void main() {
       expect(usage.receipts.single.counts, status == 200 ? {'inputTokens': 7, 'outputTokens': 8} : isEmpty);
     }
   });
+
+  for (final (status, note, failure) in [
+    (400, 'Unsupported request parameter', SocialFailure.draftFailed),
+    (400, 'Unknown model', SocialFailure.noModel),
+    (404, 'Not found', SocialFailure.draftFailed),
+    (404, 'Model not found', SocialFailure.noModel),
+    (400, 'Invalid model input: messages must alternate', SocialFailure.draftFailed),
+    (404, 'Unknown model parameter: temperature', SocialFailure.draftFailed),
+    (403, 'Insufficient balance', SocialFailure.draftFailed),
+  ]) {
+    test('phone HTTP $status distinguishes the rejected request from an unknown model: $note', () async {
+      var calls = 0;
+      final phone = _phone(_Usage(), (_) async {
+        calls++;
+        return http.Response(note, status);
+      });
+      await expectLater(
+        phone.read(socialCardDrafterProvider).draft(base: _guest, persona: '', variant: 0),
+        _failure(failure),
+      );
+      expect(calls, 1);
+    });
+  }
+
+  for (final (code, message, expected) in [
+    (404, 'Not found', SocialFailure.offline),
+    (404, 'Model not found', SocialFailure.noModel),
+    ('model_not_found', 'Not found', SocialFailure.noModel),
+    (404, 'Model service: path not found', SocialFailure.offline),
+    (400, 'Invalid model input: messages must alternate', SocialFailure.offline),
+    (404, 'Unknown model parameter: temperature', SocialFailure.offline),
+  ]) {
+    test('phone SSE rejection distinguishes model evidence: $code, $message', () async {
+      final event = {'type': 'error', 'error': {'code': code, 'message': message}};
+      final usage = _Usage();
+      final phone = _phone(usage, (_) async => http.Response('data: ${jsonEncode(event)}\n\n', 200));
+      await expectLater(
+        phone.read(socialCardDrafterProvider).draft(base: _guest, persona: '', variant: 0),
+        _failure(expected),
+      );
+      expect(usage.receipts.single.partial, isTrue);
+    });
+  }
 
   test('an unset key does not dispatch or create a usage receipt', () async {
     final usage = _Usage();

@@ -39,16 +39,37 @@ class CompanionAuxiliaryReply {
   final bool complete;
 }
 
+// A rejected request can suspend background work without invalidating the model route.
+enum CompanionAuxiliaryProblem {
+  route,
+  request,
+  other;
+
+  static CompanionAuxiliaryProblem fromStatus(int? status) => switch (status) {
+    400 || 403 || 404 || 413 || 422 => request,
+    401 => route,
+    _ => other,
+  };
+}
+
+CompanionAuxiliaryProblem _lightProblem(CompanionLightFailure failure, int? status) => switch (failure) {
+  CompanionLightFailure.noKey || CompanionLightFailure.badKey || CompanionLightFailure.noModel =>
+    CompanionAuxiliaryProblem.route,
+  CompanionLightFailure.noCredit => CompanionAuxiliaryProblem.request,
+  CompanionLightFailure.server => CompanionAuxiliaryProblem.fromStatus(status),
+  _ => CompanionAuxiliaryProblem.other,
+};
+
 class CompanionAuxiliaryError implements Exception {
   const CompanionAuxiliaryError({
-    required this.configuration,
+    required this.problem,
     required this.notSent,
     required this.terminal,
     this.code,
     this.httpStatus,
   });
 
-  final bool configuration;
+  final CompanionAuxiliaryProblem problem;
 
   /// An explicit preflight failure or a host receipt proving no dispatch.
   /// A disconnected HTTP proxy cannot establish this by itself.
@@ -203,10 +224,7 @@ class CompanionLightMemoryTransport implements CompanionAgentModelTransport {
       return CompanionAuxiliaryReply(text: text.toString(), terminal: receipt!.terminal, complete: receipt!.complete);
     } on CompanionLightError catch (error) {
       throw CompanionAuxiliaryError(
-        configuration:
-            error.failure == CompanionLightFailure.noKey ||
-            error.failure == CompanionLightFailure.badKey ||
-            const {400, 404, 413, 422}.contains(receipt?.httpStatus),
+        problem: _lightProblem(error.failure, receipt?.httpStatus),
         notSent: !sent,
         terminal: receipt?.terminal ?? 'preflight',
       );
@@ -786,7 +804,11 @@ class CompanionMemoryWorker {
           firstRoute = null;
           if (!current()) return null;
           if (route is! CompanionAgentModelTransport || !route.agentConfigured) {
-            throw const CompanionAuxiliaryError(configuration: true, notSent: true, terminal: 'preflight');
+            throw const CompanionAuxiliaryError(
+              problem: CompanionAuxiliaryProblem.route,
+              notSent: true,
+              terminal: 'preflight',
+            );
           }
           activeRoute = route;
           if (!current()) return null;
@@ -814,7 +836,9 @@ class CompanionMemoryWorker {
       return CompanionMemoryWork.stale;
     } on CompanionAuxiliaryError catch (error) {
       if (cancelled.isCompleted) return CompanionMemoryWork.stale;
-      return error.configuration ? CompanionMemoryWork.configuration : CompanionMemoryWork.waiting;
+      return error.problem == CompanionAuxiliaryProblem.other
+          ? CompanionMemoryWork.waiting
+          : CompanionMemoryWork.configuration;
     } on CompanionLightError catch (error) {
       if (cancelled.isCompleted) return CompanionMemoryWork.stale;
       return (error is CompanionHostError &&
@@ -921,10 +945,11 @@ class CompanionMemoryWorker {
         },
       );
       return message == null ? null : (message: message, requestId: id);
-    } on CompanionLightError {
-      if (const {400, 404, 413, 422}.contains(receipt?['http_status'])) {
+    } on CompanionLightError catch (error) {
+      final status = receipt?['http_status'] as int?;
+      if (const {400, 404, 413, 422}.contains(status)) {
         throw CompanionAuxiliaryError(
-          configuration: true,
+          problem: _lightProblem(error.failure, status),
           notSent: request.notSentProven || (!request.sent && !request.uncertain),
           terminal: receipt?['terminal'] as String? ?? 'preflight',
         );
