@@ -75,6 +75,7 @@ const commands = {
     const enabled = await desktopHive(action, dataRoot ?? DEFAULT_DATA_ROOT);
     console.log('DSH Desktop hive plugin: ' + (enabled ? 'on' : 'off'));
     if (action !== 'status') console.log('Restart DSH Desktop to apply the change.');
+    if (action === 'on') console.warn('Before downgrading agent-host, run desktop-hive off with this version and the same data directory, then restart DSH Desktop.');
   },
 
   async serve({ host, port, dataRoot }) {
