@@ -22,6 +22,9 @@ class _IslandStartup {
   bool loaded = false;
 }
 
+/// The user's reopen request, separate from automatic recovery eligibility.
+enum IslandReopenRequest { idle, pending, refused }
+
 /// The pool of live islands and the memory policy that runs it (§7):
 /// how many may live, which go first, warm reuse, background, memory
 /// pressure and renderer loss. Notifies when the live set, visibility or
@@ -56,7 +59,8 @@ class IslandHost extends ChangeNotifier {
   // this pool's lifetime; explicit user reopening remains available.
   bool _unconfirmedCleanup = false;
   bool _restoreOnForeground = false;
-  bool _reopenRequested = false;
+  IslandReopenRequest _reopenRequest = IslandReopenRequest.idle;
+  IslandReopenRequest get reopenRequest => _reopenRequest;
 
   /// Specs that stay web links for now (each until its timer ends).
   final _failed = <String, Timer>{};
@@ -299,16 +303,19 @@ class IslandHost extends ChangeNotifier {
 
   /// The user explicitly reopens the pool (the view's 重新打开).
   void reopen() {
-    if (!_rendererLost) return;
-    _reopenRequested = true;
+    if (_disposed || !_rendererLost || _reopenRequest == IslandReopenRequest.pending) return;
+    _reopenRequest = IslandReopenRequest.pending;
     _tryReopen();
+    // An immediate reopening already notified. If the renderer is still
+    // retiring or the app is hidden, all closed views can show the wait.
+    if (_reopenRequest == IslandReopenRequest.pending) notifyListenersIfLive();
   }
 
   void _tryReopen() {
     if (_disposed || !_rendererLost || _background || _rendererRetiring) return;
-    if (!_restoreOnForeground && !_reopenRequested) return;
+    if (!_restoreOnForeground && _reopenRequest != IslandReopenRequest.pending) return;
     _restoreOnForeground = false;
-    _reopenRequested = false;
+    _reopenRequest = IslandReopenRequest.idle;
     _rendererLost = false;
     _rendererLossIds.clear();
     notifyListeners();
@@ -391,7 +398,13 @@ class IslandHost extends ChangeNotifier {
         _rendererRetiring = false;
         if (results.any((ok) => !ok)) {
           _restoreOnForeground = false;
-          _reopenRequested = false;
+          if (_reopenRequest == IslandReopenRequest.pending) {
+            // The user asked before cleanup was known to have failed.
+            // Keep the pool closed and expose the refusal; a fresh explicit
+            // request after settlement is still allowed.
+            _reopenRequest = IslandReopenRequest.refused;
+            notifyListenersIfLive();
+          }
         }
         _tryReopen();
       }),
