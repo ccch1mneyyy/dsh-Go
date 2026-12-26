@@ -97,6 +97,58 @@ void main() {
     },
   });
 
+  test('search negotiates location without a legacy path and preserves partial results', () async {
+    final carrier = _Carrier();
+    final client = DshClient.withCarrier(carrier);
+    addTearDown(client.close);
+    var count = 0;
+    carrier.respond = (endpoint, args) {
+      if (endpoint == 'session/projections') return projections;
+      expect(endpoint, 'workspaceFiles/search');
+      expect(args['request'], {
+        'query': 'src',
+        'excludedPaths': ['vendor'],
+        'includeHidden': false,
+        'respectGitignore': true,
+      });
+      expect(args, isNot(contains('path')));
+      if (count++ == 0) {
+        return RpcError(
+          DshRemoteException(
+            'gateway/arguments-invalid',
+            'args fields do not match the descriptor: missing "location"',
+            {'endpoint': endpoint},
+          ),
+        );
+      }
+      expect(args['location'], {'path': '/project', 'hostId': 'remote'});
+      return const RpcOk({
+        'matches': [
+          {'path': 'src', 'type': 'directory'},
+          {'path': 'lib/src.dart', 'type': 'file'},
+        ],
+        'truncated': true,
+        'incomplete': true,
+      });
+    };
+    final result = await client.searchWorkspace('s', 'src', excludedPaths: ['vendor']);
+    expect(result.matches.map((m) => m.isDirectory), [true, false]);
+    expect(result.truncated && result.incomplete, isTrue);
+    expect(count, 2);
+  });
+
+  test('search keeps legacy shape and never falls back to references on a denial', () async {
+    final carrier = _Carrier()..hostVersion = '0.3.0-rc.2';
+    final client = DshClient.withCarrier(carrier);
+    addTearDown(client.close);
+    carrier.respond = (endpoint, args) {
+      expect(endpoint, 'workspaceFiles/search');
+      expect(args.keys, unorderedEquals(['workspaceFileScopeId', 'request']));
+      return const RpcError(DshRemoteException('workspace-file/host-not-authorized', 'denied'));
+    };
+    await expectLater(client.workspaceFileCandidates('s', 'src'), throwsA(isA<DshRemoteException>()));
+  });
+
   test('0.4 pins byte windows to the execution host and preserves absolute paths', () async {
     final carrier = _Carrier()..hostVersion = '0.4.0-rc.1';
     final client = DshClient.withCarrier(carrier);

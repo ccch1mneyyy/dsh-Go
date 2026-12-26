@@ -1,3 +1,4 @@
+import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -5,6 +6,8 @@ import '../../../l10n/l10n.dart';
 import '../../../state/sessions_state.dart';
 import '../../../state/connection_state.dart';
 import '../../../state/hosts_state.dart';
+import '../../../state/plugins_state.dart';
+import '../../../state/worktree_state.dart';
 import '../../common/brief_notice.dart';
 import '../../common/undo_notice_window.dart';
 
@@ -86,15 +89,35 @@ Future<void> scheduleArchiveNotice(BuildContext context, WidgetRef ref, List<Str
       if (pending.undone || pending.sent) return;
       failure = l10n.shellArchiveFailed;
     } else if (result.failed.isEmpty) {
-      return;
+      // Cleanup is a separate, optional follow-up. Its failure must never
+      // turn an accepted archive into a failed archive or send it again.
+      if (connection == null || !pending.owned || !container.exists(installedPluginsProvider)) {
+        return;
+      }
+      final client = container.read(worktreeClientProvider);
+      if (!identical(client, connection.client) || client == null) return;
+      final checks = await Future.wait(
+        result.archived.map((id) async {
+          try {
+            var state = await client.worktreeCleanup(id);
+            if (state?.status == 'scheduled' && pending.owned) {
+              state = await client.worktreeCleanup(id, revision: state!.revision);
+            }
+            return state?.status == 'failed';
+          } on DshException {
+            return false;
+          }
+        }),
+      );
+      if (!pending.owned || !checks.contains(true)) return;
+      failure = l10n.worktreeCleanupFailed;
     } else {
       failure = result.archived.isEmpty
           ? l10n.shellArchiveFailed
           : l10n.shellChatsArchivedPartial(result.archived.length, result.failed.length);
     }
     // The same Host's screen, even across a reconnect: its rows came back.
-    bool owned() =>
-        messenger.mounted && (route?.isCurrent ?? true) && container.read(activeHostProvider) == selected;
+    bool owned() => messenger.mounted && (route?.isCurrent ?? true) && container.read(activeHostProvider) == selected;
     await publishAfterUndoNotice(messenger, owned, () {
       messenger.clearSnackBars();
       messenger.removeCurrentSnackBar();

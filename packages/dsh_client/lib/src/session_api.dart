@@ -22,6 +22,9 @@ import 'mux.dart';
 import 'rpc.dart';
 import 'rpc_envelope.dart';
 import 'workspace_upload.dart';
+import 'worktree_api.dart';
+
+export 'session_search.dart' show SessionSearchWindow;
 
 /// Optional Host-side narrowing, never part of the Typert arguments.
 enum SessionArchiveFilter {
@@ -435,8 +438,12 @@ class DshClient {
       (await searchSessionsPage(query)).items;
 
   /// One ranked page from `session/searchStream` or legacy `session/search`.
-  Future<({List<({String sessionId, String snippet})> items, bool hasMore})> searchSessionsPage(String query) =>
-      searchSessionPage(this, query);
+  Future<SessionSearchPage> searchSessionsPage(String query) async => (await searchSessionsWindow(query)).page;
+
+  /// Fetches a single ranked window. When `canLoadMore` is
+  /// true, pass every previously returned Session id in [seen] to continue.
+  Future<SessionSearchWindow> searchSessionsWindow(String query, {List<String>? seen}) =>
+      searchSessionWindow(this, query, seen);
 
   // ---------------------------------------------------------------------------
   // Prompting
@@ -647,6 +654,14 @@ class DshClient {
     );
   }
 
+  /// Wake the existing inbox in order without removing items or replacing
+  /// request IDs and file receipts. The Host only acknowledges admission.
+  Future<void> resumeQueue(String sessionId) async {
+    await rpc.call('session/resumeQueue', {
+      'request': {'sessionId': sessionId},
+    });
+  }
+
   /// Edits/removes/steers a still-queued prompt (`session/updateQueue`).
   Future<void> updateQueue(
     String sessionId,
@@ -755,6 +770,21 @@ class DshClient {
     'kind': 'rejected',
     'error': {'name': name, 'message': message, 'code': ?code},
   });
+
+  /// Observe a blocking question deadline. A null duration means another
+  /// observer permanently stopped the timer. The Host alone expires it.
+  Stream<Duration?> watchQuestionTimeout(String sessionId, String id) {
+    return mux.open('userQuestions/watchTimeout', {'agentId': sessionId, 'id': id}).items.map((item) {
+      final frame = asMapOrEmpty(item);
+      if (frame['held'] == true) return null;
+      final ms = asInt(frame['remainingMs']);
+      if (ms == null) throw const DshProtocolException('Invalid question timeout');
+      return Duration(milliseconds: ms);
+    });
+  }
+
+  Future<bool> holdQuestionTimeout(String sessionId, String id) async =>
+      await rpc.call('userQuestions/holdTimeout', {'agentId': sessionId, 'id': id}) == true;
 
   /// Claims a timed question wait (`userQuestions/attachWait`); items are
   /// `{remainingMs: n}`. Cancel the stream to release the claim.
@@ -1005,6 +1035,9 @@ class DshClient {
   /// `workspace/follow`, reopened after reconnects (each generation starts
   /// with a [WorkspaceBaseline] that replaces earlier state).
   Stream<WorkspaceUpdate> watchWorkspaces() => _resilient('workspace/follow', const {}, WorkspaceUpdate.fromJson);
+
+  Stream<WorktreeSnapshot> watchWorktree(String sessionId) =>
+      _resilient('worktreeUi/follow', {'sessionId': sessionId}, WorktreeSnapshot.fromJson);
 
   /// `session/control`, reopened after reconnects (baseline first).
   Stream<SessionControlUpdate> watchSessionControl() =>

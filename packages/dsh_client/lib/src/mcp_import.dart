@@ -3,7 +3,10 @@ import 'json.dart';
 /// A tool whose MCP server configuration the Host's import reads.
 enum McpImportSourceKind {
   codex('codex'),
-  claudeCode('claude-code');
+  claudeCode('claude-code'),
+  kimiCode('kimi-code'),
+  zCode('zcode'),
+  antigravity('antigravity');
 
   const McpImportSourceKind(this.wire);
   final String wire;
@@ -85,7 +88,14 @@ class McpImportItem {
 /// One configuration file of a scan. [state] is missing, unreadable (with
 /// [reason] access or syntax) or read (with its [servers]).
 class McpImportSource {
-  const McpImportSource({required this.kind, required this.path, required this.state, this.reason, this.servers = const []});
+  const McpImportSource({
+    required this.kind,
+    required this.path,
+    required this.state,
+    this.reason,
+    this.held = 0,
+    this.servers = const [],
+  });
 
   factory McpImportSource.fromJson(Object? value) {
     final map = asMap(value);
@@ -96,6 +106,7 @@ class McpImportSource {
         path: path,
         state: state,
         reason: asString(map['reason']),
+        held: asInt(map['held']) ?? 0,
         servers: asListOrEmpty(map['servers']).map(McpImportItem.fromJson).toList(growable: false),
       );
     }
@@ -106,6 +117,9 @@ class McpImportSource {
   final String path;
   final String state;
   final String? reason;
+
+  /// Servers the Host has already added and excluded from the preview.
+  final int held;
   final List<McpImportItem> servers;
 }
 

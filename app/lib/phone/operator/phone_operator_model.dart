@@ -49,6 +49,7 @@ final class PhoneOperatorModel {
     return [
       {'type': responses ? 'input_text' : 'text', 'text': context},
       switch (protocol) {
+        ProviderApi.googleGenerativeAi => throw const PhoneOperatorModelError('unsupported_protocol'),
         ProviderApi.anthropicMessages => {
           'type': 'image',
           'source': {'type': 'base64', 'media_type': 'image/jpeg', 'data': data},
@@ -67,6 +68,7 @@ final class PhoneOperatorModel {
   }
 
   Map<String, Object?> body(String rules, String context, {Uint8List? jpeg}) => switch (protocol) {
+    ProviderApi.googleGenerativeAi => throw const PhoneOperatorModelError('unsupported_protocol'),
     ProviderApi.anthropicMessages => {
       'model': model,
       'system': rules,
@@ -360,6 +362,7 @@ final class _PhoneOperatorWire {
       throw const PhoneOperatorModelError('provider_error');
     }
     return switch (protocol) {
+      ProviderApi.googleGenerativeAi => throw const PhoneOperatorModelError('unsupported_protocol'),
       ProviderApi.anthropicMessages => _messages(raw),
       ProviderApi.openaiCompletions => _completions(raw),
       ProviderApi.openaiResponses => _responses(raw),

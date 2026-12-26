@@ -9,6 +9,7 @@ library;
 import 'dart:convert';
 
 import 'json.dart';
+import 'plugins_api.dart' show LocalizedText;
 
 // =============================================================================
 // Content parts and messages
@@ -96,6 +97,8 @@ class ImageAttachment {
     this.bytes,
     this.width,
     this.height,
+    this.originalDimensions,
+    this.coordinateSpace,
     this.name,
     this.raw = const {},
   });
@@ -108,6 +111,8 @@ class ImageAttachment {
       bytes: asInt(map['bytes']),
       width: asInt(map['width']),
       height: asInt(map['height']),
+      originalDimensions: _dimensions(map['originalDimensions']),
+      coordinateSpace: _dimensions(map['coordinateSpace']),
       name: asString(map['name']),
       raw: map,
     );
@@ -118,7 +123,14 @@ class ImageAttachment {
   final int? bytes;
   final int? width;
   final int? height;
+  final ({num width, num height})? originalDimensions;
+  final ({num width, num height})? coordinateSpace;
   final String? name;
+
+  static ({num width, num height})? _dimensions(Object? value) => switch (value) {
+    {'width': final num width, 'height': final num height} => (width: width, height: height),
+    _ => null,
+  };
   final Map<String, Object?> raw;
 
   Map<String, Object?> toJson() => {
@@ -127,6 +139,8 @@ class ImageAttachment {
     'bytes': ?bytes,
     'width': ?width,
     'height': ?height,
+    if (originalDimensions case final size?) 'originalDimensions': {'width': size.width, 'height': size.height},
+    if (coordinateSpace case final size?) 'coordinateSpace': {'width': size.width, 'height': size.height},
     'name': ?name,
   };
 
@@ -138,10 +152,13 @@ class ImageAttachment {
       bytes == other.bytes &&
       width == other.width &&
       height == other.height &&
+      originalDimensions == other.originalDimensions &&
+      coordinateSpace == other.coordinateSpace &&
       name == other.name;
 
   @override
-  int get hashCode => Object.hash(attachmentId, mediaType, bytes, width, height, name);
+  int get hashCode =>
+      Object.hash(attachmentId, mediaType, bytes, width, height, name, originalDimensions, coordinateSpace);
 }
 
 class FileAttachment {
@@ -559,6 +576,14 @@ class SessionProjections {
   final Map<String, Object?> values;
 
   bool has(String key) => values.containsKey(key);
+
+  /// Session lists omit workingDirectoryHost. Only a full snapshot can
+  /// distinguish the local stand-in from a remote execution directory.
+  String? get executionDirectory {
+    final host = values['workingDirectoryHost'];
+    return host == null ? asString(values['workingDirectory']) : asString(asMap(host)?['cwd']);
+  }
+
   String? get title => asString(values['title']);
   String? get agentPreset => asString(values['agentPreset']);
 
@@ -786,6 +811,43 @@ class ProviderGroup {
   final List<ModelInfo> models;
 }
 
+/// An active task with an independent preference row in settings/describe.
+class AuxiliaryModelTask {
+  const AuxiliaryModelTask({
+    required this.id,
+    required this.settingsNs,
+    required this.label,
+    required this.defaultModel,
+    required this.defaultEffort,
+    this.notice,
+    this.rowId,
+  });
+
+  static AuxiliaryModelTask? fromJson(Object? json) {
+    final map = asMap(json);
+    if (map case {'id': final String id, 'settingsNs': final String ns} when ns == 'auxiliary-model-$id') {
+      return AuxiliaryModelTask(
+        id: id,
+        settingsNs: ns,
+        label: LocalizedText.fromJson(map['label']) ?? LocalizedText.plain(id),
+        defaultModel: asString(map['defaultModel']) ?? 'auxiliary',
+        defaultEffort: asString(map['defaultEffort']) ?? 'inherit',
+        notice: asString(map['notice']),
+        rowId: asString(map['rowId']),
+      );
+    }
+    return null;
+  }
+
+  final String id;
+  final String settingsNs;
+  final LocalizedText label;
+  final String defaultModel;
+  final String defaultEffort;
+  final String? notice;
+  final String? rowId;
+}
+
 /// `models/catalog` (older Hosts: `session/modelCatalog`).
 ///
 /// 0.2.1-rc.2 only lists providers that have a usable credential: with no
@@ -797,6 +859,9 @@ class ModelCatalog {
     required this.routableProviders,
     required this.groups,
     required this.failures,
+    this.auxiliarySlots,
+    this.auxiliaryAutomatic,
+    this.auxiliaryUsesPrimary = false,
   });
 
   factory ModelCatalog.fromJson(Object? json) {
@@ -837,6 +902,11 @@ class ModelCatalog {
         .toList(growable: false);
     return ModelCatalog(
       defaultSelection: ModelSelection.fromJson(map['default']),
+      auxiliarySlots: map['auxiliarySlots'] is List
+          ? [for (final entry in asListOrEmpty(map['auxiliarySlots'])) ?AuxiliaryModelTask.fromJson(entry)]
+          : null,
+      auxiliaryAutomatic: ModelSelection.fromJson(map['auxiliaryAutomatic']),
+      auxiliaryUsesPrimary: map['auxiliaryAutomatic'] == 'primary',
       routableProviders: asStringList(map['routableProviders']),
       groups: groups,
       failures: asListOrEmpty(map['failures'])
@@ -854,6 +924,12 @@ class ModelCatalog {
 
   /// Used by sessions that never selected a model.
   final ModelSelection? defaultSelection;
+
+  /// Null when this Host does not expose auxiliary preferences. An empty
+  /// list still permits changing the shared default.
+  final List<AuxiliaryModelTask>? auxiliarySlots;
+  final ModelSelection? auxiliaryAutomatic;
+  final bool auxiliaryUsesPrimary;
 
   /// Providers with at least one available model right now.
   final List<String> routableProviders;
@@ -892,6 +968,7 @@ class Workspace {
     required this.path,
     required this.title,
     required this.sessionIds,
+    this.defaultEnvironmentId,
     this.createdAt,
     this.updatedAt,
   });
@@ -900,6 +977,7 @@ class Workspace {
     final map = asMapOrEmpty(json);
     return Workspace(
       workspaceId: asString(map['workspaceId']) ?? '',
+      defaultEnvironmentId: asString(map['defaultEnvironmentId']),
       path: asString(map['path']) ?? '',
       title: asString(map['title']) ?? '',
       sessionIds: asStringList(map['sessionIds']),
@@ -909,11 +987,43 @@ class Workspace {
   }
 
   final String workspaceId;
+
+  /// Absent before 0.4. The first directory of this environment is [path].
+  final String? defaultEnvironmentId;
   final String path;
   final String title;
 
   /// Sessions attached to this workspace (created with `workspaceId`).
   final List<String> sessionIds;
+  final DateTime? createdAt;
+  final DateTime? updatedAt;
+}
+
+/// DSH 0.4 environments hold an ordered set of directories. Never discard an
+/// unrecognized resource when editing: updateEnvironment replaces the entire set.
+class WorkspaceEnvironment {
+  const WorkspaceEnvironment({required this.environmentId, required this.directories, this.createdAt, this.updatedAt});
+
+  factory WorkspaceEnvironment.fromJson(Object? json) {
+    final map = asMapOrEmpty(json);
+    return WorkspaceEnvironment(
+      environmentId: map['environmentId'] as String,
+      directories: parseDirectories(map['resources']),
+      createdAt: DateTime.tryParse(asString(map['createdAt']) ?? ''),
+      updatedAt: DateTime.tryParse(asString(map['updatedAt']) ?? ''),
+    );
+  }
+
+  static List<String> parseDirectories(Object? resources) => [
+    for (final resource in resources as List)
+      switch (resource) {
+        {'kind': 'dir', 'path': final String path} => path,
+        _ => throw const FormatException('Unsupported workspace resource'),
+      },
+  ];
+
+  final String environmentId;
+  final List<String> directories;
   final DateTime? createdAt;
   final DateTime? updatedAt;
 }
@@ -926,12 +1036,11 @@ sealed class WorkspaceUpdate {
     final map = asMapOrEmpty(json);
     switch (asString(map['type'])) {
       case 'baseline':
-        final value = asMapOrEmpty(map['value']);
-        return WorkspaceBaseline(
-          asListOrEmpty(value['items']).map(Workspace.fromJson).toList(growable: false),
-          asStringList(value['archivedSessionIds']),
-          asStringList(value['pinnedSessionIds']),
-        );
+        return WorkspaceBaseline.fromJson(map['value']);
+      case 'environment':
+        return WorkspaceEnvironmentChanged(WorkspaceEnvironment.fromJson(map['environment']));
+      case 'environmentRemoved':
+        return WorkspaceEnvironmentRemoved(map['environmentId'] as String);
       case 'upsert':
         return WorkspaceUpsert(Workspace.fromJson(map['workspace']));
       case 'remove':
@@ -949,10 +1058,37 @@ sealed class WorkspaceUpdate {
 }
 
 final class WorkspaceBaseline extends WorkspaceUpdate {
-  const WorkspaceBaseline(this.workspaces, this.archivedSessionIds, this.pinnedSessionIds);
+  const WorkspaceBaseline(
+    this.workspaces,
+    this.archivedSessionIds,
+    this.pinnedSessionIds, {
+    this.environments = const [],
+  });
+
+  factory WorkspaceBaseline.fromJson(Object? json) {
+    final value = asMapOrEmpty(json);
+    return WorkspaceBaseline(
+      asListOrEmpty(value['items']).map(Workspace.fromJson).toList(growable: false),
+      asStringList(value['archivedSessionIds']),
+      asStringList(value['pinnedSessionIds']),
+      environments: asListOrEmpty(value['environments']).map(WorkspaceEnvironment.fromJson).toList(growable: false),
+    );
+  }
+
+  final List<WorkspaceEnvironment> environments;
   final List<Workspace> workspaces;
   final List<String> archivedSessionIds;
   final List<String> pinnedSessionIds;
+}
+
+final class WorkspaceEnvironmentChanged extends WorkspaceUpdate {
+  const WorkspaceEnvironmentChanged(this.environment);
+  final WorkspaceEnvironment environment;
+}
+
+final class WorkspaceEnvironmentRemoved extends WorkspaceUpdate {
+  const WorkspaceEnvironmentRemoved(this.environmentId);
+  final String environmentId;
 }
 
 final class WorkspaceUpsert extends WorkspaceUpdate {
@@ -1142,6 +1278,7 @@ class UserQuestionRequest {
     required this.sessionId,
     required this.questions,
     this.waitCallId,
+    this.timeoutId,
     this.timed = false,
     this.raw = const {},
   });
@@ -1154,6 +1291,7 @@ class UserQuestionRequest {
       sessionId: agentId,
       questions: asListOrEmpty(map['questions']).map(UserQuestion.fromJson).toList(growable: false),
       waitCallId: asString(wait?['callId']),
+      timeoutId: asString(asMap(map['timeout'])?['id']),
       timed: wait?['timed'] == true,
       raw: map,
     );
@@ -1165,6 +1303,9 @@ class UserQuestionRequest {
 
   /// Tool call the question card is keyed by.
   final String? waitCallId;
+
+  /// Separate from the foreground wait: the Host owns a blocking deadline.
+  final String? timeoutId;
 
   /// Foreground timed wait: claim it with `userQuestions/attachWait` before
   /// counting down; unanswered it times out and becomes `continued`.

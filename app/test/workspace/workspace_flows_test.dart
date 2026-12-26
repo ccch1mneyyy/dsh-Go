@@ -366,6 +366,49 @@ void main() {
   });
 
   group('管理工作区', () {
+    testWidgets('0.4 can switch the main directory and keeps the complete ordered set', (tester) async {
+      final host = FakeWorkspaceHost();
+      host.seedWorkspace('/root/a')['defaultEnvironmentId'] = 'env';
+      host.environments.add({
+        'environmentId': 'env',
+        'resources': [
+          {'kind': 'dir', 'path': '/root/a'},
+          {'kind': 'dir', 'path': '/root/b'},
+        ],
+      });
+      final container = await _pump(tester, const WorkspacesPage(), _live(host));
+      for (final title in ['a', '工作区文件夹', '设为主文件夹', '保存']) {
+        await tester.tap(find.text(title).first);
+        await _settle(tester);
+      }
+      expect(host.argsOf('workspace/updateEnvironment').single, {
+        'request': {
+          'environmentId': 'env',
+          'resources': [
+            {'kind': 'dir', 'path': '/root/b'},
+            {'kind': 'dir', 'path': '/root/a'},
+          ],
+        },
+      });
+      expect(container.read(workspacesProvider).workspaces.single.path, '/root/b');
+    });
+
+    testWidgets('0.4 registers the stand-in path but never offers its parent in recent folders', (tester) async {
+      final host = FakeWorkspaceHost();
+      host.execHosts.add({'handle': 'ssh:work', 'displayName': 'Work PC'});
+      final container = await _pump(tester, const WorkspacesPage(), _live(host));
+      for (final title in ['添加工作区', 'Work PC', '在「project」执行']) {
+        await tester.tap(find.text(title).first);
+        await _settle(tester);
+      }
+      expect(host.argsOf('execHostOption/connect').single, {'handle': 'ssh:work'});
+      expect(host.argsOf('execHostOption/createWorkspace').single, {'handle': 'ssh:work', 'cwd': '/remote/project'});
+      expect(host.argsOf('workspace/create').single, {
+        'request': {'path': '/stand-in/project'},
+      });
+      expect(container.read(workspacePrefsProvider).recent, isEmpty);
+    });
+
     testWidgets('rename (with a clash), pin, group, remove with confirmation', (tester) async {
       final host = sampleWorkspaceHost();
       final container = await _pump(tester, const WorkspacesPage(), _live(host));

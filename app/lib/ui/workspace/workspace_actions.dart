@@ -22,8 +22,10 @@ import '../theme/app_icons.dart';
 import '../theme/theme.dart';
 import 'deepseek_import_pane.dart';
 import 'directory_picker.dart';
+import 'exec_host_locations.dart';
 import 'text_prompt.dart';
 import 'workspace_format.dart';
+import 'workspace_directories.dart';
 import '../common/brief_notice.dart';
 
 /// Picks a folder and registers it as a workspace, then shows that
@@ -32,12 +34,26 @@ Future<Workspace?> addWorkspace(BuildContext context) async {
   final l10n = context.l10n;
   final container = ProviderScope.containerOf(context, listen: false);
   final messenger = ScaffoldMessenger.maybeOf(context);
-  final path = await showDirectoryPicker(context, title: l10n.remoteWorkspaceAdd, confirmLabel: l10n.commonAdd);
-  if (path == null) return null;
+  final client = container.read(activeConnectionProvider).value?.client;
+  var remote = false;
+  final path = await showDirectoryPicker(
+    context,
+    title: l10n.remoteWorkspaceAdd,
+    confirmLabel: l10n.commonAdd,
+    extraLocations: Builder(
+      builder: (sheet) => ExecHostLocations(
+        onChosen: (path) {
+          remote = true;
+          Navigator.pop(sheet, path);
+        },
+      ),
+    ),
+  );
+  if (path == null || container.read(activeConnectionProvider).value?.client != client) return null;
   try {
     final workspace = await container.read(workspacesProvider.notifier).add(path);
     final prefs = container.read(workspacePrefsProvider.notifier);
-    if (parentFolder(path) case final parent?) await prefs.remember(parent);
+    if (parentFolder(path) case final parent? when !remote) await prefs.remember(parent);
     await prefs.select(workspace.workspaceId);
     messenger?.showBriefNotice(l10n.remoteWorkspaceAdded(workspaceTitle(workspace)));
     return workspace;
@@ -179,7 +195,9 @@ class _WorkspaceActions extends ConsumerWidget {
     final workspace = ref.watch(workspacesProvider.select((s) => s.byId(workspaceId)));
     final prefs = ref.watch(workspacePrefsProvider);
     final count = ref.watch(workspaceCountsProvider.select((c) => c[workspaceId] ?? 0));
-    final local = ref.watch(activeConnectionProvider.select((c) => c.value?.isLocal ?? true));
+    final connection = ref.watch(activeConnectionProvider).value;
+    final local = connection?.isLocal ?? true;
+    final environment = ref.watch(workspacesProvider.select((s) => s.environments[workspace?.defaultEnvironmentId]));
     final theme = Theme.of(context);
     final colors = DshColors.of(context);
     if (workspace == null) {
@@ -227,13 +245,22 @@ class _WorkspaceActions extends ConsumerWidget {
                     chevron: false,
                     onTap: onNewConversation,
                   ),
+                if (environment != null &&
+                    connection != null &&
+                    connection.client.supportsEndpoint('workspace/updateEnvironment'))
+                  ListPageRow(
+                    icon: AppIcons.folderOpen,
+                    title: l10n.workspaceDirectories,
+                    value: environment.directories.length.toString(),
+                    onTap: () =>
+                        SheetNavigator.of(context)
+                            .push((_) => WorkspaceDirectories(environment: environment, client: connection.client)),
+                  ),
                 if (ref.watch(deepSeekImportLimitsProvider).value != null)
                   ListPageRow(
                     icon: AppIcons.download,
                     title: l10n.dsImportTitle,
-                    onTap: () => SheetNavigator.of(
-                      context,
-                    ).push((_) => DeepSeekImportPane(workspaceId: workspaceId)),
+                    onTap: () => SheetNavigator.of(context).push((_) => DeepSeekImportPane(workspaceId: workspaceId)),
                   ),
                 ListPageRow(icon: AppIcons.rename, title: l10n.commonRename, chevron: false, onTap: onRename),
                 ListPageRow(

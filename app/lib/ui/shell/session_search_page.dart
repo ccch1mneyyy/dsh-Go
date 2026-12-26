@@ -845,7 +845,7 @@ String searchDateLabel(DateTime at, DateTime now) {
 }
 
 /// Content-search status under the results: searching, titles only on this
-/// host, a failure with retry, or the Host's 20-hit cap.
+/// host, a failure with retry, or a continuation when the Host supports it.
 class _ContentFooter extends ConsumerWidget {
   const _ContentFooter({required this.view, this.centered = false}) : _pending = false;
 
@@ -867,7 +867,21 @@ class _ContentFooter extends ConsumerWidget {
       padding: const EdgeInsets.fromLTRB(12, 14, 12, 0),
       child: centered ? Center(child: child) : child,
     );
-    final status = _pending ? ContentSearchStatus.pending : view.content;
+    if (view.content == ContentSearchStatus.ready &&
+        (view.continuation == SearchContinuation.available || view.continuation == SearchContinuation.failed)) {
+      return line(
+        TextButton(
+          key: const ValueKey('session-search-more'),
+          onPressed: ref.watch(sessionSearchProvider.select((state) => state.composing))
+              ? null
+              : () => unawaited(ref.read(sessionSearchProvider.notifier).loadMore()),
+          child: Text(view.continuation == SearchContinuation.failed ? l10n.commonRetry : l10n.commonMore),
+        ),
+      );
+    }
+    final status = _pending || view.continuation == SearchContinuation.loading
+        ? ContentSearchStatus.pending
+        : view.content;
     return switch (status) {
       ContentSearchStatus.pending => line(
         Row(

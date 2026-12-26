@@ -33,7 +33,7 @@ extension WorkspaceLocationApi on DshClient {
         error.code != 'gateway/arguments-invalid' ||
         error.details['endpoint'] != endpoint ||
         !error.message.contains('missing "location"') ||
-        !error.message.contains('unexpected "path"')) {
+        (endpoint != 'workspaceFiles/search' && !error.message.contains('unexpected "path"'))) {
       return false;
     }
     _locations[this] = true;
@@ -43,10 +43,10 @@ extension WorkspaceLocationApi on DshClient {
   // Mirror the official client's executionDirectory. The Gateway verifies
   // the selected host and directory against workspaceFileScopeId.
   Future<JsonMap> workspaceLocation(String sessionId, String path) async {
-    final values = (await projections(sessionId))?.values;
-    final host = values?['workingDirectoryHost'];
+    final snapshot = await projections(sessionId);
+    final host = snapshot?.values['workingDirectoryHost'];
     final hostId = asString(asMap(host)?['id']);
-    final cwd = host == null ? asString(values?['workingDirectory']) : asString(asMap(host)?['cwd']);
+    final cwd = snapshot?.executionDirectory;
     if ((host != null && (hostId == null || hostId.isEmpty)) || cwd == null || !_absolute(cwd)) {
       throw const DshRemoteException('workspace-file/host-unavailable', 'Cannot resolve the Session working directory');
     }

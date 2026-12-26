@@ -1,0 +1,5 @@
+{
+  "chatResumeQueue": "대기열 다시 시작",
+  "chatQuestionRejectCountdown": "{seconds}초 후 자동 거절",
+  "chatQuestionHoldTimeout": "카운트다운 중지"
+}

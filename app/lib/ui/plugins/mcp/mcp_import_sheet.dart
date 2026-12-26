@@ -1,5 +1,4 @@
-// 「从 Codex / Claude Code 导入」: the servers in the Codex config.toml and
-// the Claude Code .claude.json the Host reads, one file at a time. Picks
+// Show the files scanned by the Host, one at a time. Picks
 // start as the official dialog's: everything importable except local-scope
 // servers and those the source has off, and at most one of names that only
 // differ in case, - or _ (they would share a credential reference). An
@@ -14,7 +13,6 @@ import '../../../l10n/l10n.dart';
 import '../../../state/custom_mcp_state.dart';
 import '../../common/app_sheet.dart';
 import '../../common/brief_notice.dart';
-import '../../common/segmented_pill.dart';
 import '../../common/sheet_title_bar.dart';
 import '../../theme/app_icons.dart';
 import '../../theme/theme.dart';
@@ -135,13 +133,23 @@ class _McpImportSheetState extends ConsumerState<McpImportSheet> {
         if (sources != null && results == null)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-            child: SegmentedPill<McpImportSourceKind>(
-              segments: const [
-                PillSegment(McpImportSourceKind.codex, 'Codex'),
-                PillSegment(McpImportSourceKind.claudeCode, 'Claude Code'),
+            child: Wrap(
+              spacing: 6,
+              children: [
+                for (final source in sources)
+                  ChoiceChip(
+                    label: Text(switch (source.kind) {
+                      McpImportSourceKind.codex => 'Codex',
+                      McpImportSourceKind.claudeCode => 'Claude Code',
+                      McpImportSourceKind.kimiCode => 'Kimi Code',
+                      McpImportSourceKind.zCode => 'ZCode',
+                      McpImportSourceKind.antigravity => 'Antigravity',
+                    }),
+                    selected: _shown == source.kind,
+                    onSelected: (_) => setState(() => _shown = source.kind),
+                    showCheckmark: false,
+                  ),
               ],
-              selected: _shown,
-              onChanged: (kind) => setState(() => _shown = kind),
             ),
           ),
         Expanded(
@@ -164,7 +172,9 @@ class _McpImportSheetState extends ConsumerState<McpImportSheet> {
               null => const SizedBox.shrink(),
               McpImportSource(state: 'missing', :final path) => _Message(text: l10n.mcpImportMissing(path)),
               McpImportSource(state: 'unreadable', :final path) => _Message(text: l10n.mcpImportUnreadable(path)),
-              McpImportSource(:final servers) when servers.isEmpty => _Message(text: l10n.mcpImportEmpty),
+              McpImportSource(:final servers, :final held) when servers.isEmpty => _Message(
+                text: held > 0 ? l10n.mcpImportHeld : l10n.mcpImportEmpty,
+              ),
               McpImportSource(:final servers) => ListView(
                 padding: const EdgeInsets.symmetric(vertical: 4),
                 children: [

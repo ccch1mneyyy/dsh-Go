@@ -113,6 +113,41 @@ void main() {
   });
 
   group('workspace', () {
+    test('0.4 checks and replaces complete ordered environments with canonical Host paths', () async {
+      const resources = [
+        {'kind': 'dir', 'path': '/work/link'},
+        {'kind': 'dir', 'path': '/home/docs'},
+      ];
+      host.handlers['workspace/checkResources'] = (_) => ok({
+        'unavailable': [resources.last],
+      });
+      host.handlers['workspace/updateEnvironment'] = (_) => ok({
+        'environment': {
+          'environmentId': 'env',
+          'resources': [
+            {'kind': 'dir', 'path': '/work/real'},
+            resources.last,
+          ],
+        },
+      });
+      final client = await connect();
+      final paths = ['/work/link', '/home/docs'];
+      expect(await client.checkWorkspaceResources(paths), ['/home/docs']);
+      expect(argsOf('workspace/checkResources'), {
+        'request': {'resources': resources},
+      });
+      final saved = await client.updateWorkspaceEnvironment('env', paths);
+      expect(saved.directories, ['/work/real', '/home/docs']);
+      expect(argsOf('workspace/updateEnvironment'), {
+        'request': {'environmentId': 'env', 'resources': resources},
+      });
+      host.handlers['workspace/updateEnvironment'] = (_) => fail(WorkspaceErrors.invalidResources);
+      await expectLater(
+        client.updateWorkspaceEnvironment('env', []),
+        throwsA(isA<DshRemoteException>().having((e) => e.code, 'code', WorkspaceErrors.invalidResources)),
+      );
+    });
+
     test('rename, delete and move wrap their arguments in `request`', () async {
       host.handlers['workspace/rename'] = (args) => ok({'workspace': _workspace('w1', 'Project C')});
       host.handlers['workspace/delete'] = (_) => ok({'deleted': true});
@@ -143,6 +178,73 @@ void main() {
         'request': {'workspaceId': 'w1'},
       });
     });
+
+    test('insertSessionBefore preserves the 0.4 environment and omits the anchor when moving to the end', () async {
+      host.handlers['workspace/insertSessionBefore'] = (args) => ok({
+        'workspace': {
+          ..._workspace('w', 'Project'),
+          'defaultEnvironmentId': 'env',
+          'path': '/canonical/project',
+          'sessionIds': (args['request'] as Map).containsKey('beforeSessionId') ? ['b', 'a'] : ['a', 'b'],
+        },
+      });
+      final client = await connect();
+      final first = await client.insertSessionBefore('w', 'b', beforeSessionId: 'a');
+      expect(argsOf('workspace/insertSessionBefore'), {
+        'request': {'workspaceId': 'w', 'sessionId': 'b', 'beforeSessionId': 'a'},
+      });
+      expect(first.defaultEnvironmentId, 'env');
+      expect(first.path, '/canonical/project');
+      expect(first.sessionIds, ['b', 'a']);
+      expect((await client.insertSessionBefore('w', 'b')).sessionIds, ['a', 'b']);
+      expect(argsOf('workspace/insertSessionBefore'), {
+        'request': {'workspaceId': 'w', 'sessionId': 'b'},
+      });
+      host.handlers['workspace/insertSessionBefore'] = (_) => fail(WorkspaceErrors.moveInvalid);
+      await expectLater(
+        client.insertSessionBefore('w', 'missing'),
+        throwsA(isA<DshRemoteException>().having((e) => e.code, 'code', WorkspaceErrors.moveInvalid)),
+      );
+    });
+
+    test(
+      'archiveAllSessions separates the global archive from newly archived members and preserves a refusal',
+      () async {
+        host.handlers['workspace/archiveAllSessions'] = (_) => ok({
+          'archivedSessionIds': ['other', 'a', 'b'],
+          'newlyArchivedSessionIds': ['b', 'a'],
+        });
+        final client = await connect();
+        final result = await client.archiveAllSessions('w');
+        expect(argsOf('workspace/archiveAllSessions'), {
+          'request': {'workspaceId': 'w'},
+        });
+        expect(result.archivedSessionIds, ['other', 'a', 'b']);
+        expect(result.newlyArchivedSessionIds, ['b', 'a']);
+
+        const details = {
+          'workspaceId': 'w',
+          'sessions': [
+            {
+              'sessionId': 'running',
+              'activity': [
+                {'kind': 'turn'},
+              ],
+            },
+          ],
+        };
+        host.handlers['workspace/archiveAllSessions'] = (_) => fail(WorkspaceErrors.sessionsActive, details);
+        await expectLater(
+          client.archiveAllSessions('w'),
+          throwsA(
+            isA<DshRemoteException>()
+                .having((e) => e.code, 'code', WorkspaceErrors.sessionsActive)
+                .having((e) => e.details, 'details', details),
+          ),
+        );
+        expect(host.rpcCalls.map((c) => c['method']), ['workspace/archiveAllSessions', 'workspace/archiveAllSessions']);
+      },
+    );
 
     test('a name clash surfaces as workspace/name-conflict', () async {
       host.handlers['workspace/rename'] = (_) => fail(WorkspaceErrors.nameConflict, {'name': 'a'});

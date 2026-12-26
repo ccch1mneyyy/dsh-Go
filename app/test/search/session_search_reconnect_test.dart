@@ -57,10 +57,10 @@ class _Client extends DshClient {
   bool closed = false;
 
   @override
-  Future<({List<ContentHit> items, bool hasMore})> searchSessionsPage(String query) {
+  Future<SessionSearchWindow> searchSessionsWindow(String query, {List<String>? seen}) {
     queries.add(query);
     if (closed) return Future.error(const DshTransportException('closed client'));
-    return response.future;
+    return response.future.then((page) => (page: page, canLoadMore: false));
   }
 
   @override

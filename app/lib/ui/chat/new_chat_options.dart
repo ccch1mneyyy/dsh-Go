@@ -21,6 +21,7 @@ import '../../state/models_state.dart' show modelSelectionScopeProvider;
 import '../../state/new_chat_modes.dart';
 import '../../state/sessions_state.dart' show currentSessionProvider;
 import '../../state/settings_state.dart';
+import '../../state/worktree_state.dart';
 import '../common/app_sheet.dart';
 import '../common/list_page_row.dart';
 import '../common/sheet_title_bar.dart';
@@ -88,7 +89,9 @@ String _readEffectivePermission(WidgetRef ref, PermissionState state) => effecti
 /// The preset and permission items appear once the Host has said what it
 /// offers, and only when there is a real choice.
 class NewChatOptions extends ConsumerWidget {
-  const NewChatOptions({super.key, this.folderLabel, this.onFolder});
+  const NewChatOptions({super.key, this.folderLabel, this.onFolder, this.onWorktree});
+
+  final VoidCallback? onWorktree;
 
   /// The drawer-folder item, when there are folders.
   final String? folderLabel;
@@ -163,6 +166,14 @@ class NewChatOptions extends ConsumerWidget {
           l10n.featuresPermissions,
           () => unawaited(_pickPermission(context, ref)),
         ),
+      if (onWorktree != null && ref.watch(worktreeClientProvider) != null)
+        item(
+          const ValueKey('new-chat-worktree'),
+          AppIcons.fork,
+          l10n.pluginConfigNameWorktree,
+          l10n.pluginConfigNameWorktree,
+          onWorktree!,
+        ),
       if (folderLabel != null && onFolder != null)
         item(const ValueKey('new-chat-folder'), AppIcons.folder, folderLabel!, l10n.viewNewChatFolder, onFolder!),
     ];
@@ -185,24 +196,12 @@ class NewChatOptions extends ConsumerWidget {
     final fallback = defaultPreset(presets);
     if (presets.isEmpty || fallback == null) return;
     final selected = ref.read(pendingNewChatModesProvider).preset ?? fallback.id;
-    final pick = await showAppSheet<String>(
+    final pick = await showAgentPresetSheet(
       context,
-      isScrollControlled: true,
-      builder: (sheet) => _ChoiceSheet(
-        title: sheet.l10n.viewNewChatPresetTitle,
-        rows: [
-          for (final preset in presets)
-            _Choice(
-              value: preset.id,
-              icon: presetIcon(preset.id),
-              title: agentPresetName(preset),
-              subtitle: preset.broken != null ? sheet.l10n.viewNewChatUnavailable : agentPresetDescription(preset),
-              meta: preset.id == fallback.id ? sheet.l10n.viewNewChatDefault : null,
-              enabled: preset.broken == null,
-            ),
-        ],
-        selected: selected,
-      ),
+      title: context.l10n.viewNewChatPresetTitle,
+      presets: presets,
+      selected: selected,
+      fallback: fallback.id,
     );
     // The options may be gone by now (a session opened): `ref` with them.
     if (pick == null || !context.mounted || !current()) return;
@@ -243,6 +242,33 @@ class NewChatOptions extends ConsumerWidget {
   }
 }
 
+/// The same roster and availability rules for new and still-selectable sessions.
+Future<String?> showAgentPresetSheet(
+  BuildContext context, {
+  required String title,
+  required List<AgentPresetInfo> presets,
+  required String? selected,
+  String? fallback,
+}) => showAppSheet<String>(
+  context,
+  isScrollControlled: true,
+  builder: (sheet) => _ChoiceSheet(
+    title: title,
+    rows: [
+      for (final preset in presets)
+        _Choice(
+          value: preset.id,
+          icon: presetIcon(preset.id),
+          title: agentPresetName(preset),
+          subtitle: preset.broken != null ? sheet.l10n.viewNewChatUnavailable : agentPresetDescription(preset),
+          meta: preset.id == fallback ? sheet.l10n.viewNewChatDefault : null,
+          enabled: preset.broken == null,
+        ),
+    ],
+    selected: selected,
+  ),
+);
+
 class _Choice {
   const _Choice({
     required this.value,
@@ -267,7 +293,7 @@ class _ChoiceSheet extends StatelessWidget {
 
   final String title;
   final List<_Choice> rows;
-  final String selected;
+  final String? selected;
 
   @override
   Widget build(BuildContext context) {

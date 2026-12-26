@@ -111,6 +111,10 @@ void main() {
 
   setUp(() {
     carrier = FakePluginCarrier();
+    for (final endpoint in ['schedule/create', 'schedule/deliveryLimits']) {
+      carrier.handlers[endpoint] = (_) =>
+          throw DshRemoteException('gateway/invocation-unavailable', 'legacy', {'endpoint': endpoint});
+    }
     client = DshClient.withCarrier(carrier);
     sessions = _Sessions();
   });
@@ -573,6 +577,52 @@ void main() {
   });
 
   group('create', () {
+    testWidgets('the Host creates a recurring workspace target without a model turn', (tester) async {
+      carrier.handlers['schedule/deliveryLimits'] = (_) => {'newSessionIntervalSeconds': 300};
+      carrier.handlers['schedule/create'] = (args) => _rrule;
+      carrier.handlers['schedule/catalog'] = (_) => [_rrule];
+      carrier.handlers['schedule/history'] = (_) => {'records': []};
+      await pump(tester, SchedulesPage(now: _now));
+      await tester.tap(find.byTooltip('新建'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.widgetWithText(TextField, '比如：每日站会提醒'), '日报');
+      await tester.enterText(find.byType(TextField).at(1), '写日报');
+      await reveal(tester, find.text('工作区'));
+      await tester.tap(find.text('工作区'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('blog'));
+      await tester.pumpAndSettle();
+      await reveal(tester, find.text('每次都新建对话'));
+      await tester.tap(find.byType(Switch));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('创建'));
+      await tester.pumpAndSettle();
+      final request = carrier.argsOf('schedule/create').single['request']! as Map;
+      expect(request['target'], {
+        'kind': 'new',
+        'create': {'workspaceId': 'w2'},
+      });
+      expect(request['title'], '日报');
+      expect(request['prompt'], '写日报');
+      expect(sessions.creates, 0);
+      expect(carrier.argsOf('session/prompt'), isEmpty);
+      expect(find.byType(ScheduleDetailPage), findsOneWidget);
+      expect(find.text('每次都新建对话'), findsOneWidget);
+    });
+
+    testWidgets('a refused create is never repeated through the conversation', (tester) async {
+      carrier.handlers['schedule/create'] = (_) => throw const DshRemoteException('gateway/bad-request', 'refused');
+      await pump(tester, ScheduleEditorPage(now: _now));
+      await tester.enterText(find.widgetWithText(TextField, '比如：每日站会提醒'), '日报');
+      await tester.enterText(find.byType(TextField).at(1), '写日报');
+      await tester.tap(find.text('创建'));
+      await tester.pumpAndSettle();
+      expect(carrier.argsOf('schedule/create'), hasLength(1));
+      expect(sessions.creates, 0);
+      expect(carrier.argsOf('session/prompt'), isEmpty);
+      expect(find.text('没能创建：引擎没有接受这个请求'), findsOneWidget);
+    });
+
     testWidgets('asks a new conversation to schedule_create, waits for the task, opens it', (tester) async {
       var created = false;
       carrier.handlers['schedule/catalog'] = (_) => [
@@ -623,7 +673,7 @@ void main() {
 
       await tester.tap(find.text('创建'));
       await tester.pump();
-      expect(find.text('正在对话里创建'), findsOneWidget);
+      expect(find.text('正在创建任务'), findsOneWidget);
       await tester.pump(const Duration(seconds: 5));
       await tester.pumpAndSettle();
 
@@ -700,6 +750,57 @@ void main() {
   });
 
   group('detail', () {
+    testWidgets('pause and resume use the Host revision, retaining workspace links', (tester) async {
+      var task = {
+        ..._rrule,
+        'target': {
+          'kind': 'new_once',
+          'sessionId': 'reserved',
+          'create': {'workspaceId': 'w2'},
+        },
+        'updatedAt': 'v1',
+      };
+      carrier.handlers['schedule/catalog'] = (_) => [task];
+      carrier.handlers['schedule/history'] = (_) => {'records': []};
+      carrier.handlers['schedule/edit'] = (args) {
+        final request = args['request']! as Map;
+        final active = (request['patch'] as Map)['active'] == true;
+        expect(request['expectedUpdatedAt'], active ? 'v2' : 'v1');
+        task = {...task, 'status': active ? 'active' : 'paused', 'updatedAt': active ? 'v3' : 'v2'};
+        return task;
+      };
+      await pump(tester, ScheduleDetailPage(task: _task(task), now: _now));
+      expect(find.text('blog'), findsOneWidget);
+      for (final label in ['暂停任务', '继续任务']) {
+        await reveal(tester, find.text(label));
+        await tester.tap(find.text(label));
+        await tester.pumpAndSettle();
+      }
+      expect(carrier.argsOf('schedule/edit'), hasLength(2));
+      expect(find.text('暂停任务'), findsOneWidget);
+    });
+
+    testWidgets('clearing ended schedules requires confirmation and keeps paused tasks', (tester) async {
+      var removed = false;
+      carrier.handlers['schedule/catalog'] = (_) => [
+        {..._rrule, 'title': '待继续', 'status': 'paused'},
+        if (!removed) {..._rrule, 'id': 'old', 'title': '已完成', 'status': 'ended'},
+      ];
+      carrier.handlers['schedule/deleteInactive'] = (_) {
+        removed = true;
+        return {'deleted': 1};
+      };
+      await pump(tester, SchedulesPage(now: _now));
+      await tester.tap(find.byTooltip('清除已结束的任务'));
+      await tester.pumpAndSettle();
+      expect(carrier.argsOf('schedule/deleteInactive'), isEmpty);
+      await tester.tap(find.widgetWithText(FilledButton, '删除'));
+      await tester.pumpAndSettle();
+      expect(carrier.argsOf('schedule/deleteInactive'), hasLength(1));
+      expect(find.text('待继续'), findsOneWidget);
+      expect(find.text('已完成'), findsNothing);
+    });
+
     testWidgets('立即运行 sends the instruction into its conversation', (tester) async {
       carrier.handlers['schedule/catalog'] = (_) => [_daily];
       carrier.handlers['schedule/history'] = (_) => {

@@ -96,7 +96,12 @@ abstract final class WorkspaceErrors {
   /// The folder cannot back a Workspace (missing, a file, relative).
   static const invalidPath = 'workspace/invalid-path';
 
-  /// Another Workspace already has that title.
+  static const environmentNotFound = 'workspace/environment-not-found';
+  static const invalidResources = 'workspace/environment-resources-invalid';
+  static const moveInvalid = 'workspace/move-invalid';
+  static const sessionsActive = 'workspace/sessions-active';
+
+  /// Pre-0.4 Hosts reject duplicate titles.
   static const nameConflict = 'workspace/name-conflict';
   static const notFound = 'workspace/not-found';
 
@@ -133,7 +138,31 @@ extension WorkspacesApi on DshClient {
     return path;
   }
 
-  /// `workspace/rename`: a unique, non-blank title.
+  static List<Map<String, String>> _resources(List<String> directories) => [
+    for (final path in directories) {'kind': 'dir', 'path': path},
+  ];
+
+  /// Unavailable directories, in request order. The Host checks even unsaved paths.
+  Future<List<String>> checkWorkspaceResources(List<String> directories) async {
+    final value = asMapOrEmpty(
+      await rpc.call('workspace/checkResources', {
+        'request': {'resources': _resources(directories)},
+      }),
+    );
+    return WorkspaceEnvironment.parseDirectories(value['unavailable']);
+  }
+
+  /// Replace all resources, main directory first, and keep the Host's canonical paths.
+  Future<WorkspaceEnvironment> updateWorkspaceEnvironment(String environmentId, List<String> directories) async {
+    final value = asMapOrEmpty(
+      await rpc.call('workspace/updateEnvironment', {
+        'request': {'environmentId': environmentId, 'resources': _resources(directories)},
+      }),
+    );
+    return WorkspaceEnvironment.fromJson(value['environment']);
+  }
+
+  /// `workspace/rename`: a non-blank title. DSH 0.4 allows duplicates.
   Future<Workspace> renameWorkspace(String workspaceId, String title) async {
     final value = asMapOrEmpty(
       await rpc.call('workspace/rename', {
@@ -160,6 +189,34 @@ extension WorkspacesApi on DshClient {
       }),
     );
     return asStringList(value['workspaceIds']);
+  }
+
+  /// Move an existing member in the Host's manual order, to the end when
+  /// [beforeSessionId] is omitted. This never changes Workspace membership.
+  Future<Workspace> insertSessionBefore(String workspaceId, String sessionId, {String? beforeSessionId}) async {
+    final value = asMapOrEmpty(
+      await rpc.call('workspace/insertSessionBefore', {
+        'request': {'workspaceId': workspaceId, 'sessionId': sessionId, 'beforeSessionId': ?beforeSessionId},
+      }),
+    );
+    return Workspace.fromJson(value['workspace']);
+  }
+
+  /// Archive every unarchived member at execution time, regardless of local
+  /// filters. Running work refuses the whole operation with `workspace/sessions-active`.
+  /// The first set is registry-wide. The second is in Workspace order.
+  Future<({List<String> archivedSessionIds, List<String> newlyArchivedSessionIds})> archiveAllSessions(
+    String workspaceId,
+  ) async {
+    final value = asMapOrEmpty(
+      await rpc.call('workspace/archiveAllSessions', {
+        'request': {'workspaceId': workspaceId},
+      }),
+    );
+    return (
+      archivedSessionIds: asStringList(value['archivedSessionIds']),
+      newlyArchivedSessionIds: asStringList(value['newlyArchivedSessionIds']),
+    );
   }
 
   /// `workspace/pinSession`; returns the pin set, most recently pinned first.
@@ -189,10 +246,5 @@ extension WorkspacesApi on DshClient {
 /// as an [UnknownWorkspaceUpdate]; null for anything else.
 WorkspaceBaseline? workspaceReplaceFrame(WorkspaceUpdate update) {
   if (update is! UnknownWorkspaceUpdate || update.raw['type'] != 'replace') return null;
-  final value = asMapOrEmpty(update.raw['value']);
-  return WorkspaceBaseline(
-    asListOrEmpty(value['items']).map(Workspace.fromJson).toList(growable: false),
-    asStringList(value['archivedSessionIds']),
-    asStringList(value['pinnedSessionIds']),
-  );
+  return WorkspaceBaseline.fromJson(update.raw['value']);
 }

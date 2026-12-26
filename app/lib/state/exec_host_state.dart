@@ -43,6 +43,17 @@ ExecHostProblem execHostProblem(Object error) {
     case 'execHostOption/refused':
       return ExecHostProblem.refused;
     case 'execHostOption/unavailable':
+      switch (error.details['reason']) {
+        case 'sshHostKeyUntrusted':
+          return ExecHostProblem.hostKey;
+        case 'nodeNotFound' ||
+            'nodeUnsupported' ||
+            'nodeBootstrapFailed' ||
+            'sshDependencyMissing' ||
+            'daemonIncompatible' ||
+            'bootstrapFailed':
+          return ExecHostProblem.prepare;
+      }
       break;
     default:
       return ExecHostProblem.other;

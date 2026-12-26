@@ -111,13 +111,69 @@ void main() {
     });
 
     test('protocols round-trip their wire names', () {
-      expect(ProviderApi.values.map((a) => a.wire), ['openai-completions', 'openai-responses', 'anthropic-messages']);
+      expect(ProviderApi.values.map((a) => a.wire), [
+        'openai-completions',
+        'openai-responses',
+        'anthropic-messages',
+        'google-generative-ai',
+      ]);
       expect(ProviderApi.fromWire('anthropic-messages'), ProviderApi.anthropicMessages);
       expect(ProviderApi.fromWire('bedrock'), isNull);
     });
   });
 
   group('read', () {
+    test('Gemini follows the advertised pi-ai protocols, retaining model compatibility fields', () async {
+      host.handlers['settings/describe'] = (_) => ok({
+        'namespaces': [
+          {
+            ..._piAiView(),
+            'schema': {
+              'type': 'object',
+              'dict': {
+                'providers': {
+                  'type': 'dict',
+                  'inner': {
+                    'type': 'object',
+                    'dict': {
+                      'api': {
+                        'type': 'union',
+                        'list': [
+                          {'type': 'const', 'value': 'openai-completions'},
+                          {'type': 'const', 'value': 'google-generative-ai'},
+                        ],
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        ],
+      });
+      final client = await connect();
+      expect((await client.providerSettings())!.supportsGemini, isTrue);
+      final model = ProviderModelSpec.fromJson({
+        'id': 'gemini-test',
+        'compat': {'thinkingConfig': 'level', 'requiresToolCallId': true},
+        'reasoningEfforts': {'off': null, 'minimal': 'custom', 'xhigh': 'high', 'max': 'max'},
+      })!;
+      final gemini = model.forProtocol(ProviderApi.googleGenerativeAi);
+      expect(gemini.reasoningEfforts, {'minimal': 'minimal', 'xhigh': 'xhigh'});
+      expect(gemini.extra['compat'], model.extra['compat']);
+      expect(model.forProtocol(ProviderApi.openaiResponses), same(model));
+      host.handlers['llm/discoverModels'] = (args) {
+        expect(args['request'], {'api': 'google-generative-ai', 'baseURL': 'https://gateway.example/v1beta'});
+        return ok([{'id': 'gemini-test', 'contextWindow': 1000000, 'maxTokens': 4096}]);
+      };
+      final result = await client.discoverModels(
+        api: ProviderApi.googleGenerativeAi,
+        baseUrl: 'https://gateway.example/v1beta',
+      );
+      expect(result.single.id, 'gemini-test');
+      expect(result.single.maxTokens, 4096);
+    });
+
     test('providerSettings reads profiles, layers and writability', () async {
       host.handlers['settings/describe'] = (_) => ok({
         'writable': true,
@@ -127,6 +183,7 @@ void main() {
         ],
       });
       final settings = (await (await connect()).providerSettings())!;
+      expect(settings.supportsGemini, isFalse);
       expect(settings.revision, 4);
       expect(settings.writable, isTrue);
       expect(settings.profiles.map((p) => p.route), ['custom-mygw', 'openai', 'acme']);

@@ -44,12 +44,13 @@ const offeredThinkingLevels = ['low', 'medium', 'high', 'xhigh', 'max'];
 
 /// Pops with the edited [ProviderModelSpec]; null when left without saving.
 class ProviderModelPage extends StatefulWidget {
-  const ProviderModelPage({super.key, required this.model, this.defaults = const ModelDefaults(), this.onSave});
+  const ProviderModelPage({super.key, required this.model, this.api, this.defaults = const ModelDefaults(), this.onSave});
 
   final ProviderModelSpec model;
 
   /// What the route assumes for an empty field (the placeholders).
   final ModelDefaults defaults;
+  final ProviderApi? api;
 
   /// Writes the result before the page closes (the detail page). Null: the
   /// caller (the edit form) takes it with the pop and saves it later.
@@ -62,7 +63,8 @@ class ProviderModelPage extends StatefulWidget {
 enum _F { context, maxOutput, effort }
 
 class _ProviderModelPageState extends State<ProviderModelPage> {
-  ProviderModelSpec get _model => widget.model;
+  late final ProviderModelSpec _model = widget.model.forProtocol(widget.api);
+  bool get _gemini => widget.api == ProviderApi.googleGenerativeAi;
 
   late final _name = TextEditingController(text: _model.name ?? '');
 
@@ -86,7 +88,7 @@ class _ProviderModelPageState extends State<ProviderModelPage> {
 
   /// Whether the picker also offers 不思考: yes for a model set up here; one
   /// declared elsewhere without `off` (a model that always thinks) keeps that.
-  late final bool _offersOff = !_model.thinks || _initialLevels.contains('off');
+  late final bool _offersOff = !_gemini && (!_model.thinks || _initialLevels.contains('off'));
 
   /// The `reasoningEfforts` keys to write; empty while thinking is off.
   Set<String> get _declared => _thinking ? {if (_offersOff) 'off', ..._levels} : const {};
@@ -297,6 +299,7 @@ class _ProviderModelPageState extends State<ProviderModelPage> {
                           ExpandReveal(
                             open: _thinking,
                             child: _LevelList(
+                              levels: _gemini ? ProviderApi.geminiLevels : offeredThinkingLevels,
                               selected: _levels,
                               error: _errors[_F.effort],
                               onToggle: _saving ? null : _toggleLevel,
@@ -424,7 +427,9 @@ class _CapacityField extends StatelessWidget {
 /// offer for this model, ticked (a multiple choice, unlike the quick picks
 /// above it). Names as in the picker.
 class _LevelList extends StatelessWidget {
-  const _LevelList({required this.selected, required this.error, required this.onToggle});
+  const _LevelList({required this.levels, required this.selected, required this.error, required this.onToggle});
+
+  final List<String> levels;
 
   final Set<String> selected;
   final String? error;
@@ -439,7 +444,7 @@ class _LevelList extends StatelessWidget {
         const SizedBox(height: 12),
         FormFieldLabel(context.l10n.engineModelLevels),
         const SizedBox(height: FormFieldLabel.gap),
-        for (final level in offeredThinkingLevels)
+        for (final level in levels)
           LevelRow(
             label: effortLabel(level),
             checked: selected.contains(level),

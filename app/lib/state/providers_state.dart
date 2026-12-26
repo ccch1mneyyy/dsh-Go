@@ -44,6 +44,7 @@ String protocolLabel(ProviderApi api) => switch (api) {
   ProviderApi.openaiCompletions => appL10n.stateProviderOpenAi,
   ProviderApi.anthropicMessages => appL10n.stateProviderAnthropic,
   ProviderApi.openaiResponses => 'Responses',
+  ProviderApi.googleGenerativeAi => 'Gemini API',
 };
 
 /// A custom provider (自定义渠道) as the app shows it: one `llm-pi-ai` route
@@ -147,6 +148,7 @@ enum ProviderHealth {
 class ProvidersSnapshot {
   const ProvidersSnapshot({
     required this.supported,
+    this.supportsGemini = false,
     this.writable = true,
     this.revision = 0,
     this.providers = const [],
@@ -159,6 +161,7 @@ class ProvidersSnapshot {
 
   /// The engine mounts the pi-ai adapter.
   final bool supported;
+  final bool supportsGemini;
 
   /// The engine's settings accept writes.
   final bool writable;
@@ -266,6 +269,7 @@ String normalizeBaseUrl(String raw, ProviderApi api) {
   final pattern = switch (api) {
     ProviderApi.openaiCompletions => r'/chat/completions$',
     ProviderApi.openaiResponses => r'/responses$',
+    ProviderApi.googleGenerativeAi => r'/models$',
     ProviderApi.anthropicMessages => r'/(?:v1/)?messages$',
   };
   final endpoint = RegExp(pattern, caseSensitive: false).firstMatch(uri.path)?.group(0);
@@ -486,6 +490,7 @@ final customProvidersProvider = FutureProvider.autoDispose<ProvidersSnapshot?>((
     ProvidersSnapshot(
       supported: true,
       writable: settings.writable,
+      supportsGemini: settings.supportsGemini,
       revision: settings.revision,
       providers: [
         for (final p in settings.profiles)
@@ -568,7 +573,7 @@ class ProviderActions {
       final uri = Uri.tryParse(baseUrl);
       final bare = uri != null && (uri.path.isEmpty || uri.path == '/');
       final notFound = RegExp(r'answered 404').hasMatch(error.message);
-      if (api == ProviderApi.anthropicMessages || !bare || !notFound) rethrow;
+      if (api == ProviderApi.anthropicMessages || api == ProviderApi.googleGenerativeAi || !bare || !notFound) rethrow;
       final withV1 = '$baseUrl/v1';
       try {
         return (models: await ask(withV1), baseUrl: withV1);

@@ -36,6 +36,7 @@ import '../../state/attachments.dart';
 import '../../state/balance_state.dart';
 import '../../state/chat_error_text.dart';
 import '../../state/chat_state.dart';
+import '../../state/question_timeout.dart';
 import '../../state/commands_state.dart';
 import '../../state/compose_inbox.dart';
 import '../../state/composer_insert.dart';
@@ -114,6 +115,7 @@ import 'composer.dart';
 import 'composer_toast.dart';
 import 'reply_feel.dart';
 import 'dock/chat_dock.dart';
+import 'dock/worktree.dart';
 import 'dock/dock_stack.dart';
 import 'dock/timeline_bar.dart';
 import 'empty_state.dart';
@@ -1821,6 +1823,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     _focus.requestFocus();
   }
 
+  Future<void> _showWorktree() async {
+    final scope = ref.read(modelSelectionScopeProvider);
+    bool current() => mounted && identical(scope, ref.read(modelSelectionScopeProvider));
+    final id = await _ensureSession(isCurrent: current);
+    if (!mounted || !current() || id == null || id != ref.read(currentSessionProvider)) return;
+    await showWorktreeSheet(context, id);
+  }
+
   Future<void> _showModelSheet() {
     final sessionId = ref.read(currentSessionProvider);
     if (sessionId != null && !ref.read(sessionModelSelectableProvider(sessionId))) return Future.value();
@@ -1979,6 +1989,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                 syncing: s.syncing,
                 resyncing: s.resyncing,
                 controlReady: s.controlReady,
+                idleQueue: !s.running && s.controlReady
+                    ? s.pending.where((p) => p.inboxId != null && p.sourceKind == 'user').firstOrNull
+                    : null,
                 connection: s.connection,
                 approval: s.openApproval,
                 question: s.questions.firstOrNull,
@@ -2182,6 +2195,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     // stay messages even while a question is waiting.
     final answerInComposer =
         (chat?.singleQuestion ?? false) && approval == null && _drafts.isEmpty && quote == null && generate == null;
+    final queued = chat?.idleQueue;
+    final resumeQueue = queued != null &&
+        connected &&
+        question == null &&
+        approval == null &&
+        quote == null &&
+        generate == null &&
+        ref.watch(queueResumeAvailableProvider((conn.client, conn.client.mux.generation))).value == true;
     final modelDefaultWarning = sessionId != null && chat?.error == null && (chat?.defaultModelSaveFailed ?? false);
     final error = sessionId == null
         ? _localError?.text
@@ -2262,6 +2283,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                                       : null,
                                   onSuggestion: _onSuggestion,
                                   options: NewChatOptions(
+                                    onWorktree: sessionId == null && connected ? _showWorktree : null,
                                     folderLabel: !hasFolders
                                         ? null
                                         : newFolder == null
@@ -2530,6 +2552,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                         cards: [
                           ...nativeDockSlots(sessionId: sessionId, backend: 'dsh', visible: !readOnly),
                           if (sessionId != null) ...[
+                            if (!readOnly && !isChild) WorktreeDockSlot(sessionId: sessionId),
                             TimelineDockSlot(sessionId: sessionId),
                             TodoDockSlot(sessionId: sessionId),
                             GoalDockSlot(sessionId: sessionId),
@@ -2659,6 +2682,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                               ? l10n.mediaHintVideo
                               : l10n.mediaHintImage,
                           onSend: _send,
+                          onResumeQueue: resumeQueue ? () => _sendNow(queued) : null,
+                          onAnswerInteraction: answerInComposer && question?.timeoutId != null
+                              ? () => ref.read(questionTimeoutProvider(question!).notifier).hold()
+                              : null,
                           onSendOptions: chat?.controlReady ?? true ? _sendOptions : null,
                           voice: _voice,
                           onKeyEvent: _composerKey,

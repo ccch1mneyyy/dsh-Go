@@ -5,11 +5,13 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:dsh_app/state/sessions_state.dart';
 import 'package:dsh_app/state/workspace_state.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../shell/golden_harness.dart' show FakeSessions;
 import 'support/memory_workspace.dart';
 
 class _Carrier extends DshCarrier {
@@ -354,12 +356,42 @@ void main() {
       expect(modifiedFromVersion('1:2:3:5:5'), isNull);
     });
 
+    test('a remote workspace uses the full projection instead of its session-list stand-in', () async {
+      final carrier = _Carrier();
+      carrier.answers['session/projections'] = {
+        'values': {
+          'workingDirectory': '/local/stand-in',
+          'workingDirectoryHost': {'id': 'ssh:box', 'cwd': '/srv/project'},
+        },
+      };
+      final client = DshClient.withCarrier(carrier);
+      addTearDown(client.close);
+      final container = ProviderContainer(
+        overrides: [
+          workspaceSourceProvider('s1').overrideWithValue(ClientWorkspaceSource(client, 's1')),
+          sessionsProvider.overrideWith(
+            () => FakeSessions([
+              SessionSummary.fromJson({'sessionId': 's1', 'cwd': '/local/stand-in'}),
+            ]),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+      await container.read(sessionsProvider.future);
+      final source = container.listen(workspaceRootProvider('s1'), (_, _) {});
+      expect(source.read(), isNull);
+      await Future<void>.delayed(Duration.zero);
+      expect(source.read(), '/srv/project');
+    });
+
     test('paths', () {
       expect(workspaceHostPath(null, ''), '');
       expect(workspaceHostPath(null, 'a/b'), 'a/b');
       expect(workspaceHostPath('/w', ''), '/w');
       expect(workspaceHostPath('/w', 'a'), '/w/a');
       expect(workspaceHostPath('/', 'a'), '/a');
+      expect(workspaceHostPath(r'C:\work', 'src/lib'), r'C:\work\src\lib');
+      expect(workspaceHostPath(r'\\server\share', 'src/lib'), r'\\server\share\src\lib');
       expect(workspaceChild('', 'a'), 'a');
       expect(workspaceChild('a', 'b'), 'a/b');
       expect(workspaceParent('a/b/c'), 'a/b');

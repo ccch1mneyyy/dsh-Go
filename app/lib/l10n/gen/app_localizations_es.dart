@@ -4420,6 +4420,28 @@ class L10nEs extends L10n {
       'No se pudo confirmar el resultado. Verifícalo primero y nunca reintentes automáticamente un comando ya enviado.';
 
   @override
+  String get auxiliaryModels => 'Modelos auxiliares';
+
+  @override
+  String get auxiliaryAutomatic => 'Automático';
+
+  @override
+  String get auxiliaryPrimary => 'Usar modelo del chat';
+
+  @override
+  String get auxiliaryShared => 'Usar modelo auxiliar predeterminado';
+
+  @override
+  String get auxiliaryHistory => 'Otro proveedor podría recibir el historial del chat.';
+
+  @override
+  String get auxiliaryAccess => 'Este modelo puede aprobar llamadas a herramientas con acceso total.';
+
+  @override
+  String get auxiliarySessionLog =>
+      'Otro proveedor podría recibir solicitudes de títulos. Si está activada la carga de registros, DeepSeek también podría recibir eventos de sesión y detalles del entorno.';
+
+  @override
   String get androidBackgroundProtectionTitle => 'Protección en segundo plano mejorada';
 
   @override
@@ -8175,6 +8197,17 @@ class L10nEs extends L10n {
   String chatHtmlFixMessage(String title, String errors) {
     return 'La página «$title» tuvo errores:\n$errors\nCorrígelos y devuelve el HTML completo de nuevo.';
   }
+
+  @override
+  String get chatResumeQueue => 'Reanudar cola';
+
+  @override
+  String chatQuestionRejectCountdown(int seconds) {
+    return 'Rechazo automático en $seconds s';
+  }
+
+  @override
+  String get chatQuestionHoldTimeout => 'Detener cuenta atrás';
 
   @override
   String get commonCancel => 'Cancelar';
@@ -19189,7 +19222,7 @@ class L10nEs extends L10n {
   String get mcpAddTitle => 'Añadir servidor MCP';
 
   @override
-  String get mcpImport => 'Importar desde Codex / Claude Code';
+  String get mcpImport => 'Importar desde otras aplicaciones';
 
   @override
   String get mcpOff => 'Desactivado';
@@ -19369,6 +19402,9 @@ class L10nEs extends L10n {
   String mcpImportUnreadable(String path) {
     return 'No se pudo leer este archivo: $path';
   }
+
+  @override
+  String get mcpImportHeld => 'Ya se han añadido todos los servidores MCP de este archivo';
 
   @override
   String get mcpImportEmpty => 'No contiene servidores MCP';
@@ -28493,6 +28529,30 @@ class L10nEs extends L10n {
   @override
   String get phoneRuntimeUpgradeRunning =>
       'El motor anterior o procesos en segundo plano aún se están deteniendo, así que la actualización no ha empezado. Detén el motor local, espera a que termine de limpiarse y reintenta; no hace falta restablecer.';
+
+  @override
+  String get scheduleEachNew => 'Nuevo chat en cada ejecución';
+
+  @override
+  String scheduleSpacing(int seconds) {
+    return 'Al menos $seconds segundos entre chats nuevos';
+  }
+
+  @override
+  String get schedulePause => 'Pausar tarea';
+
+  @override
+  String get scheduleResume => 'Reanudar tarea';
+
+  @override
+  String get scheduleClearEnded => 'Borrar tareas finalizadas';
+
+  @override
+  String get scheduleClearEndedHint =>
+      '¿Eliminar para siempre todas las tareas finalizadas y su historial en este host? Se conservarán las tareas en pausa.';
+
+  @override
+  String get scheduleCreating => 'Creando tarea';
 
   @override
   String get schemaDocumentationTitle => 'Descripción de campos';
@@ -42089,6 +42149,34 @@ class L10nEs extends L10n {
   String get workshopPublishLetGoUnsupported => 'Esta versión no permite descartar el registro aquí.';
 
   @override
+  String get workspaceDirectories => 'Carpetas del espacio de trabajo';
+
+  @override
+  String get workspaceDirectoriesHint =>
+      'La carpeta principal es el directorio de trabajo predeterminado. Los chats que usan este entorno aplicarán los cambios en el siguiente turno. Quitar una carpeta conserva sus archivos.';
+
+  @override
+  String get workspaceMainDirectory => 'Carpeta principal';
+
+  @override
+  String get workspaceMakeMain => 'Establecer como principal';
+
+  @override
+  String get workspaceAddDirectory => 'Añadir carpeta';
+
+  @override
+  String get workspaceDirectoriesInvalid => 'Comprueba que cada carpeta esté disponible y aparezca solo una vez.';
+
+  @override
+  String get workspaceDirectoriesChanged => 'La lista cambió en otro lugar. Vuelve a abrirla para continuar.';
+
+  @override
+  String get workspaceExecHosts => 'Equipos de ejecución remota';
+
+  @override
+  String get workspaceExecHostHint => 'Usar este equipo para ejecutar comandos y acceder a archivos en nuevos chats';
+
+  @override
   String get workspaceRecoveryTitle => 'Recuperación del índice del espacio';
 
   @override
@@ -42137,4 +42225,61 @@ class L10nEs extends L10n {
   @override
   String get workspaceRecoveryFailed =>
       'La operación no finalizó. Revisa el estado del motor y los registros; esta página muestra el modo activo.';
+
+  @override
+  String get worktreeBase => 'Rama base';
+
+  @override
+  String get worktreeName => 'Nombre de rama nueva (vacío para generar)';
+
+  @override
+  String get worktreeUse => 'Iniciar en un árbol de trabajo';
+
+  @override
+  String get worktreeCancel => 'Cancelar la solicitud y ejecutar en el proyecto original';
+
+  @override
+  String get worktreeLeave => 'Continuar en el proyecto original';
+
+  @override
+  String get worktreeRestore => 'Restaurar árbol de trabajo';
+
+  @override
+  String get worktreeStop => 'Detener creación';
+
+  @override
+  String get worktreeMissing => 'Falta el árbol de trabajo';
+
+  @override
+  String get worktreeCreating => 'Preparando árbol de trabajo';
+
+  @override
+  String get worktreePending => 'Usar un árbol de trabajo en el siguiente turno';
+
+  @override
+  String get worktreeWaiting => 'Un mensaje espera al árbol de trabajo';
+
+  @override
+  String get worktreeUnavailable => 'No hay un árbol de trabajo de Git disponible aquí';
+
+  @override
+  String get worktreeFailed => 'Falló la operación del árbol de trabajo';
+
+  @override
+  String get worktreeFetched => 'Usar la rama ya descargada';
+
+  @override
+  String get worktreeBlocked => 'Los permisos no permiten crear un árbol de trabajo aquí';
+
+  @override
+  String get worktreeCleanupFailed => 'Chat archivado, pero falló la limpieza del árbol de trabajo';
+
+  @override
+  String get worktreeNameTaken => 'El nombre de rama ya existe';
+
+  @override
+  String get worktreeInvalidName => 'Nombre de rama no válido';
+
+  @override
+  String get worktreeSearch => 'Buscar ramas';
 }

@@ -124,6 +124,24 @@ void main() {
     expect(host.calls.where((call) => call.$1 == 'models/catalog').length, greaterThan(readsBefore));
   });
 
+  for (final event in ['llm/models-updated', 'auxiliary-model/changed', 'credentials/record-updated']) {
+    test('$event refreshes the model picker without reconnecting', () async {
+      final host = FakeSettingsHost(describe: defaultsDescribe());
+      final container = await start(host);
+      final sub = container.listen(currentModelCatalogProvider, (_, _) {});
+      addTearDown(sub.close);
+      await container.read(activeConnectionProvider).value!.client.mux.ready();
+      await container.read(modelCatalogProvider.future);
+      host.modelCatalog = {
+        ...sampleCatalog,
+        'default': {'provider': 'custom-mygw', 'model': 'fixture'},
+      };
+      host.emit(event, event == 'auxiliary-model/changed' ? [] : ['custom-mygw']);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect((await container.read(modelCatalogProvider.future))!.defaultSelection?.model, 'fixture');
+    });
+  }
+
   test('an editor from the prior mux cannot write after same-client reconnect', () async {
     final host = FakeSettingsHost(describe: defaultsDescribe());
     final client = DshClient.withCarrier(host);

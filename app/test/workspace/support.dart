@@ -51,6 +51,8 @@ class FakeWorkspaceHost extends DshCarrier {
 
   final Set<String> folders = {'/'};
   final List<Map<String, Object?>> workspaces = [];
+  final List<Map<String, Object?>> environments = [];
+  final List<Map<String, Object?>> execHosts = [];
   List<String> pinned = [];
   List<String> archived = [];
   final List<Map<String, Object?>> sessions = [];
@@ -109,6 +111,7 @@ class FakeWorkspaceHost extends DshCarrier {
 
   Map<String, Object?> get _baseline => {
     'items': workspaces,
+    'environments': environments,
     'archivedSessionIds': archived,
     'pinnedSessionIds': pinned,
   };
@@ -170,6 +173,27 @@ class FakeWorkspaceHost extends DshCarrier {
           push({'type': 'upsert', 'workspace': w});
         }
         return RpcOk({'sessionId': id});
+      case 'workspace/updateEnvironment':
+        final changed = {...request, 'updatedAt': _now()};
+        final w = workspaces.singleWhere((w) => w['defaultEnvironmentId'] == request['environmentId']);
+        w['path'] = ((request['resources'] as List).first as Map)['path'];
+        push({'type': 'environment', 'environment': changed});
+        push({'type': 'upsert', 'workspace': w});
+        return RpcOk({'environment': changed});
+      case 'execHostOption/listDirectories':
+        return const RpcOk({
+          'path': '/remote/project',
+          'root': '/',
+          'home': '/remote/project',
+          'crumbs': [
+            {'name': 'project', 'path': '/remote/project'},
+          ],
+          'directories': [],
+          'truncated': false,
+        });
+      case 'execHostOption/createWorkspace':
+        _addFolder('/stand-in/project');
+        return const RpcOk({'path': '/stand-in/project'});
       case 'workspace/create':
         final path = request['path'] as String;
         final existing = workspaces.where((w) => w['path'] == path).firstOrNull;
@@ -286,6 +310,11 @@ class _Link implements DshMuxLink {
           },
         }),
       );
+    } else if (endpoint == 'execHostOption/watchHosts') {
+      scheduleMicrotask(() => _onFrame?.call({'type': 'item', 'streamId': streamId, 'value': host.execHosts}));
+    } else if (endpoint == 'execHostOption/connect') {
+      host.calls.add((endpoint, (payload['args'] as Map).cast<String, Object?>()));
+      scheduleMicrotask(() => _onFrame?.call({'type': 'end', 'streamId': streamId}));
     } else if (endpoint == 'workspace/follow') {
       _follows.add(streamId);
       scheduleMicrotask(

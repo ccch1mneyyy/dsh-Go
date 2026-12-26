@@ -53,6 +53,9 @@ class SessionPanels {
     this.planPending = false,
     this.todos,
     this.conversationContinuation,
+    this.teamEnabled,
+    this.agentPreset,
+    this.agentPresetSelectable = false,
     this.timeline,
   });
 
@@ -61,12 +64,21 @@ class SessionPanels {
   factory SessionPanels.fromProjections(Map<String, Object?> values) {
     final plan = values['plan'];
     final todos = values['todos'];
+    final projections = SessionProjections(-1, values);
     return SessionPanels(
+      agentPreset: projections.agentPreset,
+      // The summary's blank flag clears when the prompt is accepted, before
+      // the first turn/start changes these two projections together.
+      agentPresetSelectable: values['agentPresetSelectable'] == true && projections.blank == false,
+      teamEnabled: switch (values['agentTeam']) {
+        {'enabled': final bool enabled} => enabled,
+        _ => null,
+      },
       goal: SessionGoal.fromJson(values['goal']),
       planActive: plan is Map && plan['active'] == true,
       planPending: plan is Map && plan['pending'] == true,
       todos: todos is List ? todos.map(TodoItem.fromJson).toList(growable: false) : null,
-      conversationContinuation: SessionProjections(-1, values).conversationContinuation,
+      conversationContinuation: projections.conversationContinuation,
       timeline: TimelineView.fromJson(values['timeline']),
     );
   }
@@ -80,6 +92,9 @@ class SessionPanels {
 
   /// Failed turn/end that the Host currently permits an empty prompt to retry.
   final int? conversationContinuation;
+  final bool? teamEnabled;
+  final String? agentPreset;
+  final bool agentPresetSelectable;
 
   /// DSH 0.3's Timeline view; null when the plugin is off or the host is older.
   final TimelineView? timeline;
@@ -96,32 +111,62 @@ class SessionPanelsController extends Notifier<SessionPanels> {
   /// Seq each key was last set at: an older seed or frame never overwrites it.
   final Map<String, int> _keySeq = {};
 
+  bool _selectingPreset = false;
+
+  Future<void> selectPreset(DshClient client, String id) async {
+    if (_selectingPreset || !state.agentPresetSelectable || state.agentPreset == id) return;
+    if (!identical(ref.read(activeConnectionProvider).value?.client, client)) return;
+    final owner = ref;
+    _selectingPreset = true;
+    try {
+      await client.selectAgentPreset(sessionId, id);
+      // The authoritative id (including changes made elsewhere) comes from session/control.
+    } finally {
+      if (owner.mounted) _selectingPreset = false;
+    }
+  }
+
   int _seedTicket = 0;
   bool _hasControlCut = false;
 
-  static const _keys = {'goal', 'plan', 'todos', 'conversationContinuation', 'timeline'};
+  static const _actions = {'conversationContinuation', 'agentPresetSelectable'};
+  static const _keys = {
+    'goal',
+    'plan',
+    'todos',
+    'timeline',
+    'agentTeam',
+    'agentPreset',
+    'sessionListMetadata',
+    ..._actions,
+  };
 
   @override
   SessionPanels build() {
     final conn = ref.watch(activeConnectionProvider).value;
     _values = const {};
     _keySeq.clear();
+    _selectingPreset = false;
     _hasControlCut = false;
     if (conn == null) return SessionPanels.empty;
     final hub = ref.watch(sessionControlHubProvider(conn.client));
     final owner = ref;
-    final cancel = hub.subscribe(sessionId, (update) => _onControl(update, hub), onReset: () {
-      if (!owner.mounted) return;
-      _values = {..._values}..remove('conversationContinuation');
-      final resetScope = hub.resetScope;
-      // Reconciliation can run inside build. Retire the private action value
-      // now, then publish current values only if this cut still owns the reset.
-      scheduleMicrotask(() {
-        if (owner.mounted && identical(resetScope, hub.resetScope)) {
-          state = SessionPanels.fromProjections(_values);
-        }
-      });
-    });
+    final cancel = hub.subscribe(
+      sessionId,
+      (update) => _onControl(update, hub),
+      onReset: () {
+        if (!owner.mounted) return;
+        _values = {..._values}..removeWhere((key, _) => _actions.contains(key));
+        final resetScope = hub.resetScope;
+        // Reconciliation can run inside build. Retire the private action value
+        // now, then publish current values only if this cut still owns the reset.
+        scheduleMicrotask(() {
+          if (owner.mounted && identical(resetScope, hub.resetScope)) {
+            state = SessionPanels.fromProjections(_values);
+          }
+        });
+      },
+    );
     ref.onDispose(cancel);
     if (!hub.hasResidentBaseline(sessionId)) unawaited(_seed(hub));
     return SessionPanels.empty;
@@ -143,8 +188,10 @@ class SessionPanelsController extends Notifier<SessionPanels> {
           projections == null) {
         return;
       }
-      _merge(projections, acceptContinuation: identical(resetScope, hub.resetScope) &&
-        client.mux.state == DshConnectionState.connected);
+      _merge(
+        projections,
+        acceptActions: identical(resetScope, hub.resetScope) && client.mux.state == DshConnectionState.connected,
+      );
     } catch (_) {
       // Quiet: the control stream fills it in.
     }
@@ -158,17 +205,17 @@ class SessionPanelsController extends Notifier<SessionPanels> {
         _hasControlCut = true;
         final mine = projections[sessionId];
         if (mine != null) {
-          _replace(mine, acceptContinuation: hub.client.mux.state == DshConnectionState.connected);
+          _replace(mine, acceptActions: hub.client.mux.state == DshConnectionState.connected);
         } else {
           // A baseline lists resident sessions. Keep a cold session's cache
           // while querying its current projections under the new cut.
           _keySeq.clear();
-          _clearContinuation();
+          _clearActions();
           unawaited(_seed(hub));
         }
       case SessionControlProjection(:final sessionId, :final key, :final value, :final seq)
           when sessionId == this.sessionId && _keys.contains(key):
-        if (key == 'conversationContinuation' && hub.client.mux.state != DshConnectionState.connected) return;
+        if (_actions.contains(key) && hub.client.mux.state != DshConnectionState.connected) return;
         if (seq <= (_keySeq[key] ?? -1)) return;
         _keySeq[key] = seq;
         _values = {..._values, key: value};
@@ -178,29 +225,29 @@ class SessionPanelsController extends Notifier<SessionPanels> {
     }
   }
 
-  void _clearContinuation() {
-    if (!_values.containsKey('conversationContinuation')) return;
-    _values = {..._values}..remove('conversationContinuation');
+  void _clearActions() {
+    if (!_actions.any(_values.containsKey)) return;
+    _values = {..._values}..removeWhere((key, _) => _actions.contains(key));
     state = SessionPanels.fromProjections(_values);
   }
 
-  void _replace(SessionProjections projections, {required bool acceptContinuation}) {
+  void _replace(SessionProjections projections, {required bool acceptActions}) {
     for (final key in _keys) {
       _keySeq[key] = projections.asOfSeq;
     }
     _values = {
       for (final key in _keys)
-        if (projections.values.containsKey(key) && (key != 'conversationContinuation' || acceptContinuation))
+        if (projections.values.containsKey(key) && (!_actions.contains(key) || acceptActions))
           key: projections.values[key],
     };
     state = SessionPanels.fromProjections(_values);
   }
 
   /// A seed: only keys no newer frame has set yet.
-  void _merge(SessionProjections projections, {required bool acceptContinuation}) {
+  void _merge(SessionProjections projections, {required bool acceptActions}) {
     final values = {..._values};
     for (final key in _keys) {
-      if (key == 'conversationContinuation' && !acceptContinuation) continue;
+      if (_actions.contains(key) && !acceptActions) continue;
       final seen = _keySeq[key];
       if (seen != null && projections.asOfSeq <= seen) continue;
       _keySeq[key] = projections.asOfSeq;

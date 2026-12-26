@@ -4,8 +4,10 @@
 
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../l10n/l10n.dart';
+import '../../../state/question_timeout.dart';
 import '../../common/expand_reveal.dart';
 import '../../common/pressable.dart';
 import '../../theme/app_icons.dart';
@@ -171,11 +173,25 @@ class _QuestionCardState extends State<QuestionCard> {
             : Text(l10n.chatSubmit, key: const ValueKey('submit')),
       ),
     );
-    return ChatCard(
+    final timed = widget.request.timeoutId != null;
+    final card = ChatCard(
       icon: AppIcons.question,
       title: questions.length > 1 ? l10n.chatQuestionsTitle(questions.length) : l10n.chatOneQuestion,
       tone: ChatCardTone.ask,
       children: [
+        if (timed)
+          Consumer(
+            builder: (context, ref, _) {
+              final timer = questionTimeoutProvider(widget.request);
+              final seconds = ref.watch(timer);
+              if (seconds == null) return const SizedBox.shrink();
+              return TextButton.icon(
+                onPressed: () => ref.read(timer.notifier).hold(),
+                icon: const Icon(Icons.timer_outlined, size: 18),
+                label: Text('${l10n.chatQuestionRejectCountdown(seconds)} · ${l10n.chatQuestionHoldTimeout}'),
+              );
+            },
+          ),
         Padding(
           padding: const EdgeInsets.fromLTRB(ChatCard.inset, 4, ChatCard.inset, ChatCard.inset),
           child: Column(
@@ -234,6 +250,20 @@ class _QuestionCardState extends State<QuestionCard> {
           ),
         ),
       ],
+    );
+    if (!timed) return card;
+    return Consumer(
+      child: card,
+      builder: (context, ref, child) {
+        void hold() => ref.read(questionTimeoutProvider(widget.request).notifier).hold();
+        return Focus(
+          canRequestFocus: false,
+          onFocusChange: (focused) {
+            if (focused) hold();
+          },
+          child: Listener(onPointerDown: (_) => hold(), child: child),
+        );
+      },
     );
   }
 }

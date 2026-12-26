@@ -26,6 +26,7 @@ String _protocolShort(ProviderApi? api) => switch (api) {
   ProviderApi.openaiCompletions => 'OpenAI',
   ProviderApi.anthropicMessages => 'Anthropic',
   ProviderApi.openaiResponses => 'Responses',
+  ProviderApi.googleGenerativeAi => 'Gemini',
   null => '—',
 };
 
@@ -68,6 +69,7 @@ class _ProviderDetailPageState extends ConsumerState<ProviderDetailPage> {
   void _editModel(CustomProvider provider, ProviderModelSpec model) => _push(
     ProviderModelPage(
       model: model,
+      api: provider.api,
       defaults: provider.defaults,
       onSave: (edited) => ref.read(providerActionsProvider).saveModel(provider, edited),
     ),

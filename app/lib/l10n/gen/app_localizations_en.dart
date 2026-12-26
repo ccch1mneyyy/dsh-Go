@@ -4357,6 +4357,28 @@ class L10nEn extends L10n {
       'The outcome could not be confirmed. Verify it first; never automatically retry a dispatched command.';
 
   @override
+  String get auxiliaryModels => 'Auxiliary models';
+
+  @override
+  String get auxiliaryAutomatic => 'Automatic';
+
+  @override
+  String get auxiliaryPrimary => 'Use conversation model';
+
+  @override
+  String get auxiliaryShared => 'Use default auxiliary model';
+
+  @override
+  String get auxiliaryHistory => 'Another provider may receive conversation history.';
+
+  @override
+  String get auxiliaryAccess => 'This model can approve tool calls with full access.';
+
+  @override
+  String get auxiliarySessionLog =>
+      'Another provider may receive title requests. If session log uploads are enabled, DeepSeek may also receive session events and environment details.';
+
+  @override
   String get androidBackgroundProtectionTitle => 'Enhanced background protection';
 
   @override
@@ -8073,6 +8095,17 @@ class L10nEn extends L10n {
   String chatHtmlFixMessage(String title, String errors) {
     return 'The page “$title” hit errors:\n$errors\nPlease fix them and give the complete HTML again.';
   }
+
+  @override
+  String get chatResumeQueue => 'Resume queue';
+
+  @override
+  String chatQuestionRejectCountdown(int seconds) {
+    return 'Automatic rejection in ${seconds}s';
+  }
+
+  @override
+  String get chatQuestionHoldTimeout => 'Stop countdown';
 
   @override
   String get commonCancel => 'Cancel';
@@ -18969,7 +19002,7 @@ class L10nEn extends L10n {
   String get mcpAddTitle => 'Add MCP server';
 
   @override
-  String get mcpImport => 'Import from Codex / Claude Code';
+  String get mcpImport => 'Import from other apps';
 
   @override
   String get mcpOff => 'Off';
@@ -19148,6 +19181,9 @@ class L10nEn extends L10n {
   String mcpImportUnreadable(String path) {
     return 'Couldn’t read $path';
   }
+
+  @override
+  String get mcpImportHeld => 'All MCP servers in this file have already been added';
 
   @override
   String get mcpImportEmpty => 'It holds no MCP servers';
@@ -28142,6 +28178,30 @@ class L10nEn extends L10n {
   @override
   String get phoneRuntimeUpgradeRunning =>
       'Engine or leftover processes are still stopping, so the update hasn’t started. Stop the local engine, wait for cleanup, and retry—no need to reset.';
+
+  @override
+  String get scheduleEachNew => 'New chat on every run';
+
+  @override
+  String scheduleSpacing(int seconds) {
+    return 'At least $seconds seconds between new chats';
+  }
+
+  @override
+  String get schedulePause => 'Pause task';
+
+  @override
+  String get scheduleResume => 'Resume task';
+
+  @override
+  String get scheduleClearEnded => 'Clear ended tasks';
+
+  @override
+  String get scheduleClearEndedHint =>
+      'Permanently delete all ended tasks and their history on this host? Paused tasks will be kept.';
+
+  @override
+  String get scheduleCreating => 'Creating task';
 
   @override
   String get schemaDocumentationTitle => 'Field descriptions';
@@ -41410,6 +41470,34 @@ class L10nEn extends L10n {
   String get workshopPublishLetGoUnsupported => 'This version can\'t let go of the record here.';
 
   @override
+  String get workspaceDirectories => 'Workspace folders';
+
+  @override
+  String get workspaceDirectoriesHint =>
+      'The main folder is the default working directory. Chats using this environment pick up changes on their next turn. Removing a folder keeps its files.';
+
+  @override
+  String get workspaceMainDirectory => 'Main folder';
+
+  @override
+  String get workspaceMakeMain => 'Make main folder';
+
+  @override
+  String get workspaceAddDirectory => 'Add folder';
+
+  @override
+  String get workspaceDirectoriesInvalid => 'Check that each folder is available and listed only once.';
+
+  @override
+  String get workspaceDirectoriesChanged => 'The folder list changed elsewhere. Reopen it to continue.';
+
+  @override
+  String get workspaceExecHosts => 'Remote execution hosts';
+
+  @override
+  String get workspaceExecHostHint => 'Run commands and access files on this host in new chats';
+
+  @override
   String get workspaceRecoveryTitle => 'Workspace index recovery';
 
   @override
@@ -41457,4 +41545,61 @@ class L10nEn extends L10n {
   @override
   String get workspaceRecoveryFailed =>
       'Operation didn’t finish. Check engine status and logs; this page reflects the active mode.';
+
+  @override
+  String get worktreeBase => 'Base branch';
+
+  @override
+  String get worktreeName => 'New branch name (blank for automatic)';
+
+  @override
+  String get worktreeUse => 'Start in a worktree';
+
+  @override
+  String get worktreeCancel => 'Cancel the request and run in the original project';
+
+  @override
+  String get worktreeLeave => 'Continue in the original project';
+
+  @override
+  String get worktreeRestore => 'Restore worktree';
+
+  @override
+  String get worktreeStop => 'Stop creation';
+
+  @override
+  String get worktreeMissing => 'Worktree missing';
+
+  @override
+  String get worktreeCreating => 'Preparing worktree';
+
+  @override
+  String get worktreePending => 'Use a worktree on the next turn';
+
+  @override
+  String get worktreeWaiting => 'A message is waiting for the worktree';
+
+  @override
+  String get worktreeUnavailable => 'No Git worktree available in this directory';
+
+  @override
+  String get worktreeFailed => 'Worktree action failed';
+
+  @override
+  String get worktreeFetched => 'Use fetched branch';
+
+  @override
+  String get worktreeBlocked => 'Current permissions prevent worktree creation here';
+
+  @override
+  String get worktreeCleanupFailed => 'Chat archived, but worktree cleanup failed';
+
+  @override
+  String get worktreeNameTaken => 'Branch name already exists';
+
+  @override
+  String get worktreeInvalidName => 'Invalid branch name';
+
+  @override
+  String get worktreeSearch => 'Search branches';
 }

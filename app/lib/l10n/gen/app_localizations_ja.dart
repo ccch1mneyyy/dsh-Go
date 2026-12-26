@@ -4217,6 +4217,27 @@ class L10nJa extends L10n {
   String get androidShellErrorUnknown => '操作結果を確認できませんでした。先に結果を確認し、送信済みコマンドを自動で再試行しないでください。';
 
   @override
+  String get auxiliaryModels => '補助モデル';
+
+  @override
+  String get auxiliaryAutomatic => '自動';
+
+  @override
+  String get auxiliaryPrimary => '会話のモデルを使用';
+
+  @override
+  String get auxiliaryShared => '既定の補助モデルを使用';
+
+  @override
+  String get auxiliaryHistory => '会話履歴が別のプロバイダーに送信される場合があります。';
+
+  @override
+  String get auxiliaryAccess => 'このモデルはフルアクセスのツール呼び出しを承認できます。';
+
+  @override
+  String get auxiliarySessionLog => 'タイトル生成の依頼が別のプロバイダーに送られる場合があります。ログ送信が有効だと、セッションイベントや環境情報が DeepSeek にも送られる場合があります。';
+
+  @override
   String get androidBackgroundProtectionTitle => 'バックグラウンド保護の強化';
 
   @override
@@ -7703,6 +7724,17 @@ class L10nJa extends L10n {
   String chatHtmlFixMessage(String title, String errors) {
     return 'ウェブページ「$title」の実行中にエラーが発生しました：\n$errors\n修正した完全なHTMLをもう一度出力してください。';
   }
+
+  @override
+  String get chatResumeQueue => 'キューを再開';
+
+  @override
+  String chatQuestionRejectCountdown(int seconds) {
+    return 'あと$seconds秒で自動的に拒否';
+  }
+
+  @override
+  String get chatQuestionHoldTimeout => 'カウントダウンを停止';
 
   @override
   String get commonCancel => 'キャンセル';
@@ -18178,7 +18210,7 @@ class L10nJa extends L10n {
   String get mcpAddTitle => 'MCP サーバーを追加';
 
   @override
-  String get mcpImport => 'Codex / Claude Code からインポート';
+  String get mcpImport => '他のアプリからインポート';
 
   @override
   String get mcpOff => 'オフ';
@@ -18355,6 +18387,9 @@ class L10nJa extends L10n {
   String mcpImportUnreadable(String path) {
     return 'ファイルを読み込めませんでした：$path';
   }
+
+  @override
+  String get mcpImportHeld => 'このファイルの MCP サーバーはすべて追加済みです';
 
   @override
   String get mcpImportEmpty => 'MCP サーバーが含まれていません';
@@ -26950,6 +26985,29 @@ class L10nJa extends L10n {
   @override
   String get phoneRuntimeUpgradeRunning =>
       '旧エンジンまたはバックグラウンドプロセスがまだ完全に停止していないため、更新を開始できません。先にローカルエンジンを停止し、終了処理が完了してから再試行してください。環境のリセットは不要です。';
+
+  @override
+  String get scheduleEachNew => '実行ごとに新しいチャットを作成';
+
+  @override
+  String scheduleSpacing(int seconds) {
+    return '新しいチャットの作成間隔は最低 $seconds 秒です';
+  }
+
+  @override
+  String get schedulePause => 'タスクを一時停止';
+
+  @override
+  String get scheduleResume => 'タスクを再開';
+
+  @override
+  String get scheduleClearEnded => '終了したタスクを削除';
+
+  @override
+  String get scheduleClearEndedHint => 'このホストの終了したタスクと実行履歴をすべて完全に削除しますか？一時停止したタスクは残ります。';
+
+  @override
+  String get scheduleCreating => 'タスクを作成中';
 
   @override
   String get schemaDocumentationTitle => 'フィールド説明';
@@ -39622,6 +39680,33 @@ class L10nJa extends L10n {
   String get workshopPublishLetGoUnsupported => 'このバージョンではここから記録を手放せません。';
 
   @override
+  String get workspaceDirectories => 'ワークスペースのフォルダー';
+
+  @override
+  String get workspaceDirectoriesHint => 'メインフォルダーが既定の作業ディレクトリです。この環境を使用するチャットには次のターンから変更が反映されます。フォルダーを外してもファイルは残ります。';
+
+  @override
+  String get workspaceMainDirectory => 'メインフォルダー';
+
+  @override
+  String get workspaceMakeMain => 'メインフォルダーに設定';
+
+  @override
+  String get workspaceAddDirectory => 'フォルダーを追加';
+
+  @override
+  String get workspaceDirectoriesInvalid => '各フォルダーが利用でき、重複していないことを確認してください。';
+
+  @override
+  String get workspaceDirectoriesChanged => '別の場所でフォルダー一覧が変更されました。開き直してください。';
+
+  @override
+  String get workspaceExecHosts => 'リモート実行ホスト';
+
+  @override
+  String get workspaceExecHostHint => '新しいチャットでこのホスト上のコマンドを実行し、ファイルを読み書きします';
+
+  @override
   String get workspaceRecoveryTitle => 'ワークスペース索引のリカバリ';
 
   @override
@@ -39664,4 +39749,61 @@ class L10nJa extends L10n {
 
   @override
   String get workspaceRecoveryFailed => '処理が完了しませんでした。エンジン状態とログを確認してください。現在のモードはこの画面の表示が正となります。';
+
+  @override
+  String get worktreeBase => 'ベースブランチ';
+
+  @override
+  String get worktreeName => '新しいブランチ名（空欄で自動生成）';
+
+  @override
+  String get worktreeUse => 'ワークツリーで開始';
+
+  @override
+  String get worktreeCancel => 'リクエストを取り消し元のプロジェクトで実行';
+
+  @override
+  String get worktreeLeave => '元のプロジェクトで続行';
+
+  @override
+  String get worktreeRestore => 'ワークツリーを復元';
+
+  @override
+  String get worktreeStop => '作成を停止';
+
+  @override
+  String get worktreeMissing => 'ワークツリーがありません';
+
+  @override
+  String get worktreeCreating => 'ワークツリーを準備中';
+
+  @override
+  String get worktreePending => '次のターンでワークツリーを使用';
+
+  @override
+  String get worktreeWaiting => 'メッセージはワークツリーの準備待ちです';
+
+  @override
+  String get worktreeUnavailable => 'このディレクトリでは Git ワークツリーを利用できません';
+
+  @override
+  String get worktreeFailed => 'ワークツリーの操作に失敗しました';
+
+  @override
+  String get worktreeFetched => '取得済みのブランチを使用';
+
+  @override
+  String get worktreeBlocked => '現在の権限ではここにワークツリーを作成できません';
+
+  @override
+  String get worktreeCleanupFailed => '会話をアーカイブしましたがワークツリーの削除に失敗しました';
+
+  @override
+  String get worktreeNameTaken => 'ブランチ名が既に存在します';
+
+  @override
+  String get worktreeInvalidName => '無効なブランチ名です';
+
+  @override
+  String get worktreeSearch => 'ブランチを検索';
 }

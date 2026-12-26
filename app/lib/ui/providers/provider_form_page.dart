@@ -44,8 +44,7 @@ ProviderModelSpec _withModelDefaults(ProviderModelSpec spec) => ProviderModelSpe
       : {...spec.extra, 'reasoningEfforts': _newModelEfforts},
 );
 
-/// Protocol choices, in the adapter's order. 「兼容」 lives in the field label
-/// so all three labels fit one capsule without shrinking.
+/// The original protocol list remains available on Hosts without a schema.
 const _protocols = [
   PillSegment(ProviderApi.openaiCompletions, 'OpenAI'),
   PillSegment(ProviderApi.anthropicMessages, 'Anthropic'),
@@ -109,6 +108,7 @@ class _ProviderFormPageState extends ConsumerState<ProviderFormPage> with FieldP
   final _fieldKeys = {for (final f in _F.values) f: GlobalKey()};
 
   bool get _isEdit => _editing != null;
+  bool get _needsKey => !_isEdit || (_api == ProviderApi.googleGenerativeAi && (_editing?.apiKeyEnv?.isEmpty ?? true));
 
   /// A stored base is authoritative until its address or protocol is edited.
   String _baseUrlForRequest(String raw, ProviderApi api) {
@@ -230,7 +230,7 @@ class _ProviderFormPageState extends ConsumerState<ProviderFormPage> with FieldP
   Future<void> _discover() async {
     FocusManager.instance.primaryFocus?.unfocus();
     final key = normalizeProviderKey(_key.text);
-    final keyError = !_isEdit && key.isEmpty
+    final keyError = _needsKey && key.isEmpty
         ? context.l10n.engineProviderKeyFirst
         : providerKeyError(key, required: false);
     final errors = <_F, String>{
@@ -307,7 +307,7 @@ class _ProviderFormPageState extends ConsumerState<ProviderFormPage> with FieldP
     FocusManager.instance.primaryFocus?.unfocus();
     final edited = await Navigator.of(context).push(
       MaterialPageRoute<ProviderModelSpec>(
-        builder: (_) => ProviderModelPage(model: model, defaults: _editing?.defaults ?? const ModelDefaults()),
+        builder: (_) => ProviderModelPage(model: model, api: _api, defaults: _editing?.defaults ?? const ModelDefaults()),
       ),
     );
     if (edited == null || !mounted) return;
@@ -319,7 +319,7 @@ class _ProviderFormPageState extends ConsumerState<ProviderFormPage> with FieldP
     final key = normalizeProviderKey(_key.text);
     final errors = <_F, String>{
       _F.baseUrl: ?baseUrlError(_baseUrl.text),
-      _F.key: ?providerKeyError(key, required: !_isEdit),
+      _F.key: ?providerKeyError(key, required: _needsKey),
       _F.headers: ?_headersError(),
       if (_models.isEmpty) _F.models: context.l10n.engineProviderNeedModel,
     };
@@ -331,7 +331,7 @@ class _ProviderFormPageState extends ConsumerState<ProviderFormPage> with FieldP
       api: _api,
       baseUrl: _baseUrlForRequest(_baseUrl.text, _api),
       apiKey: key,
-      models: _models,
+      models: [for (final model in _models) model.forProtocol(_api)],
       headers: _headersForRequest(),
     );
     setState(() => _saving = true);
@@ -403,7 +403,11 @@ class _ProviderFormPageState extends ConsumerState<ProviderFormPage> with FieldP
                     FormFieldBlock(
                       label: l10n.engineProviderCompatibleProtocol,
                       child: SegmentedPill<ProviderApi>(
-                        segments: _protocols,
+                        segments: [
+                          ..._protocols,
+                          if (snapshot?.supportsGemini == true || _editing?.api == ProviderApi.googleGenerativeAi)
+                            const PillSegment(ProviderApi.googleGenerativeAi, 'Gemini'),
+                        ],
                         selected: _api,
                         onChanged: busy ? null : (v) => setState(() => _api = v),
                       ),
@@ -434,7 +438,9 @@ class _ProviderFormPageState extends ConsumerState<ProviderFormPage> with FieldP
                           _edited(_F.baseUrl);
                         },
                         decoration: InputDecoration(
-                          hintText: anthropic ? 'https://api.example.com' : 'https://api.example.com/v1',
+                          hintText: _api == ProviderApi.googleGenerativeAi
+                              ? 'https://gateway.example/v1beta'
+                              : anthropic ? 'https://api.example.com' : 'https://api.example.com/v1',
                           error: _errors[_F.baseUrl] == null ? null : const SizedBox.shrink(),
                         ),
                       ),

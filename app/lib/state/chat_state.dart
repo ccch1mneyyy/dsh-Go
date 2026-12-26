@@ -287,6 +287,11 @@ class CommandNotice {
       );
 }
 
+/// A reconnect can replace the Host release without replacing the client.
+final queueResumeAvailableProvider = FutureProvider.autoDispose.family<bool, (DshClient, MuxGeneration?)>(
+  (ref, key) => key.$1.supportsQueueResume(),
+);
+
 /// Render state for one session's conversation.
 class ChatState {
   const ChatState({
@@ -2079,11 +2084,8 @@ class ChatController extends Notifier<ChatState> {
   /// A false send with this identity may still receive a durable echo.
   bool awaitingPromptOutcome(String requestId) => _unsettled?.requestId == requestId;
 
-  /// The stop key. What waits in the inbox then goes right away, as if the
-  /// turn had ended: DSH keeps the inbox across a stop but starts no turn
-  /// for it, so the last waiting prompt is taken out and put back, which
-  /// wakes it with the order unchanged. Resolves to what could not be put
-  /// back (the screen returns it to the composer).
+  /// Stop leaves the inbox intact for explicit resumption. Older Hosts can
+  /// only wake up if the last waiting prompt is taken out and put back.
   Future<List<PendingPrompt>> cancel() async {
     final client = _client;
     if (client == null || !_canControl || !state.running || state.stopping) return const [];
@@ -2092,12 +2094,37 @@ class ChatController extends Notifier<ChatState> {
       return const [];
     }
     final last = _waiting().lastOrNull;
-    if (last == null || !last.resendable || !await _takeOut(operation, last)) return const [];
+    if (last == null || !last.resendable || await client.supportsQueueResume()) return const [];
+    if (!_currentOperation(operation) || !await _takeOut(operation, last)) return const [];
     if (!_currentOperation(operation)) return _retireTaken([last]);
     return _putBack(operation, [last]);
   }
 
-  /// 「立即发送」: stops the running turn so [prompt] goes right away, in its
+  _ChatOperation? _resumingQueue;
+
+  // A receipt from another device cannot be restaged here. Wake the original
+  // inbox with its own order, identities and attachments after an explicit tap.
+  Future<void> _resumeQueue(_ChatOperation operation, PendingPrompt prompt) async {
+    if (_resumingQueue case final active? when _currentOperation(active)) return;
+    _resumingQueue = operation;
+    bool waiting() => _waiting().any((p) => p.inboxId == prompt.inboxId && p.requestId == prompt.requestId);
+    try {
+      if (!waiting() || state.stopping) return;
+      if (_transcript.running) {
+        if (!await _stop(operation, failure: appL10n.stateChatStopFailed) || !await _waitForIdleAfterStop(operation)) {
+          return;
+        }
+      }
+      if (!_currentOperation(operation) || _transcript.running || !waiting()) return;
+      await operation.client.resumeQueue(sessionId);
+    } catch (error) {
+      if (_currentOperation(operation)) _showError(chatError(error, action: appL10n.stateSendFailed));
+    } finally {
+      if (identical(_resumingQueue, operation)) _resumingQueue = null;
+    }
+  }
+
+  /// Legacy 「立即发送」: stops the running turn so [prompt] goes right away, in its
   /// place among what else waits (「发送」 does the same for a prompt left
   /// waiting with no turn running). It is taken out of the inbox first: gone
   /// already means the agent has read it, and nothing is stopped. After the
@@ -2107,10 +2134,15 @@ class ChatController extends Notifier<ChatState> {
   /// could not be put back (the screen returns it to the composer).
   Future<List<PendingPrompt>> sendNow(PendingPrompt prompt) async {
     final client = _client;
-    if (client == null || !_canControl || prompt.isAutomatic || prompt.inboxId == null || !prompt.resendable) {
+    if (client == null || !_canControl || prompt.isAutomatic || prompt.inboxId == null) return const [];
+    final operation = _ChatOperation(ref, client, _syncScope);
+    final resumable = await client.supportsQueueResume();
+    if (!_currentOperation(operation)) return const [];
+    if (resumable) {
+      await _resumeQueue(operation, prompt);
       return const [];
     }
-    final operation = _ChatOperation(ref, client, _syncScope);
+    if (!prompt.resendable) return const [];
     final hostScope = _approvalScope;
     final behind = [
       for (final p in _waiting().skipWhile((p) => p.requestId != prompt.requestId).skip(1))

@@ -16,6 +16,7 @@ import '../../l10n/l10n.dart';
 import '../../plugins/seams/seams.dart' show PluginSeat, SeatPlacement, Slots;
 import '../../state/agents_state.dart' show sessionModelRouteProvider, sessionModelSelectableProvider;
 import '../../state/models_state.dart';
+import '../../state/session_detail_state.dart' show sessionPanelsProvider;
 import '../../state/sessions_state.dart' show currentSessionProvider;
 import '../../state/settings_state.dart';
 import '../common/app_sheet.dart';
@@ -89,7 +90,10 @@ class ComposerModelPill extends ConsumerWidget {
     final catalog = ref.watch(currentModelCatalogProvider);
     final child = sessionId != null && ref.watch(sessionModelRouteProvider(sessionId!)) != null;
     final effective = child ? selection : selection ?? catalog?.defaultSelection;
-    final team = sessionId != null && !child && ref.watch(modelTeamModeProvider(sessionId!)) == true;
+    final team =
+        sessionId != null &&
+        !child &&
+        ref.watch(sessionPanelsProvider(sessionId!).select((p) => p.teamEnabled)) == true;
     final effort = effective?.reasoningEffort;
     final name = modelShortName(effective, catalog);
     final label = effort == null ? name : '$name ${effortLabel(effort)}';
@@ -214,7 +218,10 @@ class ModelChip extends ConsumerWidget {
     final catalog = ref.watch(currentModelCatalogProvider);
     final child = sessionId != null && ref.watch(sessionModelRouteProvider(sessionId!)) != null;
     final effective = child ? selection : selection ?? catalog?.defaultSelection;
-    final team = sessionId != null && !child && ref.watch(modelTeamModeProvider(sessionId!)) == true;
+    final team =
+        sessionId != null &&
+        !child &&
+        ref.watch(sessionPanelsProvider(sessionId!).select((p) => p.teamEnabled)) == true;
     final effort = effective?.reasoningEffort;
     final label = modelShortName(effective, catalog);
     final quick = AppMotion.of(context, AppMotion.quick);

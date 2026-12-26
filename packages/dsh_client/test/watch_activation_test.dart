@@ -42,6 +42,50 @@ void main() {
     }).timeout(const Duration(seconds: 5));
   }
 
+  for (final version in ['0.3.0-rc.2', '0.4.0-rc.1']) {
+    test('queue resume shares the activation release check on $version', () async {
+      final (host, client, requests) = await setup(version);
+      final checked = Completer<bool>();
+      final sub = client
+          .watch('s', options: WatchOptions(activate: true, onActivationChecked: checked.complete))
+          .listen((_) {});
+      addTearDown(sub.cancel);
+      expect(await checked.future.timeout(const Duration(seconds: 3)), isTrue);
+      await opened(requests, 2);
+      final reads = host.requests.where((r) => r['path'] == '/').length;
+      expect(await client.supportsQueueResume(), version.startsWith('0.4'));
+      expect(host.requests.where((r) => r['path'] == '/').length, reads);
+    });
+  }
+
+  test('a blocking deadline belongs to one agent and differs from a claimed call wait', () async {
+    final (host, client, _) = await setup('0.4.0-rc.1');
+    final question = UserQuestionRequest.fromWaterfall('event', 's', {
+      'questions': [],
+      'timeout': {'id': 'q'},
+    });
+    expect(question.timed, isFalse);
+    expect(question.waitCallId, isNull);
+    expect(question.timeoutId, 'q');
+    const args = {'agentId': 's', 'id': 'q'};
+    host.onOpen = (socket, id, endpoint, payload) {
+      expect(endpoint, 'userQuestions/watchTimeout');
+      expect(payload, {'args': args});
+      socket.item(id, {'remainingMs': 1250});
+      socket.item(id, {'held': true});
+      socket.send({'type': 'end', 'streamId': id});
+    };
+    host.handlers['userQuestions/holdTimeout'] = (wire) {
+      expect(wire, args);
+      return {'ok': true, 'value': true};
+    };
+    expect(await client.watchQuestionTimeout('s', question.timeoutId!).toList(), [
+      const Duration(milliseconds: 1250),
+      null,
+    ]);
+    expect(await client.holdQuestionTimeout('s', question.timeoutId!), isTrue);
+  });
+
   for (final version in ['0.2.1-rc.2', '0.2.1-rc.4', null, 'bogus', '0.2.2-alpha.1']) {
     test('interactive watch omits activation for unsupported release $version', () async {
       final (host, client, requests) = await setup(version);

@@ -123,7 +123,7 @@ class JobRow extends StatelessWidget {
     final colors = DshColors.of(context);
     return ListPageRow(
       leading: StatusDot(tone: _tone(job)),
-      title: job.label,
+      title: job.description ?? job.label,
       titleStyle: AppType.monoLabel(color: theme.colorScheme.onSurface).copyWith(fontSize: 13, height: 1.45),
       subtitle: jobSummary(job, now: now),
       subtitleColor: job.status == 'failed' ? colors.danger : null,

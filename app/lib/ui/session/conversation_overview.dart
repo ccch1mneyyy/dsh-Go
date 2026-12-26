@@ -16,6 +16,7 @@ import '../../plugins/native/native_state.dart';
 import '../../runtime/runtime_state.dart';
 import '../../state/agents_state.dart'
     show
+        hostSessionsProvider,
         selectSubagent,
         sessionModelRouteProvider,
         sessionModelSelectableProvider,
@@ -26,6 +27,7 @@ import '../../state/connection_state.dart';
 import '../../state/features_state.dart';
 import '../../state/header_schedule_state.dart';
 import '../../state/models_state.dart';
+import '../../state/new_chat_modes.dart' show newChatPresets;
 import '../../state/session_detail_state.dart';
 import '../../state/session_modes.dart';
 import '../../state/session_search.dart' show folderLabel;
@@ -35,7 +37,7 @@ import '../agents/agent_widgets.dart';
 import '../chat/header_schedule.dart' show showHeaderSchedules;
 import '../chat/header_schedule_format.dart' show scheduleStamp;
 import '../chat/model_sheet.dart';
-import '../chat/new_chat_options.dart' show presetIcon;
+import '../chat/new_chat_options.dart' show presetIcon, showAgentPresetSheet;
 import '../chat/run_info.dart' show formatClock, speedFigure, tracesTokensPerSecond;
 import '../chat/turn_summary.dart' show sessionChangesOf;
 import '../chat/usage_sheet.dart';
@@ -45,7 +47,7 @@ import '../common/app_sheet.dart' show groupTitleStyle;
 import '../common/list_page_row.dart';
 import '../common/page_hero.dart' show HeroStat;
 import '../common/think_glyph.dart';
-import '../features/feature_format.dart' show agentPresetName, permissionName;
+import '../features/feature_format.dart' show agentPresetName, featureErrorText, permissionName;
 import '../features/jobs_page.dart' show JobRow, openJobOutput;
 import '../plugins/native/native_context_actions.dart' show NativeOverviewCards;
 import '../plugins/native/native_taps.dart' show runNativeAction;
@@ -556,11 +558,52 @@ class PanelFigures extends StatelessWidget {
 bool panelValueUnder(BuildContext context, BoxConstraints constraints) =>
     constraints.maxWidth - 32 < MediaQuery.textScalerOf(context).scale(250);
 
+// Host selection is for an idle main conversation whose recorded preset
+// has not yet been used by a turn. A missing projection on an old Host is read-only.
+final _presetSelectable = Provider.autoDispose.family<bool, String>((ref, sessionId) {
+  if (!ref.watch(sessionPanelsProvider(sessionId).select((p) => p.agentPresetSelectable))) return false;
+  if (ref.watch(sessionModelRouteProvider(sessionId)) != null ||
+      ref.watch(hostSessionsProvider.select((sessions) => sessions[sessionId]?.isSubagent == true))) {
+    return false;
+  }
+  final connection = ref.watch(activeConnectionProvider).value;
+  if (connection == null || !connection.hasDsh || !connection.client.supportsEndpoint('agentPresets/select')) {
+    return false;
+  }
+  return ref.watch(chatProvider(sessionId).select((c) => c.controlReady && !c.running && !c.loading && !c.stopping));
+});
+
 class _Basics extends ConsumerWidget {
   const _Basics({required this.sessionId, required this.cwd});
 
   final String sessionId;
   final String? cwd;
+
+  Future<void> _pickPreset(BuildContext context, WidgetRef ref, String? selected) async {
+    final scope = ref.read(modelSelectionScopeProvider);
+    final client = ref.read(activeConnectionProvider).value?.client;
+    if (client == null || !ref.read(_presetSelectable(sessionId))) return;
+    bool current() =>
+        context.mounted &&
+        identical(ref.read(modelSelectionScopeProvider), scope) &&
+        ref.read(currentSessionProvider) == sessionId;
+    final pick = await showAgentPresetSheet(
+      context,
+      title: context.l10n.catalogAgentPresets,
+      presets: newChatPresets(ref.read(agentPresetsProvider).value),
+      selected: selected,
+    );
+    if (pick == null || pick == selected || !current() || !ref.read(_presetSelectable(sessionId))) return;
+    final options = newChatPresets(ref.read(agentPresetsProvider).value);
+    if (!options.any((p) => p.id == pick && p.broken == null)) return;
+    try {
+      await ref.read(sessionPanelsProvider(sessionId).notifier).selectPreset(client, pick);
+    } catch (e) {
+      if (!context.mounted || !current()) return;
+      final error = featureErrorText(context.l10n.featuresSwitchFailed, e);
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(error)));
+    }
+  }
 
   void _pickModel(BuildContext context, WidgetRef ref, ModelSelection? current) {
     // Picked for this conversation on this connection, or for neither.
@@ -612,12 +655,20 @@ class _Basics extends ConsumerWidget {
     final l10n = context.l10n;
     final effort = effective?.reasoningEffort;
     final modes = ref.watch(sessionModesProvider(sessionId));
-    final presets = ref.watch(agentPresetsProvider).value;
-    final presetId = modes.agentPreset;
+    final roster = ref.watch(agentPresetsProvider);
+    final presets = roster.value;
+    final editable = ref.watch(_presetSelectable(sessionId));
+    final logged = ref.watch(sessionPanelsProvider(sessionId).select((p) => p.agentPreset)) ?? modes.agentPreset;
+    final presetId = logged ?? (editable ? ref.watch(composedAgentPresetProvider(sessionId)).value : null);
+    final canPickPreset =
+        editable && !roster.hasError && newChatPresets(presets).any((p) => p.id != presetId && p.broken == null);
+    final recorded = presetId != null && roster.hasError
+        ? ref.watch(sessionPresetLabelProvider(sessionId)).value
+        : null;
     final preset = switch (presetId) {
       final id? => switch (presets?.where((p) => p.id == id).firstOrNull) {
         final known? => agentPresetName(known),
-        null => id,
+        null => recorded != null && recorded.id == id ? agentPresetName(recorded) : id,
       },
       null => null,
     };
@@ -681,12 +732,13 @@ class _Basics extends ConsumerWidget {
             onTap: readOnly ? null : () => unawaited(showPermissionSheet(context, sessionId)),
           ),
         if (!readOnly) PlanModeRow(key: const ValueKey('overview-plan'), sessionId: sessionId, icon: AppIcons.planMode),
-        if (preset != null && presetId != null)
+        if (preset != null || canPickPreset)
           setting(
             key: const ValueKey('overview-preset'),
-            icon: presetIcon(presetId),
+            icon: presetIcon(presetId ?? ''),
             title: l10n.catalogAgentPresets,
             value: preset,
+            onTap: canPickPreset ? () => unawaited(_pickPreset(context, ref, presetId)) : null,
           ),
         setting(
           icon: AppIcons.remoteHosts,

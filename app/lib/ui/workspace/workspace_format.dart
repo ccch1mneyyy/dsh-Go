@@ -58,7 +58,7 @@ String workspaceErrorText(Object error, {String? fallback}) {
     return switch (error.code) {
       WorkspaceErrors.nameConflict => appL10n.remoteWorkspaceErrNameConflict,
       WorkspaceErrors.invalidPath => appL10n.remoteWorkspaceErrInvalidPath,
-      WorkspaceErrors.notFound => appL10n.remoteWorkspaceErrNotFound,
+      WorkspaceErrors.notFound || WorkspaceErrors.environmentNotFound => appL10n.remoteWorkspaceErrNotFound,
       WorkspaceErrors.unreadable => appL10n.remoteDirectoryErrUnreadable,
       WorkspaceErrors.exists || 'ALREADY_EXISTS' => appL10n.remoteDirectoryErrExists,
       WorkspaceErrors.createFailed || 'DIRECTORY_CREATE_FAILED' => appL10n.remoteDirectoryErrCreate,

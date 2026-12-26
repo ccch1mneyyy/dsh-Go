@@ -180,6 +180,39 @@ void main() {
     expect(host.calls, hasLength(3));
   });
 
+  test('the owner can create workspace tasks and read plugin documentation over the tunnel', () async {
+    final task = {
+      'id': 'w',
+      'target': {
+        'kind': 'new_once',
+        'sessionId': 'reserved',
+        'create': {'workspaceId': 'work'},
+      },
+      'status': 'active',
+    };
+    host.handlers['schedule/create'] = (_) => _ok(task);
+    host.handlers['schedule/view'] = (_) => _ok(task);
+    host.handlers['schedule/deliveryLimits'] = (_) => _ok({'newSessionIntervalSeconds': 120});
+    host.handlers['schedule/deleteInactive'] = (_) => _ok({'deleted': 2});
+    host.handlers['pluginManager/readBundleDetail'] = (_) => _ok({'status': 'none'});
+    final created = await client.createSchedule(
+      title: 'Check',
+      prompt: 'Build',
+      timing: const EveryTiming(120),
+      workspaceId: 'work',
+    );
+    expect(created.workspaceId, 'work');
+    expect((argsOf('schedule/create')['request'] as Map)['target'], {
+      'kind': 'new_once',
+      'create': {'workspaceId': 'work'},
+    });
+    expect((await client.viewSchedule('w'))?.workspaceId, 'work');
+    expect(await client.newSessionIntervalSeconds(), 120);
+    expect(await client.deleteEndedSchedules(), 2);
+    expect(await client.readBundleDetail('plugin', 'zh'), isNull);
+    expect(host.calls, hasLength(5));
+  });
+
   test('the target revision survives a conflict; only legacy jobs queue a prompt', () async {
     const revision = '2026-11-05T00:00:00.000Z';
     host.handlers['schedule/catalog'] = (_) => _ok([

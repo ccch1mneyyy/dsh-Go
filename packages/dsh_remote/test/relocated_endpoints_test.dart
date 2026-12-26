@@ -164,6 +164,103 @@ void main() {
     });
   }
 
+  test('live composition and preset selection both target the original Agent', () async {
+    final host = _Rpc({'agentPresets/composed', 'agentPresets/select'});
+    final carrier = RemoteTunnelCarrier(
+      hostId: 'host',
+      open: (_) async => RemoteHostSession(rpc: host, capabilities: [], harnessVersion: '0.4.0-rc.1'),
+    );
+    final client = DshClient.withCarrier(carrier);
+    addTearDown(client.close);
+    await client.composedAgentPreset('s');
+    await client.selectAgentPreset('s', 'chat');
+    expect(host.calls.map((e) => (e.$1, e.$2['endpoint'])), [
+      ('harness.remote.call', 'agentPresets/composed'),
+      ('harness.remote.call', 'agentPresets/select'),
+    ]);
+  });
+
+  test('Forge operations use worktreeUi, including the session-scoped stream', () async {
+    final host = _Rpc({'worktreeUi/follow', 'worktreeUi/requestWorktree', 'agentPresets/label'});
+    final carrier = RemoteTunnelCarrier(
+      hostId: 'host',
+      open: (_) async => RemoteHostSession(rpc: host, capabilities: [], harnessVersion: '0.4.0-rc.1'),
+    );
+    final client = DshClient.withCarrier(carrier);
+    addTearDown(client.close);
+    await client.agentPresetLabel('s');
+    await client.requestWorktree('s');
+    final link = await carrier.openLink(const MuxOptions());
+    link.start(onFrame: (_) {}, onLost: (_, _) {});
+    link.open('tree', 'worktreeUi/follow', {
+      'args': {'sessionId': 's'},
+    });
+    await Future<void>.delayed(Duration.zero);
+    expect(host.calls.map((e) => (e.$1, e.$2['endpoint'])), [
+      ('harness.remote.call', 'agentPresets/label'),
+      ('harness.remote.call', 'worktreeUi/requestWorktree'),
+      ('harness.remote.stream.open', 'worktreeUi/follow'),
+    ]);
+    await link.close(1000, 'test finished');
+  });
+
+  test('queue and blocking deadline operations follow their unary and stream descriptor modes', () async {
+    final host = _Rpc({'session/resumeQueue', 'userQuestions/holdTimeout', 'userQuestions/watchTimeout'});
+    final carrier = RemoteTunnelCarrier(
+      hostId: 'host',
+      open: (_) async => RemoteHostSession(rpc: host, capabilities: [], harnessVersion: '0.4.0-rc.1'),
+    );
+    final client = DshClient.withCarrier(carrier);
+    addTearDown(client.close);
+    await client.resumeQueue('s');
+    await client.holdQuestionTimeout('s', 'q');
+    final link = await carrier.openLink(const MuxOptions());
+    link.start(onFrame: (_) {}, onLost: (_, _) {});
+    link.open('timer', 'userQuestions/watchTimeout', {
+      'args': {'agentId': 's', 'id': 'q'},
+    });
+    await Future<void>.delayed(Duration.zero);
+    expect(host.calls.map((call) => (call.$1, call.$2['endpoint'])), [
+      ('harness.remote.call', 'session/resumeQueue'),
+      ('harness.remote.call', 'userQuestions/holdTimeout'),
+      ('harness.remote.stream.open', 'userQuestions/watchTimeout'),
+    ]);
+    await link.close(1000, 'test finished');
+  });
+
+  test('0.4 execution-host and workspace operations keep the official call and stream modes', () async {
+    const calls = [
+      'workspace/archiveAllSessions',
+      'workspace/insertSessionBefore',
+      'workspace/checkResources',
+      'workspace/updateEnvironment',
+      'workspaceFiles/search',
+      'execHostOption/listDirectories',
+      'execHostOption/createWorkspace',
+    ];
+    const streams = ['execHostOption/watchHosts', 'execHostOption/connect'];
+    final host = _Rpc({...calls, ...streams});
+    final carrier = RemoteTunnelCarrier(
+      hostId: 'host',
+      open: (_) async => RemoteHostSession(rpc: host, capabilities: [], harnessVersion: '0.4.0-rc.1'),
+    );
+    addTearDown(carrier.close);
+    for (final endpoint in calls) {
+      await DshRpc(carrier).call(endpoint);
+    }
+    final link = await carrier.openLink(const MuxOptions());
+    link.start(onFrame: (_) {}, onLost: (_, _) {});
+    for (final endpoint in streams) {
+      link.open(endpoint, endpoint, {'args': <String, Object?>{}});
+    }
+    await Future<void>.delayed(Duration.zero);
+    expect(host.calls.map((call) => (call.$1, call.$2['endpoint'])), [
+      for (final endpoint in calls) ('harness.remote.call', endpoint),
+      for (final endpoint in streams) ('harness.remote.stream.open', endpoint),
+    ]);
+    await link.close(1000, 'test finished');
+  });
+
   test('user interrupt keeps its child-only arguments', () async {
     final host = _Rpc({'subagents/interruptByUser'});
     final carrier = RemoteTunnelCarrier(

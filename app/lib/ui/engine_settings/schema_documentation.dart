@@ -1,4 +1,4 @@
-// Schema-authored documentation only: no values, credentials, chat scope or
+// Read-only schema and plugin documentation: no values, credentials, chat scope or
 // executable dsh-ui blocks are passed to this reader.
 import 'dart:async';
 
@@ -183,7 +183,14 @@ class SchemaDocumentationButton extends StatelessWidget {
 
 /// The page's field descriptions in full, like every field sheet: × and 完成.
 class SchemaDocumentationSheet extends StatelessWidget {
-  const SchemaDocumentationSheet({super.key, required this.title, required this.entries, this.launcher = _launch});
+  const SchemaDocumentationSheet({
+    super.key,
+    required this.title,
+    required this.entries,
+    this.heading,
+    this.launcher = _launch,
+  });
+  final String? heading;
   final String title;
   final List<SchemaDocumentationEntry> entries;
   final SchemaDocumentationLauncher launcher;
@@ -243,7 +250,7 @@ class SchemaDocumentationSheet extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return FieldSheetFrame(
-      title: schemaDocumentationLabel,
+      title: heading ?? schemaDocumentationLabel,
       actions: EditorSheetActions(busy: false, onDone: () => Navigator.of(context).maybePop()),
       children: [
         SelectionArea(

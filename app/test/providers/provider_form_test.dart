@@ -150,6 +150,31 @@ Future<void> _manualModel(WidgetTester tester) async {
 
 void main() {
   setUp(() => FlutterSecureStorage.setMockInitialValues({}));
+  testWidgets('Gemini uses the Host protocol and a native effort map, without an OpenAI fallback', (tester) async {
+    final backend = FakeProviderBackend(
+      supportsGemini: true,
+      discoverResult: const [DiscoveredModel(id: 'gemini-test')],
+    );
+    await _open(tester, backend);
+    await tester.tap(find.text('Gemini'));
+    await settle(tester);
+    expect(find.text('https://gateway.example/v1beta'), findsOneWidget);
+    await _type(tester, 'Base URL', 'https://gateway.example/v1beta/');
+    await _type(tester, 'API Key', 'sk-test');
+    await tester.tap(find.text('获取模型'));
+    await settle(tester);
+    final discovery = backend.calls.singleWhere((e) => e.$1 == 'discover').$2;
+    expect(discovery['api'], 'google-generative-ai');
+    expect(discovery['baseURL'], 'https://gateway.example/v1beta');
+    await tester.tap(find.text('添加 1 个模型'));
+    await settle(tester);
+    await tester.tap(find.text('保存'));
+    await settle(tester);
+    final saved = backend.profiles.single;
+    expect(saved.protocol, ProviderApi.googleGenerativeAi);
+    expect(saved.models.single.reasoningEfforts, {'low': 'low', 'medium': 'medium', 'high': 'high'});
+  });
+
   testWidgets('late discovery preserves an endpoint edited while loading', (tester) async {
     final backend = _DelayedDiscovery();
     await _open(tester, backend);

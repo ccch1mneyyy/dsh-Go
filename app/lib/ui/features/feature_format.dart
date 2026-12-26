@@ -58,6 +58,7 @@ String scheduleSummary(ScheduleTask task, {DateTime? now}) {
     final next = task.scheduledAt;
     return next == null ? rule : appL10n.featuresScheduleSummaryNext(rule, formatWhen(next, now: now));
   }
+  if (task.status == 'paused') return appL10n.commonPaused;
   final last = task.lastDeliveredAt;
   return last == null ? appL10n.featuresEnded : appL10n.featuresScheduleSummaryEnded(formatWhen(last, now: now));
 }

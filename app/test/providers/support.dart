@@ -43,6 +43,7 @@ class FakeProviderBackend implements ProviderBackend {
     List<ProviderProfile> profiles = const [],
     Map<String, String>? credentials,
     this.supported = true,
+    this.supportsGemini = false,
     this.writable = true,
     this.diagnosticsByRoute = const {},
     this.discoverResult = const [],
@@ -51,6 +52,7 @@ class FakeProviderBackend implements ProviderBackend {
 
   @override
   final bool isLocal;
+  final bool supportsGemini;
 
   @override
   final String hostLabel;
@@ -82,6 +84,7 @@ class FakeProviderBackend implements ProviderBackend {
   Stream<void> get changes => _changes.stream;
 
   ProviderSettings get _settings => ProviderSettings(
+    supportsGemini: supportsGemini,
     profiles: [...profiles],
     revision: revision,
     writable: writable,

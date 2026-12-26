@@ -91,7 +91,40 @@ class ExecHostDirectoryListing {
   final bool truncated;
 }
 
+/// One stage or diagnostic emitted while opening an execution host.
+typedef ExecHostProgress = ({String? stage, String? line});
+
 extension ExecHostsApi on DshClient {
+  /// DSH 0.4 places new Sessions through their Workspace, replacing session-level selection.
+  Stream<List<ExecHostInfo>> watchExecHosts() {
+    const endpoint = 'execHostOption/watchHosts';
+    if (!supportsEndpoint(endpoint)) return const Stream.empty();
+    return mux
+        .open(endpoint, const {})
+        .items
+        .map((value) => (value as List<Object?>).map(ExecHostInfo.fromJson).toList(growable: false))
+        .handleError((Object _) {}, test: (error) => error is Object && isOptionalEndpointAbsent(error, endpoint));
+  }
+
+  /// Wait for the stream to finish before browsing. An open connection can finish without any stages.
+  Stream<ExecHostProgress> connectExecHost(String handle) => mux
+      .open('execHostOption/connect', {'handle': handle})
+      .items
+      .map(
+        (value) => switch (value) {
+          {'kind': 'stage', 'stage': final String stage} => (stage: stage, line: null),
+          {'kind': 'log', 'line': final String line} => (stage: null, line: line),
+          _ => throw const FormatException('execHostOption/connect: invalid progress'),
+        },
+      );
+
+  /// The local stand-in path to register via workspace/create. Never register [cwd] on the local Host.
+  Future<String> createExecHostWorkspace(String handle, String cwd) async {
+    final value = await rpc.call('execHostOption/createWorkspace', {'handle': handle, 'cwd': cwd});
+    if (value case {'path': final String path} when path.isNotEmpty) return path;
+    throw const FormatException('execHostOption/createWorkspace: invalid path');
+  }
+
   /// Requires a created Session. Null means the option is not exported or the
   /// carrier cannot reach it; connection, permission and lifecycle errors throw.
   Future<ExecHostState?> execHostState(String sessionId) async {

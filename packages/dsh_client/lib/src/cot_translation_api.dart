@@ -40,8 +40,8 @@ class CotTranslationLimits {
   /// Maximum UTF-16 length of one request.
   final int maxTextChars;
 
-  /// Accepted provider (`bing`, `google`, `deepseek-account`,
-  /// `deepseek-official`); requests never fall back to another.
+  /// DSH 0.4 resolves `llm` on the Host. Preserve the exact identifier,
+  /// including the per-provider identifiers returned by older Hosts.
   final String provider;
 
   /// BCP 47 code, or `auto` (follow the reader's UI language).

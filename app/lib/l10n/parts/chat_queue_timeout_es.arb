@@ -1,0 +1,5 @@
+{
+  "chatResumeQueue": "Reanudar cola",
+  "chatQuestionRejectCountdown": "Rechazo automático en {seconds} s",
+  "chatQuestionHoldTimeout": "Detener cuenta atrás"
+}

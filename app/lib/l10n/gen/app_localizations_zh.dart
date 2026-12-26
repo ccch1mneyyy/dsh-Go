@@ -4211,6 +4211,27 @@ class L10nZh extends L10n {
   String get androidShellErrorUnknown => '未能确认操作结果。先核实结果；已派发的命令不要自动重试。';
 
   @override
+  String get auxiliaryModels => '辅助模型';
+
+  @override
+  String get auxiliaryAutomatic => '自动';
+
+  @override
+  String get auxiliaryPrimary => '跟随对话模型';
+
+  @override
+  String get auxiliaryShared => '使用默认辅助模型';
+
+  @override
+  String get auxiliaryHistory => '对话历史可能会发送给其他提供商。';
+
+  @override
+  String get auxiliaryAccess => '此模型可以批准具有完全访问权限的工具调用。';
+
+  @override
+  String get auxiliarySessionLog => '标题请求可能会发送给其他提供商。开启会话日志上传后，DeepSeek 也可能收到会话事件和环境信息。';
+
+  @override
   String get androidBackgroundProtectionTitle => '增强保活';
 
   @override
@@ -7691,6 +7712,17 @@ class L10nZh extends L10n {
   String chatHtmlFixMessage(String title, String errors) {
     return '网页「$title」运行出错：\n$errors\n请修复后重新给出完整的 HTML。';
   }
+
+  @override
+  String get chatResumeQueue => '继续发送队列';
+
+  @override
+  String chatQuestionRejectCountdown(int seconds) {
+    return '$seconds 秒后自动拒绝';
+  }
+
+  @override
+  String get chatQuestionHoldTimeout => '暂停倒计时';
 
   @override
   String get commonCancel => '取消';
@@ -18129,7 +18161,7 @@ class L10nZh extends L10n {
   String get mcpAddTitle => '添加 MCP 服务器';
 
   @override
-  String get mcpImport => '从 Codex / Claude Code 导入';
+  String get mcpImport => '从其他应用导入';
 
   @override
   String get mcpOff => '已关闭';
@@ -18306,6 +18338,9 @@ class L10nZh extends L10n {
   String mcpImportUnreadable(String path) {
     return '读不了这个文件：$path';
   }
+
+  @override
+  String get mcpImportHeld => '这个文件中的 MCP 服务器都已添加';
 
   @override
   String get mcpImportEmpty => '里面没有 MCP 服务器';
@@ -26863,6 +26898,29 @@ class L10nZh extends L10n {
 
   @override
   String get phoneRuntimeUpgradeRunning => '旧引擎或后台进程还没完全停下，更新未开始。先停掉本机引擎等它清完再试，不用重置环境。';
+
+  @override
+  String get scheduleEachNew => '每次都新建对话';
+
+  @override
+  String scheduleSpacing(int seconds) {
+    return '每次新建对话至少间隔 $seconds 秒';
+  }
+
+  @override
+  String get schedulePause => '暂停任务';
+
+  @override
+  String get scheduleResume => '继续任务';
+
+  @override
+  String get scheduleClearEnded => '清除已结束的任务';
+
+  @override
+  String get scheduleClearEndedHint => '将永久删除此主机上所有已结束的任务及其运行记录。暂停的任务会保留。';
+
+  @override
+  String get scheduleCreating => '正在创建任务';
 
   @override
   String get schemaDocumentationTitle => '字段说明';
@@ -39506,6 +39564,33 @@ class L10nZh extends L10n {
   String get workshopPublishLetGoUnsupported => '这个版本没法在这里放下记录。';
 
   @override
+  String get workspaceDirectories => '工作区文件夹';
+
+  @override
+  String get workspaceDirectoriesHint => '主文件夹是默认工作目录。更改会在使用此环境的对话下一轮生效，移除文件夹不会删除文件。';
+
+  @override
+  String get workspaceMainDirectory => '主文件夹';
+
+  @override
+  String get workspaceMakeMain => '设为主文件夹';
+
+  @override
+  String get workspaceAddDirectory => '添加文件夹';
+
+  @override
+  String get workspaceDirectoriesInvalid => '请检查文件夹是否可用，且没有重复。';
+
+  @override
+  String get workspaceDirectoriesChanged => '文件夹列表已在其他地方更改，请重新打开。';
+
+  @override
+  String get workspaceExecHosts => '远程执行主机';
+
+  @override
+  String get workspaceExecHostHint => '在这台主机上运行新对话的命令并读写文件';
+
+  @override
   String get workspaceRecoveryTitle => '工作区索引救援';
 
   @override
@@ -39548,4 +39633,61 @@ class L10nZh extends L10n {
 
   @override
   String get workspaceRecoveryFailed => '操作未完成，请查看引擎状态和日志；当前模式以本页为准。';
+
+  @override
+  String get worktreeBase => '起始分支';
+
+  @override
+  String get worktreeName => '新分支名（留空自动生成）';
+
+  @override
+  String get worktreeUse => '在工作树中开始';
+
+  @override
+  String get worktreeCancel => '取消工作树请求，继续在原项目中运行';
+
+  @override
+  String get worktreeLeave => '回到原项目继续';
+
+  @override
+  String get worktreeRestore => '恢复工作树';
+
+  @override
+  String get worktreeStop => '停止创建';
+
+  @override
+  String get worktreeMissing => '工作树已丢失';
+
+  @override
+  String get worktreeCreating => '正在准备工作树';
+
+  @override
+  String get worktreePending => '下一轮使用工作树';
+
+  @override
+  String get worktreeWaiting => '消息正在等待工作树';
+
+  @override
+  String get worktreeUnavailable => '当前目录没有可用的 Git 工作树';
+
+  @override
+  String get worktreeFailed => '工作树操作失败';
+
+  @override
+  String get worktreeFetched => '使用已获取的分支';
+
+  @override
+  String get worktreeBlocked => '当前权限不允许在这里创建工作树';
+
+  @override
+  String get worktreeCleanupFailed => '对话已归档，工作树清理失败';
+
+  @override
+  String get worktreeNameTaken => '分支名已存在';
+
+  @override
+  String get worktreeInvalidName => '分支名无效';
+
+  @override
+  String get worktreeSearch => '搜索分支';
 }

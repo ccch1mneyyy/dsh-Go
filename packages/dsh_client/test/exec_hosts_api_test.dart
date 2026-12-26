@@ -14,6 +14,39 @@ void main() {
     return client;
   }
 
+  test('0.4 watches hosts, connects with progress and registers only the local stand-in path', () async {
+    host.onOpen = (socket, id, endpoint, payload) {
+      if (endpoint == 'execHostOption/watchHosts') {
+        expect(payload['args'], isEmpty);
+        socket.item(id, []);
+        socket.item(id, [
+          {'handle': 'ssh:work', 'displayName': 'Work'},
+        ]);
+      } else {
+        expect(endpoint, 'execHostOption/connect');
+        expect(payload['args'], {'handle': 'ssh:work'});
+        socket.item(id, {'kind': 'stage', 'stage': 'platform'});
+        socket.item(id, {'kind': 'log', 'line': 'ready'});
+      }
+      socket.send({'type': 'end', 'streamId': id});
+    };
+    host.handlers['execHostOption/createWorkspace'] = (args) {
+      expect(args, {'handle': 'ssh:work', 'cwd': '/srv/project'});
+      return {
+        'ok': true,
+        'value': {'path': '/local/mirror/project'},
+      };
+    };
+    final client = await connect();
+    final hosts = await client.watchExecHosts().toList();
+    expect(hosts.first, isEmpty);
+    final handle = hosts.last.single.handle;
+    final progress = await client.connectExecHost(handle).toList();
+    expect(progress.first.stage, 'platform');
+    expect(progress.last.line, 'ready');
+    expect(await client.createExecHostWorkspace(handle, '/srv/project'), '/local/mirror/project');
+  });
+
   test('state is session-scoped; a null selection is local execution', () async {
     host.handlers['execHostOption/state'] = (args) {
       expect(args, {'sessionId': 's1'});

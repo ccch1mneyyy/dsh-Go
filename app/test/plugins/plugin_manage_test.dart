@@ -52,6 +52,22 @@ void main() {
       expect(find.byType(Switch), findsOneWidget);
       expect(find.text('卸载'), findsOneWidget);
       expect(find.text('停用后仍保留安装'), findsNothing);
+      if (!update) {
+        expect(carrier.argsOf('pluginManager/readBundleDetail'), isEmpty);
+        carrier.handlers['pluginManager/readBundleDetail'] = (_) => {
+          'status': 'found',
+          'origin': 'locale',
+          'path': 'guide.zh.md',
+          'markdown': '![preview](https://example.invalid/preview.png)',
+        };
+        await tester.tap(find.text('查看详情'));
+        await tester.pumpAndSettle();
+        expect(carrier.argsOf('pluginManager/readBundleDetail').single['name'], 'dsh-approval-gate');
+        expect(find.textContaining('guide.zh.md'), findsOneWidget);
+        expect(find.text('https://example.invalid/preview.png'), findsOneWidget);
+        await tester.tap(find.text('完成'));
+        await tester.pumpAndSettle();
+      }
       await tester.tap(find.descendant(of: find.byType(BundleSheet), matching: find.byTooltip('返回')));
       await tester.pumpAndSettle();
       expect(find.byType(MarketPluginSheet), findsOneWidget);

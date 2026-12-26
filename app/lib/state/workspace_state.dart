@@ -1,8 +1,8 @@
 // One conversation's workspace as the 文件 page browses it, after the
 // official file panel (`dsh-client-ui-sidebar-files`): one directory at a
 // time, directories first in natural name order, each open directory kept
-// current by its own `workspaceFiles/changes` watch, plus name search over
-// `fileReferences/list` (the `@` completion's index).
+// current by its own `workspaceFiles/changes` watch, plus name and path
+// search over `workspaceFiles/search`.
 
 import 'dart:async';
 import 'dart:typed_data';
@@ -59,7 +59,7 @@ class ClientWorkspaceSource implements WorkspaceSource {
   Stream<DshWorkspaceWatchFrame> watch(String path) => client.watchWorkspace(sessionId, path);
 
   @override
-  Future<List<FileReferenceCandidate>> search(String query) => client.fileReferences(sessionId, query);
+  Future<List<FileReferenceCandidate>> search(String query) => client.workspaceFileCandidates(sessionId, query);
 }
 
 /// Workspace access for one conversation; null while not connected.
@@ -68,21 +68,40 @@ final workspaceSourceProvider = Provider.autoDispose.family<WorkspaceSource?, St
   return client == null ? null : ClientWorkspaceSource(client, sessionId);
 });
 
+// A 0.4 remote workspace has a local stand-in as its header cwd. The list
+// intentionally omits workingDirectoryHost. Request a full projection only
+// when the open chat hasn't already supplied one.
+final _workspaceDirectory = FutureProvider.autoDispose.family<String?, (DshClient, String)>((ref, key) async {
+  final (client, sessionId) = key;
+  return (await client.projections(sessionId))?.executionDirectory;
+});
+
 /// The conversation's working directory — the root the Host lists — when the
 /// app knows it. Null: paths stay relative to it, which the Host resolves.
 final workspaceRootProvider = Provider.autoDispose.family<String?, String>((ref, sessionId) {
-  // Only what the app already has is asked: starting the conversation list
-  // or a chat here would open the Host's streams.
+  final chat = chatProvider(sessionId);
+  final current = ref.exists(chat) ? ref.read(chat.notifier) : null;
+  final snapshot = current?.projections;
+  if (snapshot != null && snapshot.has('workingDirectoryHost')) {
+    final path = snapshot.executionDirectory;
+    return path == null || path.isEmpty ? null : _trimSlash(path);
+  }
   final listed = ref.exists(sessionsProvider)
       ? ref.watch(sessionsProvider.select((s) => s.value?.where((x) => x.sessionId == sessionId).firstOrNull?.cwd))
       : null;
-  if (listed != null && listed.isNotEmpty) return _trimSlash(listed);
-  final chat = chatProvider(sessionId);
-  final header = ref.exists(chat) ? ref.read(chat.notifier).header?.cwd : null;
-  return header == null || header.isEmpty ? null : _trimSlash(header);
+  final header = listed ?? current?.header?.cwd;
+  if (header == null || header.isEmpty) return null;
+  if (ref.watch(workspaceSourceProvider(sessionId)) case ClientWorkspaceSource(:final client)) {
+    final directory = ref.watch(_workspaceDirectory((client, sessionId)));
+    if (!directory.hasValue) return null;
+    if (directory.value case final path? when path.isNotEmpty) return _trimSlash(path);
+  }
+  return _trimSlash(header);
 });
 
-String _trimSlash(String path) => path.length > 1 && path.endsWith('/') ? path.substring(0, path.length - 1) : path;
+String _trimSlash(String path) => path.length > 1 && !RegExp(r'^[A-Za-z]:/$').hasMatch(path) && path.endsWith('/')
+    ? path.substring(0, path.length - 1)
+    : path;
 
 // ── Paths ───────────────────────────────────────────────────────────────────
 
@@ -91,7 +110,11 @@ String _trimSlash(String path) => path.length > 1 && path.endsWith('/') ? path.s
 String workspaceHostPath(String? root, String rel) {
   if (root == null) return rel;
   if (rel.isEmpty) return root;
-  return root == '/' ? '/$rel' : '$root/$rel';
+  if (root.startsWith(r'\\') || RegExp(r'^[A-Za-z]:\\').hasMatch(root)) {
+    final prefix = root.endsWith(r'\') ? root : '$root\\';
+    return prefix + rel.replaceAll('/', r'\');
+  }
+  return root.endsWith('/') ? '$root$rel' : '$root/$rel';
 }
 
 /// [rel] + `/` + [name].
@@ -99,9 +122,7 @@ String workspaceChild(String rel, String name) => rel.isEmpty ? name : '$rel/$na
 
 /// [name] inside the folder the Host knows as [dir] (absolute or relative).
 String _childOf(String dir, String name) {
-  if (dir.isEmpty) return name;
-  if (dir == '/') return '/$name';
-  return '$dir/$name';
+  return dir.isEmpty ? name : workspaceHostPath(dir, name);
 }
 
 /// The folder above [rel] ('' at the top).

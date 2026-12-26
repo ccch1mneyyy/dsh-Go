@@ -47,6 +47,44 @@ void main() {
   }
 
   group('following the host', () {
+    test('0.4 follows environment before upsert, removal and filtered replacements', () async {
+      final host = FakeWorkspaceHost();
+      final container = containerFor(host);
+      container.listen(workspacesProvider, (_, _) {});
+      await _settle();
+      final item = host.seedWorkspace('/root/a')..['defaultEnvironmentId'] = 'env';
+      const env = {
+        'environmentId': 'env',
+        'resources': [
+          {'kind': 'dir', 'path': '/root/a'},
+        ],
+      };
+      host.push({'type': 'environment', 'environment': env});
+      host.push({'type': 'upsert', 'workspace': item});
+      await _settle();
+      WorkspacesState current() => container.read(workspacesProvider);
+      expect(current().environments[current().workspaces.single.defaultEnvironmentId]!.directories, ['/root/a']);
+      host.push({'type': 'environmentRemoved', 'environmentId': 'env'});
+      await _settle();
+      expect(current().environments, isEmpty);
+      host.push({
+        'type': 'replace',
+        'value': {
+          'items': [item],
+          'environments': [env],
+        },
+      });
+      await _settle();
+      expect(current().environments.keys, ['env']);
+      host.push({
+        'type': 'replace',
+        'value': {'items': [], 'environments': []},
+      });
+      await _settle();
+      expect(current().workspaces, isEmpty);
+      expect(current().environments, isEmpty);
+    });
+
     test('baseline, then upsert / order / remove / pinned frames', () async {
       final host = FakeWorkspaceHost(folders: ['/root/a', '/root/b']);
       host.seedWorkspace('/root/a');

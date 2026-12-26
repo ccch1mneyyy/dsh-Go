@@ -175,7 +175,7 @@ class _ExecHostSheetState extends ConsumerState<ExecHostSheet> {
                     onHost: (host) => setState(() => _browsing = host),
                     onAdd: () => unawaited(_add()),
                   )
-                : _Folders(
+                : ExecHostFolders(
                     key: ValueKey(browsing.handle),
                     host: browsing,
                     start: state?.selection?.host == browsing.handle ? state?.selection?.cwd : null,
@@ -380,11 +380,12 @@ class _Snippet extends StatelessWidget {
 
 /// A folder browser on [host]: crumbs to step back up, home, a typed path,
 /// its folders with the hidden ones folded away, and a button to run here.
-class _Folders extends ConsumerStatefulWidget {
-  const _Folders({
+class ExecHostFolders extends ConsumerStatefulWidget {
+  const ExecHostFolders({
     super.key,
     required this.host,
     required this.start,
+    this.connect = false,
     required this.busy,
     required this.onBack,
     required this.onChoose,
@@ -394,16 +395,18 @@ class _Folders extends ConsumerStatefulWidget {
 
   /// The folder chosen before, to open on.
   final String? start;
+  final bool connect;
   final bool busy;
   final VoidCallback onBack;
   final void Function(String cwd) onChoose;
 
   @override
-  ConsumerState<_Folders> createState() => _FoldersState();
+  ConsumerState<ExecHostFolders> createState() => _FoldersState();
 }
 
-class _FoldersState extends ConsumerState<_Folders> {
+class _FoldersState extends ConsumerState<ExecHostFolders> {
   ExecHostDirectoryListing? _listing;
+  StreamIterator<ExecHostProgress>? _connection;
   Object? _error;
 
   /// The path the failed or pending read asked for, to try again.
@@ -429,6 +432,7 @@ class _FoldersState extends ConsumerState<_Folders> {
   @override
   void dispose() {
     _slowTimer?.cancel();
+    unawaited(_connection?.cancel());
     _path.dispose();
     _crumbs.dispose();
     super.dispose();
@@ -446,6 +450,16 @@ class _FoldersState extends ConsumerState<_Folders> {
       _loading = true;
     });
     try {
+      if (widget.connect && _listing == null) {
+        await _connection?.cancel();
+        if (!mounted || seq != _seq) return;
+        final progress = _connection = StreamIterator(client.connectExecHost(widget.host.handle));
+        while (await progress.moveNext()) {
+          if (!mounted || seq != _seq) return;
+          if (progress.current.stage case final stage? when stage != 'connect') setState(() => _slow = true);
+        }
+        if (!mounted || seq != _seq) return;
+      }
       final listing = await client.listExecHostDirectories(widget.host.handle, path: path);
       if (!mounted || seq != _seq) return;
       setState(() {
@@ -661,7 +675,9 @@ class _FoldersState extends ConsumerState<_Folders> {
             padding: const EdgeInsets.fromLTRB(SheetTitleBar.inset, 8, SheetTitleBar.inset, 12),
             child: FilledButton.icon(
               style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(46)),
-              onPressed: listing == null || error != null || widget.busy ? null : () => widget.onChoose(listing.path),
+              onPressed: listing == null || error != null || _loading || widget.busy
+                  ? null
+                  : () => widget.onChoose(listing.path),
               icon: widget.busy
                   ? SizedBox.square(
                       dimension: 16,

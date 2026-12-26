@@ -20,6 +20,10 @@ import '../common/app_sheet.dart';
 import '../common/list_page_row.dart';
 import '../common/sheet_navigator.dart';
 import '../engine_settings/engine_settings_page.dart';
+import '../engine_settings/field_sheets.dart' show FieldSheetFrame, showFieldSheet;
+import '../engine_settings/schema_documentation.dart';
+import '../features/feature_format.dart' show featureErrorText;
+import '../providers/auxiliary_models_page.dart';
 import '../share_code/plugin_share_sheet.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
@@ -50,6 +54,44 @@ Future<void> showMarketPluginSheet(BuildContext context, MarketEntry entry) asyn
     heightFactor: 0.88,
     builder: (_) => SheetNavigator(
       root: (_) => MarketPluginSheet(entry: entry, ownerRoute: ownerRoute),
+    ),
+  );
+}
+
+// An offered package may require a CDN lookup. Read only on explicit demand,
+// and render as inert documentation (no image fetches or executable blocks).
+Future<void> _showBundleDocument(BuildContext context, DshClient client, PluginBundle bundle, String title) {
+  final language = Localizations.localeOf(context).toLanguageTag();
+  late final document = client.readBundleDetail(bundle.name, language);
+  return showFieldSheet<void>(
+    context,
+    (_) => FutureBuilder<BundleDocument?>(
+      future: document,
+      builder: (context, snapshot) {
+        final l10n = context.l10n;
+        if (snapshot.data case final detail?) {
+          return SchemaDocumentationSheet(
+            heading: l10n.pluginsDetailsTitle,
+            title: '$title · ${detail.path}',
+            entries: [SchemaDocumentationEntry(detail.path, detail.markdown, null, null)],
+          );
+        }
+        final error = snapshot.error;
+        final missing = error == null || client.isOptionalEndpointAbsent(error, 'pluginManager/readBundleDetail');
+        return FieldSheetFrame(
+          title: l10n.pluginsDetailsTitle,
+          children: [
+            if (snapshot.connectionState != ConnectionState.done)
+              const Center(child: CircularProgressIndicator())
+            else
+              Text(
+                missing
+                    ? bundle.summary(language) ?? l10n.chatNoDetails
+                    : featureErrorText(l10n.pluginsError, error),
+              ),
+          ],
+        );
+      },
     ),
   );
 }
@@ -568,6 +610,14 @@ class BundleSheet extends ConsumerWidget {
                 margin: EdgeInsets.zero,
                 children: [
                   if (bundle.version case final version?) ListPageRow(title: l10n.commonVersion, value: version),
+                  if (!gone &&
+                      host != null &&
+                      !host.safeMode &&
+                      host.client.supportsEndpoint('pluginManager/readBundleDetail'))
+                    ListPageRow(
+                      title: l10n.pluginsViewDetails,
+                      onTap: () => _showBundleDocument(context, host.client, bundle, display),
+                    ),
                   if (update != null)
                     ListPageRow(
                       title: l10n.marketUpdateAvailable,
@@ -593,6 +643,22 @@ class BundleSheet extends ConsumerWidget {
                   ),
                 ),
               if (!gone) PluginReloadAction(bundle: bundle),
+              if (!gone && bundle.enabled && ref.watch(bundleAuxiliaryTasksProvider(name)).isNotEmpty) ...[
+                const SizedBox(height: 16),
+                ListPageCard(
+                  margin: EdgeInsets.zero,
+                  children: [
+                    ListPageRow(
+                      icon: AppIcons.model,
+                      title: l10n.auxiliaryModels,
+                      chevron: true,
+                      onTap: () => Navigator.of(context).push(
+                        MaterialPageRoute<void>(builder: (_) => AuxiliaryModelsPage(bundleName: name)),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
               if (configSeats.isNotEmpty) ...[
                 // A third-party plugin's own config page in DSH Web: its
                 // schema form, its island page, or the way to DSH Web.

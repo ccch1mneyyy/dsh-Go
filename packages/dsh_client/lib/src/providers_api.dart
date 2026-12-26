@@ -1,5 +1,5 @@
 /// Custom model providers: hand-declared routes of the built-in `llm-pi-ai`
-/// adapter (an OpenAI- or Anthropic-compatible endpoint, a key, a model list).
+/// adapter (a compatible endpoint, a key, a model list).
 ///
 /// The adapter is mounted dormant by the base bundle and registers one route
 /// per entry of its settings section's `providers` dict; the section is
@@ -32,9 +32,13 @@ const String piAiSettingsNs = 'llm-pi-ai';
 enum ProviderApi {
   openaiCompletions('openai-completions'),
   openaiResponses('openai-responses'),
-  anthropicMessages('anthropic-messages');
+  anthropicMessages('anthropic-messages'),
+  googleGenerativeAi('google-generative-ai');
 
   const ProviderApi(this.wire);
+
+  /// The Gemini adapter accepts these five levels only, with identical wire values.
+  static const geminiLevels = ['minimal', 'low', 'medium', 'high', 'xhigh'];
 
   final String wire;
 
@@ -171,6 +175,21 @@ class ProviderModelSpec {
   /// entry that declares no input (absent and empty mean the same).
   bool acceptsImages({List<String> routeDefault = const ['text']}) =>
       (input == null || input!.isEmpty ? routeDefault : input!).contains('image');
+
+  /// A protocol change must not carry OpenAI's off/max or custom wire aliases into Gemini.
+  ProviderModelSpec forProtocol(ProviderApi? api) {
+    final efforts = reasoningEfforts;
+    if (api != ProviderApi.googleGenerativeAi || efforts == null) return this;
+    final levels = {for (final level in ProviderApi.geminiLevels) if (efforts.containsKey(level)) level: level};
+    return ProviderModelSpec(
+      id: id,
+      name: name,
+      contextWindow: contextWindow,
+      maxTokens: maxTokens,
+      input: input,
+      extra: {...extra, 'reasoningEfforts': levels.isEmpty ? false : levels},
+    );
+  }
 
   /// This entry with [levels] as its `reasoningEfforts`, in escalation order.
   /// A level kept from before keeps its configured value; a new one sends
@@ -379,6 +398,7 @@ class ProviderSettings {
     required this.profiles,
     required this.revision,
     this.writable = true,
+    this.supportsGemini = false,
     this.userRoutes = const {},
     this.baseRoutes = const {},
   });
@@ -404,16 +424,21 @@ class ProviderSettings {
     }
     Set<String> routes(Map<String, Object?>? layer) => asMapOrEmpty(layer?['providers']).keys.toSet();
     final providers = asMapOrEmpty(section.value['providers']);
+    final schema = SchemaNode.fromJson(section.rawSchema).effective;
+    final profile = schema.fields?['providers']?.effective.inner?.effective;
+    final protocols = profile?.fields?['api']?.effective.enumValues;
     return ProviderSettings(
       profiles: [for (final entry in providers.entries) ProviderProfile.fromJson(entry.key, entry.value)],
       revision: section.revision,
       writable: section.writable,
+      supportsGemini: protocols?.contains(ProviderApi.googleGenerativeAi.wire) == true,
       userRoutes: routes(section.user),
       baseRoutes: routes(section.base),
     );
   }
 
   final List<ProviderProfile> profiles;
+  final bool supportsGemini;
   final int revision;
   final bool writable;
 

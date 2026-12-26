@@ -40,6 +40,8 @@ class ScheduleTask {
     this.expression,
     this.lastDeliveredAt,
     this.lastDeliveryTargetSessionId,
+    this.executionActive = false,
+    this.deliveryFloorEndsAt,
     this.target,
     this.involvedSessionIds = const [],
     this.status,
@@ -91,6 +93,8 @@ class ScheduleTask {
       expression: asString(map['expression']),
       lastDeliveredAt: DateTime.tryParse(asString(last?['deliveredAt']) ?? ''),
       lastDeliveryTargetSessionId: asString(last?['targetSessionId']),
+      executionActive: map['executionActive'] == true,
+      deliveryFloorEndsAt: DateTime.tryParse(asString(map['deliveryFloorEndsAt']) ?? ''),
     );
   }
 
@@ -133,6 +137,12 @@ class ScheduleTask {
 
   /// Actual recipient of the latest inbox delivery; absent on legacy receipts.
   final String? lastDeliveryTargetSessionId;
+  final bool executionActive;
+  final DateTime? deliveryFloorEndsAt;
+
+  /// New-session destinations are not linked chats until the first delivery.
+  String? get workspaceId => asString(asMap(target?['create'])?['workspaceId']);
+  String? get cwd => asString(asMap(target?['create'])?['cwd']);
 
   /// The stored record as returned (for `schedule/update`'s `expected`).
   final Map<String, Object?> record;
@@ -203,6 +213,8 @@ class JobInfo {
     required this.kind,
     required this.label,
     required this.status,
+    this.description,
+    this.attached = false,
     this.progress,
     this.detail,
     this.startedAt,
@@ -218,6 +230,8 @@ class JobInfo {
       id: id,
       kind: asString(map['kind']) ?? 'bash',
       label: asString(map['label']) ?? id,
+      description: asString(map['description']),
+      attached: map['attached'] == true,
       status: asString(map['status']) ?? 'running',
       progress: asString(map['progress']),
       detail: asString(map['detail']),
@@ -232,6 +246,10 @@ class JobInfo {
 
   /// Usually the command line.
   final String label;
+  final String? description;
+
+  /// Present on foreground jobs until they join the background roster.
+  final bool attached;
 
   /// `running`, `stopping`, `completed`, `killed` or `failed`.
   final String status;
@@ -369,6 +387,7 @@ class SettingsSection {
     this.writable = true,
     this.user,
     this.base,
+    this.rawSchema,
   });
 
   /// Reads one namespace view; [writable] comes from the describe envelope.
@@ -381,10 +400,12 @@ class SettingsSection {
       writable: writable,
       user: asMap(map['user']),
       base: asMap(map['base']),
+      rawSchema: map['schema'],
     );
   }
 
   final String ns;
+  final Object? rawSchema;
 
   /// Resolved value: schema defaults, then the composition base, then the
   /// user layer (secrets redacted).
@@ -546,9 +567,15 @@ extension FeaturesApi on DshClient {
 
   /// `job/list`: the session's jobs, the whole set on every change. Jobs live
   /// in the Host process's memory: a restart forgets them.
-  Stream<List<JobInfo>> watchJobs(String sessionId) => _items('job/list', {
-    'request': {'sessionId': sessionId},
-  }).map((item) => [for (final j in asListOrEmpty(asMap(item)?['jobs'])) ?JobInfo.fromJson(j)]);
+  Stream<List<JobInfo>> watchJobs(String sessionId) =>
+      _items('job/list', {
+        'request': {'sessionId': sessionId},
+      }).map(
+        (item) => [
+          for (final j in asListOrEmpty(asMap(item)?['jobs']))
+            if (JobInfo.fromJson(j) case final job? when !job.attached) job,
+        ],
+      );
 
   /// `job/follow`: `opened`, then output chunks from [from] (default: the
   /// earliest kept), then one `status` frame when the job ends.

@@ -29,6 +29,50 @@ void main() {
     return client;
   }
 
+  test('schedule creation uses a typed timing and a project id without guessing its directory', () async {
+    final client = await connect();
+    host.handlers['schedule/create'] = (args) {
+      expect(args['request'], {
+        'title': 'Reminder',
+        'prompt': 'Check',
+        'timing': {'kind': 'every', 'every_seconds': 3600},
+        'target': {
+          'kind': 'new',
+          'create': {'workspaceId': 'ws-1'},
+        },
+      });
+      return ok({...task('new'), 'target': (args['request'] as Map)['target']});
+    };
+    final created = await client.createSchedule(
+      title: 'Reminder',
+      prompt: 'Check',
+      timing: const EveryTiming(3600),
+      workspaceId: 'ws-1',
+      newEachRun: true,
+    );
+    expect(created.workspaceId, 'ws-1');
+    expect(created.cwd, isNull);
+    expect(created.sessionId, isNull);
+    host.handlers['schedule/view'] = (args) {
+      expect(args, {
+        'request': {'id': created.id},
+      });
+      return ok({...task('new'), 'executionActive': true, 'deliveryFloorEndsAt': '2026-11-06T00:00:00Z'});
+    };
+    final current = await client.viewSchedule(created.id);
+    expect(current!.executionActive, isTrue);
+    expect(current.deliveryFloorEndsAt, DateTime.utc(2026, 11, 6));
+    host.handlers['schedule/view'] = (_) => ok({'id': created.id, 'code': 'schedule_not_found'});
+    expect(await client.viewSchedule(created.id), isNull);
+    host.handlers['schedule/deliveryLimits'] = (_) => ok({'newSessionIntervalSeconds': 90});
+    host.handlers['schedule/deleteInactive'] = (args) {
+      expect(args, isEmpty);
+      return ok({'deleted': 2});
+    };
+    expect(await client.newSessionIntervalSeconds(), 90);
+    expect(await client.deleteEndedSchedules(), 2);
+  });
+
   test('catalog preserves all targets and paused/ended state without fake session IDs', () async {
     host.handlers['schedule/catalog'] = (_) =>
         ok([task('session'), task('new_once', status: 'paused'), task('new', status: 'ended')]);

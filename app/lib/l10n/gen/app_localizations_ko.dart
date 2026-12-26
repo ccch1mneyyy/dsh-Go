@@ -4224,6 +4224,27 @@ class L10nKo extends L10n {
   String get androidShellErrorUnknown => '작업 결과를 확인하지 못했어요. 먼저 결과를 확인하세요. 이미 전송된 명령은 자동으로 재시도하지 마세요.';
 
   @override
+  String get auxiliaryModels => '보조 모델';
+
+  @override
+  String get auxiliaryAutomatic => '자동';
+
+  @override
+  String get auxiliaryPrimary => '대화 모델 사용';
+
+  @override
+  String get auxiliaryShared => '기본 보조 모델 사용';
+
+  @override
+  String get auxiliaryHistory => '대화 기록이 다른 제공업체에 전송될 수 있어요.';
+
+  @override
+  String get auxiliaryAccess => '이 모델은 전체 접근 권한이 있는 도구 호출을 승인할 수 있어요.';
+
+  @override
+  String get auxiliarySessionLog => '제목 요청이 다른 제공업체로 전송될 수 있어요. 세션 로그 업로드가 켜져 있으면 세션 이벤트와 환경 정보가 DeepSeek에도 전송될 수 있어요.';
+
+  @override
   String get androidBackgroundProtectionTitle => '강화 백그라운드 보호';
 
   @override
@@ -7721,6 +7742,17 @@ class L10nKo extends L10n {
   String chatHtmlFixMessage(String title, String errors) {
     return '웹페이지 \'$title\' 실행 중 오류가 발생했어요:\n$errors\n오류를 수정한 뒤 전체 HTML을 다시 보내 주세요.';
   }
+
+  @override
+  String get chatResumeQueue => '대기열 다시 시작';
+
+  @override
+  String chatQuestionRejectCountdown(int seconds) {
+    return '$seconds초 후 자동 거절';
+  }
+
+  @override
+  String get chatQuestionHoldTimeout => '카운트다운 중지';
 
   @override
   String get commonCancel => '취소';
@@ -18209,7 +18241,7 @@ class L10nKo extends L10n {
   String get mcpAddTitle => 'MCP 서버 추가';
 
   @override
-  String get mcpImport => 'Codex / Claude Code에서 가져오기';
+  String get mcpImport => '다른 앱에서 가져오기';
 
   @override
   String get mcpOff => '꺼짐';
@@ -18386,6 +18418,9 @@ class L10nKo extends L10n {
   String mcpImportUnreadable(String path) {
     return '이 파일을 읽을 수 없어요: $path';
   }
+
+  @override
+  String get mcpImportHeld => '이 파일의 MCP 서버는 모두 이미 추가되었어요';
 
   @override
   String get mcpImportEmpty => '가져올 MCP 서버가 없어요';
@@ -26998,6 +27033,29 @@ class L10nKo extends L10n {
   @override
   String get phoneRuntimeUpgradeRunning =>
       '이전 엔진이나 백그라운드 프로세스가 아직 완전히 종료되지 않아 업데이트를 시작하지 않았어요. 로컬 엔진을 중지하고 정리가 끝난 뒤 다시 시도해 주세요. 환경을 초기화할 필요는 없어요.';
+
+  @override
+  String get scheduleEachNew => '실행할 때마다 새 채팅 시작';
+
+  @override
+  String scheduleSpacing(int seconds) {
+    return '새 채팅을 만들려면 최소 $seconds초 간격이 필요해요';
+  }
+
+  @override
+  String get schedulePause => '작업 일시 중지';
+
+  @override
+  String get scheduleResume => '작업 재개';
+
+  @override
+  String get scheduleClearEnded => '종료된 작업 삭제';
+
+  @override
+  String get scheduleClearEndedHint => '이 호스트에서 종료된 모든 작업과 실행 기록을 영구 삭제할까요? 일시 중지된 작업은 유지돼요.';
+
+  @override
+  String get scheduleCreating => '작업 생성 중';
 
   @override
   String get schemaDocumentationTitle => '필드 설명';
@@ -39683,6 +39741,34 @@ class L10nKo extends L10n {
   String get workshopPublishLetGoUnsupported => '이 버전에서는 여기에서 기록을 지울 수 없어요.';
 
   @override
+  String get workspaceDirectories => '작업 공간 폴더';
+
+  @override
+  String get workspaceDirectoriesHint =>
+      '기본 폴더가 작업 디렉터리가 됩니다. 이 환경을 사용하는 대화에는 다음 턴부터 변경 사항이 적용됩니다. 폴더를 제거해도 파일은 유지됩니다.';
+
+  @override
+  String get workspaceMainDirectory => '기본 폴더';
+
+  @override
+  String get workspaceMakeMain => '기본 폴더로 설정';
+
+  @override
+  String get workspaceAddDirectory => '폴더 추가';
+
+  @override
+  String get workspaceDirectoriesInvalid => '폴더를 사용할 수 있는지, 중복된 폴더가 없는지 확인하세요.';
+
+  @override
+  String get workspaceDirectoriesChanged => '다른 곳에서 폴더 목록을 변경했습니다. 다시 열어 주세요.';
+
+  @override
+  String get workspaceExecHosts => '원격 실행 호스트';
+
+  @override
+  String get workspaceExecHostHint => '새 대화에서 이 호스트의 명령 실행 및 파일 읽기와 쓰기';
+
+  @override
   String get workspaceRecoveryTitle => '워크스페이스 인덱스 복구';
 
   @override
@@ -39725,4 +39811,61 @@ class L10nKo extends L10n {
 
   @override
   String get workspaceRecoveryFailed => '작업을 완료하지 못했어요. 엔진 상태와 로그를 확인해 주세요. 현재 적용된 모드는 이 페이지 표시를 기준으로 해요.';
+
+  @override
+  String get worktreeBase => '기준 브랜치';
+
+  @override
+  String get worktreeName => '새 브랜치 이름 (비워두면 자동 생성)';
+
+  @override
+  String get worktreeUse => '워크트리에서 시작';
+
+  @override
+  String get worktreeCancel => '요청을 취소하고 원래 프로젝트에서 실행';
+
+  @override
+  String get worktreeLeave => '원래 프로젝트에서 계속';
+
+  @override
+  String get worktreeRestore => '워크트리 복원';
+
+  @override
+  String get worktreeStop => '생성 중지';
+
+  @override
+  String get worktreeMissing => '워크트리가 없습니다';
+
+  @override
+  String get worktreeCreating => '워크트리 준비 중';
+
+  @override
+  String get worktreePending => '다음 턴에 워크트리 사용';
+
+  @override
+  String get worktreeWaiting => '메시지가 워크트리를 기다리는 중입니다';
+
+  @override
+  String get worktreeUnavailable => '이 디렉터리에서 Git 워크트리를 사용할 수 없습니다';
+
+  @override
+  String get worktreeFailed => '워크트리 작업 실패';
+
+  @override
+  String get worktreeFetched => '가져온 브랜치 사용';
+
+  @override
+  String get worktreeBlocked => '현재 권한으로는 여기에 워크트리를 만들 수 없습니다';
+
+  @override
+  String get worktreeCleanupFailed => '대화를 보관했지만 워크트리 정리에 실패했습니다';
+
+  @override
+  String get worktreeNameTaken => '이미 존재하는 브랜치 이름입니다';
+
+  @override
+  String get worktreeInvalidName => '잘못된 브랜치 이름입니다';
+
+  @override
+  String get worktreeSearch => '브랜치 검색';
 }

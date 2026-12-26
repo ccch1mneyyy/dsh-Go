@@ -36,6 +36,7 @@ ProviderApi? dshApiOf(Map<String, String> endpoints) => switch (endpoints) {
   {'openai': final url} when url.isNotEmpty => ProviderApi.openaiCompletions,
   {'anthropic': final url} when url.isNotEmpty => ProviderApi.anthropicMessages,
   {'responses': final url} when url.isNotEmpty => ProviderApi.openaiResponses,
+  {'gemini': final url} when url.isNotEmpty => ProviderApi.googleGenerativeAi,
   _ => null,
 };
 
@@ -43,6 +44,7 @@ String _dshProtocol(ProviderApi api) => switch (api) {
   ProviderApi.openaiCompletions => 'openai',
   ProviderApi.anthropicMessages => 'anthropic',
   ProviderApi.openaiResponses => 'responses',
+  ProviderApi.googleGenerativeAi => 'gemini',
 };
 
 /// Whether DSH can be given the channel as a route of its own: an address of

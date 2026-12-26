@@ -173,7 +173,11 @@ void main() {
       expect(client.closed, isTrue);
     }
   });
-  for (final api in ProviderApi.values) {
+  test('a Host-only Gemini route never builds a direct operator request', () {
+    expect(() => _model(ProviderApi.googleGenerativeAi).body('rules', 'input'), throwsA(isA<PhoneOperatorModelError>()));
+  });
+
+  for (final api in ProviderApi.values.where((api) => api != ProviderApi.googleGenerativeAi)) {
     test('only the configured image model embeds a JPEG in the $api user input', () {
       final bytes = Uint8List.fromList([2, 5, 9]);
       for (final enabled in [false, true]) {
@@ -193,6 +197,7 @@ void main() {
               ? [
                   {'type': api == ProviderApi.openaiResponses ? 'input_text' : 'text', 'text': 'current'},
                   switch (api) {
+                    ProviderApi.googleGenerativeAi => throw StateError('Host-only protocol'),
                     ProviderApi.anthropicMessages => {
                       'type': 'image',
                       'source': {'type': 'base64', 'media_type': 'image/jpeg', 'data': 'AgUJ'},
@@ -310,7 +315,7 @@ void main() {
   });
 
   test('a quiet EOF never means a successful model response', () async {
-    for (final protocol in ProviderApi.values) {
+    for (final protocol in ProviderApi.values.where((api) => api != ProviderApi.googleGenerativeAi)) {
       final client = _Client(Future.value(http.StreamedResponse(const Stream.empty(), 200)));
       await expectLater(_stream(client, protocol).toList(), throwsA(isA<PhoneOperatorModelError>()));
       expect(client.closed, isTrue);

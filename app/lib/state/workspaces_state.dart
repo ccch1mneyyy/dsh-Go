@@ -43,6 +43,7 @@ class WorkspacesState {
   const WorkspacesState({
     this.status = WorkspacesStatus.offline,
     this.workspaces = const [],
+    this.environments = const {},
     this.pinnedSessionIds = const [],
     this.archivedSessionIds = const [],
   });
@@ -51,6 +52,7 @@ class WorkspacesState {
 
   /// Registry order (newest first unless reordered elsewhere).
   final List<Workspace> workspaces;
+  final Map<String, WorkspaceEnvironment> environments;
 
   /// Pinned conversations, most recently pinned first.
   final List<String> pinnedSessionIds;
@@ -69,11 +71,13 @@ class WorkspacesState {
   WorkspacesState copyWith({
     WorkspacesStatus? status,
     List<Workspace>? workspaces,
+    Map<String, WorkspaceEnvironment>? environments,
     List<String>? pinnedSessionIds,
     List<String>? archivedSessionIds,
   }) => WorkspacesState(
     status: status ?? this.status,
     workspaces: workspaces ?? this.workspaces,
+    environments: environments ?? this.environments,
     pinnedSessionIds: pinnedSessionIds ?? this.pinnedSessionIds,
     archivedSessionIds: archivedSessionIds ?? this.archivedSessionIds,
   );
@@ -85,6 +89,7 @@ class WorkspacesState {
 /// replies, and a removed workspace never comes back from late data.
 class WorkspacesController extends Notifier<WorkspacesState> {
   final Map<String, Workspace> _rows = {};
+  final Map<String, WorkspaceEnvironment> _environments = {};
   List<String> _order = const [];
   final Set<String> _removed = {};
   DshClient? _client;
@@ -94,6 +99,7 @@ class WorkspacesController extends Notifier<WorkspacesState> {
   WorkspacesState build() {
     final r = ref;
     _rows.clear();
+    _environments.clear();
     _order = const [];
     _removed.clear();
     final conn = r.watch(readListLiveConnectionProvider);
@@ -115,6 +121,9 @@ class WorkspacesController extends Notifier<WorkspacesState> {
   void _onFrame(WorkspaceUpdate update) {
     final full = update is WorkspaceBaseline ? update : workspaceReplaceFrame(update);
     if (full != null) {
+      _environments
+        ..clear()
+        ..addEntries(full.environments.map((e) => MapEntry(e.environmentId, e)));
       _rows
         ..clear()
         ..addEntries(full.workspaces.map((w) => MapEntry(w.workspaceId, w)));
@@ -123,6 +132,10 @@ class WorkspacesController extends Notifier<WorkspacesState> {
       return;
     }
     switch (update) {
+      case WorkspaceEnvironmentChanged(:final environment):
+        _environments[environment.environmentId] = environment;
+      case WorkspaceEnvironmentRemoved(:final environmentId):
+        _environments.remove(environmentId);
       case WorkspaceUpsert(:final workspace):
         _upsert(workspace, fromStream: true);
       case WorkspaceRemoved(:final workspaceId):
@@ -170,6 +183,7 @@ class WorkspacesController extends Notifier<WorkspacesState> {
     final next = state.copyWith(
       status: status,
       workspaces: ordered,
+      environments: Map.unmodifiable(_environments),
       pinnedSessionIds: pinned,
       archivedSessionIds: archived,
     );

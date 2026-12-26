@@ -121,6 +121,20 @@ void main() {
       DshClient.connect(baseUri: host.baseUri, token: FakeDsh.token, muxOptions: fastMux, startMux: startMux);
 
   group('pluginManager wrappers', () {
+    test('readBundleDetail asks the Host for a localized document and preserves absence', () async {
+      final client = await connect();
+      addTearDown(client.close);
+      host.handlers['pluginManager/readBundleDetail'] = (args) {
+        expect(args, {'name': 'novel-writer', 'language': 'zh-CN'});
+        return ok({'status': 'found', 'origin': 'locale', 'path': 'guide.zh.md', 'markdown': '# 使用指南'});
+      };
+      final detail = await client.readBundleDetail('novel-writer', 'zh-CN');
+      expect(detail?.path, 'guide.zh.md');
+      expect(detail?.markdown, '# 使用指南');
+      host.handlers['pluginManager/readBundleDetail'] = (_) => ok({'status': 'none'});
+      expect(await client.readBundleDetail('novel-writer', 'en'), isNull);
+    });
+
     test('listBundles parses installed, optional and on-demand bundles', () async {
       host.handlers['pluginManager/listBundles'] = (args) {
         expect(args, isEmpty);

@@ -1,0 +1,5 @@
+{
+  "chatResumeQueue": "キューを再開",
+  "chatQuestionRejectCountdown": "あと{seconds}秒で自動的に拒否",
+  "chatQuestionHoldTimeout": "カウントダウンを停止"
+}

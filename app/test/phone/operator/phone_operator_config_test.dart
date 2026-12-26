@@ -225,6 +225,7 @@ void main() {
       phoneOperatorEndpoint(ProviderApi.openaiCompletions, 'https://example.invalid/v1/')?.path,
       '/v1/chat/completions',
     );
+    expect(phoneOperatorEndpoint(ProviderApi.googleGenerativeAi, 'https://example.invalid/v1beta'), isNull);
     expect(phoneOperatorEndpoint(ProviderApi.openaiResponses, 'https://example.invalid/v1')?.path, '/v1/responses');
     expect(phoneOperatorEndpoint(ProviderApi.openaiResponses, 'file:///local'), isNull);
   });

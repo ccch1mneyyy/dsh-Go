@@ -1,0 +1,5 @@
+{
+  "chatResumeQueue": "Resume queue",
+  "chatQuestionRejectCountdown": "Automatic rejection in {seconds}s",
+  "chatQuestionHoldTimeout": "Stop countdown"
+}

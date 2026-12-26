@@ -11,6 +11,7 @@ library;
 import 'dart:convert';
 
 import 'background_session_read.dart';
+import 'errors.dart';
 import 'json.dart';
 import 'models.dart';
 import 'session_api.dart';
@@ -180,6 +181,9 @@ class PluginBundleRow {
   /// Loader entry carrying this row (for [PluginsApi.setPluginEnabled]).
   final String? entryId;
 }
+
+/// A locale-specific plugin document or the package README, selected by the Host.
+typedef BundleDocument = ({String origin, String path, String markdown});
 
 /// One `pluginManager/listBundles` item.
 class PluginBundle {
@@ -642,6 +646,16 @@ extension PluginsApi on DshClient {
     return asListOrEmpty(await rpc.call('pluginManager/listBundles'))
         .map(PluginBundle.fromJson)
         .toList(growable: false);
+  }
+
+  Future<BundleDocument?> readBundleDetail(String name, String language) async {
+    final result = await rpc.call('pluginManager/readBundleDetail', {'name': name, 'language': language});
+    return switch (result) {
+      {'status': 'none'} => null,
+      {'status': 'found', 'origin': final String origin, 'path': final String path, 'markdown': final String markdown} =>
+          (origin: origin, path: path, markdown: markdown),
+      _ => throw const DshProtocolException('pluginManager/readBundleDetail: invalid document'),
+    };
   }
 
   Future<List<PluginEntry>> listPlugins() async {

@@ -171,6 +171,7 @@ void main() {
           'id': 'job-1',
           'kind': 'bash',
           'label': 'npm run dev',
+          'description': 'Start preview',
           'status': 'running',
           'startedAt': 1761300000000,
           'output': {'total': 12, 'earliest': 0},
@@ -178,7 +179,10 @@ void main() {
         if (endpoint == 'job/list') {
           socket.item(streamId, {
             'type': 'rows',
-            'jobs': [job],
+            'jobs': [
+              job,
+              {...job, 'id': 'pending', 'attached': true},
+            ],
           });
           socket.item(streamId, {
             'type': 'rows',
@@ -219,12 +223,13 @@ void main() {
       });
       expect(sets.first.single.live, isTrue);
       expect(sets.first.single.label, 'npm run dev');
+      expect(sets.first.single.description, 'Start preview');
       expect(sets.first.single.startedAt, DateTime.fromMillisecondsSinceEpoch(1761300000000));
       expect(sets.last.single.status, 'completed');
       expect(sets.last.single.live, isFalse);
 
       final frames = await client.followJob('session-1', 'job-1').toList();
-      expect(frames[0], isA<JobOpened>());
+      expect((frames[0] as JobOpened).job.description, 'Start preview');
       final output = frames[1] as JobOutput;
       expect(output.chunks.map((c) => c.text).join(), 'ready\nwarn\n');
       expect(output.chunks.last.channel, 'stderr');

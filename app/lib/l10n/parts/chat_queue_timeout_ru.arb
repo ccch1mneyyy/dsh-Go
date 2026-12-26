@@ -1,0 +1,5 @@
+{
+  "chatResumeQueue": "Возобновить очередь",
+  "chatQuestionRejectCountdown": "Автоматический отказ через {seconds} с",
+  "chatQuestionHoldTimeout": "Остановить отсчёт"
+}

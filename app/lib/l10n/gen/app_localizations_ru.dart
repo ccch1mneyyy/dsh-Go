@@ -4523,6 +4523,28 @@ class L10nRu extends L10n {
       'Не удалось подтвердить результат. Сначала проверьте его — не повторяйте отправленную команду автоматически.';
 
   @override
+  String get auxiliaryModels => 'Вспомогательные модели';
+
+  @override
+  String get auxiliaryAutomatic => 'Автоматически';
+
+  @override
+  String get auxiliaryPrimary => 'Использовать модель чата';
+
+  @override
+  String get auxiliaryShared => 'Стандартная вспомогательная модель';
+
+  @override
+  String get auxiliaryHistory => 'История чата может быть отправлена другому провайдеру.';
+
+  @override
+  String get auxiliaryAccess => 'Эта модель может одобрять вызовы инструментов с полным доступом.';
+
+  @override
+  String get auxiliarySessionLog =>
+      'Запросы на создание заголовков могут передаваться другому провайдеру. При включённой отправке журналов DeepSeek также может получать события сеанса и данные об окружении.';
+
+  @override
   String get androidBackgroundProtectionTitle => 'Усиленная защита в фоне';
 
   @override
@@ -8524,6 +8546,17 @@ class L10nRu extends L10n {
   String chatHtmlFixMessage(String title, String errors) {
     return 'На странице «$title» возникли ошибки:\n$errors\nИсправьте их и снова выдайте полный HTML.';
   }
+
+  @override
+  String get chatResumeQueue => 'Возобновить очередь';
+
+  @override
+  String chatQuestionRejectCountdown(int seconds) {
+    return 'Автоматический отказ через $seconds с';
+  }
+
+  @override
+  String get chatQuestionHoldTimeout => 'Остановить отсчёт';
 
   @override
   String get commonCancel => 'Отмена';
@@ -19750,7 +19783,7 @@ class L10nRu extends L10n {
   String get mcpAddTitle => 'Добавить сервер MCP';
 
   @override
-  String get mcpImport => 'Импорт из Codex / Claude Code';
+  String get mcpImport => 'Импорт из других приложений';
 
   @override
   String get mcpOff => 'Отключён';
@@ -19931,6 +19964,9 @@ class L10nRu extends L10n {
   String mcpImportUnreadable(String path) {
     return 'Не удалось прочитать файл: $path';
   }
+
+  @override
+  String get mcpImportHeld => 'Все MCP-серверы из этого файла уже добавлены';
 
   @override
   String get mcpImportEmpty => 'В файле нет серверов MCP';
@@ -29301,6 +29337,30 @@ class L10nRu extends L10n {
   @override
   String get phoneRuntimeUpgradeRunning =>
       'Прежний движок или фоновые процессы ещё завершаются, поэтому обновление не началось. Остановите локальный движок, дождитесь завершения и повторите — сброс не требуется.';
+
+  @override
+  String get scheduleEachNew => 'Новый чат при каждом запуске';
+
+  @override
+  String scheduleSpacing(int seconds) {
+    return 'Между созданием чатов должно пройти не менее $seconds с';
+  }
+
+  @override
+  String get schedulePause => 'Приостановить задачу';
+
+  @override
+  String get scheduleResume => 'Возобновить задачу';
+
+  @override
+  String get scheduleClearEnded => 'Удалить завершённые задачи';
+
+  @override
+  String get scheduleClearEndedHint =>
+      'Удалить все завершённые задачи на этом хосте вместе с историей запусков без возможности восстановления? Приостановленные задачи останутся.';
+
+  @override
+  String get scheduleCreating => 'Создание задачи';
 
   @override
   String get schemaDocumentationTitle => 'Описание полей';
@@ -43400,6 +43460,34 @@ class L10nRu extends L10n {
   String get workshopPublishLetGoUnsupported => 'В этой версии сбросить запись отсюда нельзя.';
 
   @override
+  String get workspaceDirectories => 'Папки рабочего пространства';
+
+  @override
+  String get workspaceDirectoriesHint =>
+      'Основная папка служит рабочим каталогом по умолчанию. Изменения вступят в силу на следующем ходу чатов с этим окружением. При удалении папки из списка файлы сохранятся.';
+
+  @override
+  String get workspaceMainDirectory => 'Основная папка';
+
+  @override
+  String get workspaceMakeMain => 'Сделать основной';
+
+  @override
+  String get workspaceAddDirectory => 'Добавить папку';
+
+  @override
+  String get workspaceDirectoriesInvalid => 'Убедитесь, что папки доступны и не повторяются.';
+
+  @override
+  String get workspaceDirectoriesChanged => 'Список папок изменён в другом месте. Откройте его заново.';
+
+  @override
+  String get workspaceExecHosts => 'Удалённые хосты выполнения';
+
+  @override
+  String get workspaceExecHostHint => 'В новых чатах команды и работа с файлами выполняются на этом хосте';
+
+  @override
   String get workspaceRecoveryTitle => 'Восстановление индекса рабочей области';
 
   @override
@@ -43447,4 +43535,61 @@ class L10nRu extends L10n {
   @override
   String get workspaceRecoveryFailed =>
       'Операция не завершена. Проверьте статус и журналы движка; на этой странице показан активный режим.';
+
+  @override
+  String get worktreeBase => 'Базовая ветка';
+
+  @override
+  String get worktreeName => 'Новая ветка (пусто для автогенерации)';
+
+  @override
+  String get worktreeUse => 'Начать в рабочем дереве';
+
+  @override
+  String get worktreeCancel => 'Отменить запрос и запустить в исходном проекте';
+
+  @override
+  String get worktreeLeave => 'Продолжить в исходном проекте';
+
+  @override
+  String get worktreeRestore => 'Восстановить рабочее дерево';
+
+  @override
+  String get worktreeStop => 'Остановить создание';
+
+  @override
+  String get worktreeMissing => 'Рабочее дерево отсутствует';
+
+  @override
+  String get worktreeCreating => 'Подготовка рабочего дерева';
+
+  @override
+  String get worktreePending => 'Использовать рабочее дерево на следующем шаге';
+
+  @override
+  String get worktreeWaiting => 'Сообщение ожидает готовности рабочего дерева';
+
+  @override
+  String get worktreeUnavailable => 'В этом каталоге нет доступного рабочего дерева Git';
+
+  @override
+  String get worktreeFailed => 'Ошибка операции с рабочим деревом';
+
+  @override
+  String get worktreeFetched => 'Использовать загруженную ветку';
+
+  @override
+  String get worktreeBlocked => 'Недостаточно прав для создания рабочего дерева';
+
+  @override
+  String get worktreeCleanupFailed => 'Чат в архиве, но очистить рабочее дерево не удалось';
+
+  @override
+  String get worktreeNameTaken => 'Ветка с таким именем уже существует';
+
+  @override
+  String get worktreeInvalidName => 'Недопустимое имя ветки';
+
+  @override
+  String get worktreeSearch => 'Поиск веток';
 }

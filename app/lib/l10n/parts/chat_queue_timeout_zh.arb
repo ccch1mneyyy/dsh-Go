@@ -1,0 +1,12 @@
+{
+  "chatResumeQueue": "继续发送队列",
+  "chatQuestionRejectCountdown": "{seconds} 秒后自动拒绝",
+  "chatQuestionHoldTimeout": "暂停倒计时",
+  "@chatQuestionRejectCountdown": {
+    "placeholders": {
+      "seconds": {
+        "type": "int"
+      }
+    }
+  }
+}

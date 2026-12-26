@@ -40,6 +40,7 @@ Future<String?> showDirectoryPicker(
   BuildContext context, {
   String? title,
   String? confirmLabel,
+  Widget? extraLocations,
   void Function(ModalRoute<Object?> route, Route<dynamic>? nextRoute)? onRouteChanged,
 }) {
   final l10n = context.l10n;
@@ -49,6 +50,7 @@ Future<String?> showDirectoryPicker(
     onRouteChanged: onRouteChanged,
     builder: (_) => DirectoryLocationsSheet(
       title: title ?? l10n.remoteDirectoryPickerTitle,
+      extraLocations: extraLocations,
       confirmLabel: confirmLabel ?? l10n.remoteDirectoryChoose,
       onRouteChanged: onRouteChanged,
     ),
@@ -117,7 +119,15 @@ bool _canUseSystemPickerFallback(Object? error, HostConnection? conn) =>
 /// The picker's first step (a sheet): places to start, recent places,
 /// 「输入路径」.
 class DirectoryLocationsSheet extends ConsumerStatefulWidget {
-  const DirectoryLocationsSheet({super.key, required this.title, required this.confirmLabel, this.onRouteChanged});
+  const DirectoryLocationsSheet({
+    super.key,
+    required this.title,
+    required this.confirmLabel,
+    this.extraLocations,
+    this.onRouteChanged,
+  });
+
+  final Widget? extraLocations;
 
   final String title;
   final String confirmLabel;
@@ -225,6 +235,7 @@ class _DirectoryLocationsSheetState extends ConsumerState<DirectoryLocationsShee
                         ListPageRow(icon: s.icon, title: s.title, subtitle: s.subtitle, onTap: () => _browse(s.path)),
                     ],
                   ),
+                ?widget.extraLocations,
                 if (canBrowse && places.isNotEmpty)
                   SheetGroup(
                     title: l10n.remoteDirectoryRecent,

@@ -92,6 +92,22 @@ final agentPresetsProvider = FutureProvider.autoDispose<List<AgentPresetInfo>?>(
   return client.listAgentPresets();
 });
 
+/// A missing or broken roster must not mask a session's recorded preset.
+final sessionPresetLabelProvider = FutureProvider.autoDispose.family<AgentPresetInfo?, String>((ref, sessionId) async {
+  final client = _client(ref);
+  if (client == null || !client.supportsEndpoint('agentPresets/label')) return null;
+  _refreshOn(ref, client, const {'agent-preset/selected'});
+  return client.agentPresetLabel(sessionId);
+}, retry: (_, _) => null);
+
+/// A started session may have a live composition but no recorded preset.
+final composedAgentPresetProvider = FutureProvider.autoDispose.family<String?, String>((ref, sessionId) async {
+  final client = _client(ref);
+  if (client == null || !client.supportsEndpoint('agentPresets/composed')) return null;
+  _refreshOn(ref, client, const {'agent-preset/selected'});
+  return client.composedAgentPreset(sessionId);
+}, retry: (_, _) => null);
+
 /// One preset's YAML.
 final agentPresetDocumentProvider = FutureProvider.autoDispose.family<AgentPresetDocument, String>((ref, id) async {
   final client = _client(ref);

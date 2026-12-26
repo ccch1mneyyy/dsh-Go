@@ -25,7 +25,9 @@ PhoneOperatorModel? officialPhoneOperatorModel(ModelInfo model, String key, {req
 }
 
 bool keyedPhoneOperatorRoute(ProviderProfile profile) =>
-    profile.handDeclared && (profile.apiKeyEnv?.trim().isNotEmpty ?? false);
+    profile.handDeclared &&
+    profile.protocol != ProviderApi.googleGenerativeAi &&
+    (profile.apiKeyEnv?.trim().isNotEmpty ?? false);
 
 /// Verify this local credential once per route. Each lookup takes an entry from the actual host catalog.
 typedef PhoneOperatorModelLookup = PhoneOperatorModel? Function(ModelInfo model);
@@ -290,7 +292,9 @@ Uri? phoneOperatorEndpoint(ProviderApi api, String baseUrl) {
     ProviderApi.anthropicMessages => '/v1/messages',
     ProviderApi.openaiCompletions => '/chat/completions',
     ProviderApi.openaiResponses => '/responses',
+    ProviderApi.googleGenerativeAi => null,
   };
+  if (suffix == null) return null;
   var path = base.path.replaceFirst(RegExp(r'/+$'), '');
   if (!path.endsWith(suffix)) {
     path += api == ProviderApi.anthropicMessages && path.endsWith('/v1') ? '/messages' : suffix;

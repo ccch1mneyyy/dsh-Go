@@ -15,7 +15,7 @@ final _epochActivations = Expando<_EpochActivation>('epochActivation');
 class _ActivationGeneration {
   _ActivationGeneration(this.generation);
   final MuxGeneration generation;
-  Future<bool>? release;
+  Future<String?>? release;
   final requests = <String, Future<bool>>{};
 }
 
@@ -51,15 +51,11 @@ extension SessionActivationApi on DshClient {
     if (address['kind'] != 'session') return Future.value(false);
     final epochState = _epochActivations[epoch] ??= _EpochActivation();
     if (epochState.requested) return Future.value(true);
-    var state = _releaseChecks[this];
-    if (state == null || !identical(state.generation, generation)) {
-      state = _ActivationGeneration(generation!);
-      _releaseChecks[this] = state;
-    }
-    final evidence = state;
+    final evidence = _generationEvidence(generation!);
     Future<bool> run() async {
       try {
-        final supported = await (evidence.release ??= _readActivationRelease(generation!));
+        final version = await (evidence.release ??= _readRelease(generation));
+        final supported = version != null && compareSemver(version, '0.2.2-alpha.2') >= 0;
         if (!current() || !allowed() || !current()) return false;
         onActivationChecked?.call(supported);
         // User callbacks can revoke the route or reconnect synchronously.
@@ -68,7 +64,7 @@ extension SessionActivationApi on DshClient {
         var opening = evidence.requests[key];
         if (opening == null) {
           // No await between the last intent/generation check and mux.open.
-          opening = _openActivation(address, generation!);
+          opening = _openActivation(address, generation);
           evidence.requests[key] = opening;
           unawaited(
             opening.whenComplete(() {
@@ -89,7 +85,23 @@ extension SessionActivationApi on DshClient {
     return run();
   }
 
-  Future<bool> _readActivationRelease(MuxGeneration generation) async {
+  _ActivationGeneration _generationEvidence(MuxGeneration generation) {
+    final state = _releaseChecks[this];
+    if (state != null && identical(state.generation, generation)) return state;
+    return _releaseChecks[this] = _ActivationGeneration(generation);
+  }
+
+  /// Decide whether to leave an interrupted inbox intact. Discovery shares
+  /// the generation's boot read with activation and never sends a prompt.
+  Future<bool> supportsQueueResume() async {
+    final generation = mux.generation;
+    if (generation == null || !supportsEndpoint('session/resumeQueue')) return false;
+    final state = _generationEvidence(generation);
+    final version = await (state.release ??= _readRelease(generation));
+    return identical(mux.generation, generation) && version != null && compareSemver(version, '0.4.0-rc.1') >= 0;
+  }
+
+  Future<String?> _readRelease(MuxGeneration generation) async {
     try {
       final String? version;
       final transport = carrier;
@@ -106,13 +118,10 @@ extension SessionActivationApi on DshClient {
       } else {
         version = transport.hostVersion;
       }
-      return identical(mux.generation, generation) &&
-          mux.state == DshConnectionState.connected &&
-          version != null &&
-          compareSemver(version, '0.2.2-alpha.2') >= 0;
+      return identical(mux.generation, generation) && mux.state == DshConnectionState.connected ? version : null;
     } on Object {
-      // Negative and unknown results are cached only for this generation.
-      return false;
+      // Unknown releases are cached only for this generation.
+      return null;
     }
   }
 

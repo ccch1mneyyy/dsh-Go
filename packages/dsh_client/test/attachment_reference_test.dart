@@ -33,6 +33,29 @@ void main() {
     return client;
   }
 
+  test('image reads preserve image coordinate mapping and dimensions without unknown keys', () async {
+    final reference = {
+      ...image.toJson(),
+      'originalDimensions': {'width': 2, 'height': 3},
+      'coordinateSpace': {'width': 4, 'height': 5},
+    };
+    final parsed = ImageAttachment.fromJson({...reference, 'other': 'ignore'});
+    expect(parsed, isNot(image));
+    host.handlers['session/attachment'] = (args) {
+      expect(args, {
+        'request': {'sessionId': 's', 'attachment': reference},
+      });
+      return {
+        'ok': true,
+        'value': {'attachment': reference, 'data': base64Encode([1, 2, 3])},
+      };
+    };
+    final read = await (await connect()).attachment('s', parsed);
+    expect(read.attachment, parsed);
+    expect(read.attachment.coordinateSpace, (width: 4, height: 5));
+    expect(read.attachment.originalDimensions, (width: 2, height: 3));
+  });
+
   test('new Host receives the exact known image reference and byte response is preserved', () async {
     host.handlers['session/attachment'] = (args) {
       expect(args, {

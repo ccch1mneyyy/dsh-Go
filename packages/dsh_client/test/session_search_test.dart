@@ -37,6 +37,7 @@ void main() {
     expect(page.items.first.snippet, '…跳回「登录」页');
     expect(page.hasMore, isTrue);
     expect((await client.searchSessions('登录 bug')).length, 2);
+    expect((await client.searchSessionsWindow('登录 bug')).canLoadMore, isFalse);
   });
 
   test('session/search with the index off is a gateway/internal error', () async {
@@ -98,6 +99,77 @@ void main() {
     expect(page.items.first.snippet, '登录 s2');
     expect(page.hasMore, isTrue);
     expect(host.rpcCalls, isEmpty);
+  });
+
+  test('continuations exclude all delivered IDs and stop on a repeated window, independent of coverage', () async {
+    final client = await connect();
+    await client.mux.ready();
+    var count = 0;
+    host.onOpen = (socket, id, endpoint, payload) {
+      expect(endpoint, 'session/searchStream');
+      expect(payload, {
+        'args': {
+          'request': {
+            'query': 'needle',
+            'archived': 'include',
+            if (count > 0) ...{
+              'expanded': true,
+              'continuation': true,
+              'seen': ['s1', if (count == 2) 's2'],
+            },
+          },
+        },
+      });
+      socket.item(id, {
+        'type': 'matches',
+        'items': [
+          {'sessionId': 's1', 'snippet': 'needle'},
+          if (count > 0) {'sessionId': 's2', 'snippet': 'second'},
+        ],
+      });
+      socket.item(id, {'type': 'done', 'available': true, 'complete': count == 0, 'hasMore': true});
+      socket.send({'type': 'end', 'streamId': id});
+      count++;
+    };
+    final first = await client.searchSessionsWindow('needle');
+    expect(first.canLoadMore, isTrue);
+    final second = await client.searchSessionsWindow('needle', seen: ['s1']);
+    expect(second.canLoadMore, isTrue);
+    expect(second.page.items.single.sessionId, 's2');
+    final last = await client.searchSessionsWindow('needle', seen: ['s1', 's1', 's2']);
+    expect(last.page.items, isEmpty);
+    expect(last.canLoadMore, isFalse);
+    expect(last.page.hasMore, isFalse);
+    expect(count, 3);
+    expect(host.rpcCalls, isEmpty);
+  });
+
+  test('a partial index allows one explicit empty-window refresh without starting another discovery', () async {
+    final client = await connect();
+    await client.mux.ready();
+    var count = 0;
+    host.onOpen = (socket, id, endpoint, payload) {
+      expect(payload, {
+        'args': {
+          'request': {'query': 'needle', 'archived': 'include', if (count > 0) 'continuation': true},
+        },
+      });
+      socket.item(id, {
+        'type': 'done',
+        'available': true,
+        'complete': false,
+        'progress': {'state': 'indexing'},
+        'hasMore': false,
+      });
+      socket.send({'type': 'end', 'streamId': id});
+      count++;
+    };
+    final first = await client.searchSessionsWindow('needle');
+    expect(first.page.hasMore, isFalse);
+    expect(first.canLoadMore, isTrue);
+    final refresh = await client.searchSessionsWindow('needle', seen: []);
+    expect(refresh.canLoadMore, isFalse);
+    expect(count, 2);
   });
 
   test('unary-only connection opens the stream if the legacy export is missing', () async {

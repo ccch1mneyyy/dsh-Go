@@ -344,6 +344,37 @@ void main() {
     await close(tester);
   });
 
+  testWidgets('offers every scanned app and distinguishes held servers from an empty file', (tester) async {
+    host.handlers['connectors/scanImports'] = (_) => [
+      for (final kind in ['codex', 'claude-code', 'kimi-code', 'zcode'])
+        {'kind': kind, 'path': '/$kind', 'state': 'read', 'held': 2, 'servers': []},
+      {
+        'kind': 'antigravity',
+        'path': '/antigravity',
+        'state': 'read',
+        'held': 0,
+        'servers': [
+          {'id': 'docs-id', 'digest': 'd1', 'name': 'bookmarks', 'disabled': false},
+        ],
+      },
+    ];
+    await show(tester);
+    await tester.tap(find.text('从其他应用导入'));
+    await pumpFrames(tester);
+    expect(find.text('bookmarks'), findsOneWidget);
+    for (final label in ['Kimi Code', 'ZCode']) {
+      await tester.tap(find.text(label));
+      await pumpFrames(tester);
+      expect(find.text('这个文件中的 MCP 服务器都已添加'), findsOneWidget);
+    }
+    await tester.tap(find.text('Antigravity'));
+    await pumpFrames(tester);
+    expect(find.text('bookmarks'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await pumpFrames(tester);
+    await close(tester);
+  });
+
   testWidgets('import opens on the file with servers and sends each pick with its digest', (tester) async {
     host.handlers['connectors/scanImports'] = (_) => [
       {'kind': 'codex', 'path': '/home/me/.codex/config.toml', 'state': 'missing'},
@@ -375,7 +406,7 @@ void main() {
       for (final pick in (args['picks']! as List).cast<Map<String, Object?>>()) {'id': pick['id'], 'status': 'imported'},
     ];
     await show(tester);
-    await tester.tap(find.text('从 Codex / Claude Code 导入'));
+    await tester.tap(find.text('从其他应用导入'));
     await pumpFrames(tester);
     // Local-scope servers start unpicked; blocked ones say why.
     expect(find.text('导入 1 个'), findsOneWidget);

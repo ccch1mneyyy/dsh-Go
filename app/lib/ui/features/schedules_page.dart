@@ -1,9 +1,5 @@
-// Native mirror of the official 自动化任务 page (`dsh-client-ui-schedule`):
-// the Host's task catalog with an 全部 / 已开启 / 已结束 filter, 「新建」, and a
-// detail page with the rule, the instruction, 编辑 (name, instruction, run
-// time: `schedule/update`), 立即运行, the run history and delete. A new task
-// is created by its conversation's model (`schedule_create`), from the exact
-// request the editor writes (schedule_editor/).
+// Host-wide catalog and task actions. Target-based entries retain their
+// revisions and their actual delivery destinations throughout the editor.
 
 import 'dart:async';
 
@@ -36,7 +32,28 @@ import 'schedule_editor/schedule_editor_page.dart';
 import 'schedule_editor/schedule_pickers.dart' show zoneLabel;
 import '../common/brief_notice.dart';
 
-enum ScheduleFilter { all, active, ended }
+enum ScheduleFilter { all, active, paused, ended }
+
+bool _ended(ScheduleTask task) => !task.active && task.status != 'paused';
+
+Future<bool?> _confirmDelete(BuildContext context, String title, String hint) => showAppDialog<bool>(
+  context: context,
+  builder: (dialog) => AlertDialog(
+    title: Text(title),
+    content: Text(hint),
+    actions: [
+      TextButton(onPressed: () => Navigator.pop(dialog, false), child: Text(context.l10n.commonCancel)),
+      FilledButton(
+        style: FilledButton.styleFrom(
+          backgroundColor: DshColors.of(dialog).danger,
+          foregroundColor: DshColors.of(dialog).onDanger,
+        ),
+        onPressed: () => Navigator.pop(dialog, true),
+        child: Text(context.l10n.commonDelete),
+      ),
+    ],
+  ),
+);
 
 class SchedulesPage extends ConsumerStatefulWidget {
   const SchedulesPage({super.key, this.now});
@@ -52,6 +69,7 @@ class _SchedulesPageState extends ConsumerState<SchedulesPage> {
   ScheduleFilter _filter = ScheduleFilter.all;
   final _search = TextEditingController();
   String _query = '';
+  bool _clearing = false;
 
   @override
   void dispose() {
@@ -74,6 +92,25 @@ class _SchedulesPageState extends ConsumerState<SchedulesPage> {
     ),
   );
 
+  Future<void> _clearEnded() async {
+    final client = ref.read(activeConnectionProvider).value?.client;
+    if (client == null) return;
+    final l10n = context.l10n;
+    final ok = await _confirmDelete(context, l10n.scheduleClearEnded, l10n.scheduleClearEndedHint);
+    if (ok != true || !mounted || client != ref.read(activeConnectionProvider).value?.client) return;
+    setState(() => _clearing = true);
+    try {
+      await client.deleteEndedSchedules();
+      if (!mounted || client != ref.read(activeConnectionProvider).value?.client) return;
+      ref.invalidate(schedulesProvider);
+      showBriefNotice(context, l10n.featuresScheduleDeleted);
+    } catch (error) {
+      if (mounted) showBriefNotice(context, featureErrorText(l10n.featuresDeleteFailed, error));
+    } finally {
+      if (mounted) setState(() => _clearing = false);
+    }
+  }
+
   Future<void> _create() async {
     final created = await Navigator.of(context)
         .push<ScheduleTask>(MaterialPageRoute(builder: (_) => ScheduleEditorPage(now: widget.now)));
@@ -87,13 +124,16 @@ class _SchedulesPageState extends ConsumerState<SchedulesPage> {
     final l10n = context.l10n;
     final tasks = ref.watch(schedulesProvider);
     final list = tasks.value;
+    final hasPaused = list?.any((task) => task.status == 'paused') ?? false;
+    final filter = !hasPaused && _filter == ScheduleFilter.paused ? ScheduleFilter.all : _filter;
     final shown = [
       for (final t in list ?? const <ScheduleTask>[])
         if (_matches(t) &&
-            switch (_filter) {
+            switch (filter) {
               ScheduleFilter.all => true,
               ScheduleFilter.active => t.active,
-              ScheduleFilter.ended => !t.active,
+              ScheduleFilter.paused => t.status == 'paused',
+              ScheduleFilter.ended => _ended(t),
             })
           t,
     ];
@@ -120,7 +160,7 @@ class _SchedulesPageState extends ConsumerState<SchedulesPage> {
     } else if (shown.isEmpty) {
       body = FeatureMessage(
         icon: AppIcons.noMatches,
-        title: _filter == ScheduleFilter.active ? l10n.featuresSchedulesNoActive : l10n.featuresSchedulesNoEnded,
+        title: filter == ScheduleFilter.active ? l10n.featuresSchedulesNoActive : l10n.featuresSchedulesNoEnded,
       );
     } else {
       body = ListPageCard(
@@ -137,6 +177,12 @@ class _SchedulesPageState extends ConsumerState<SchedulesPage> {
       title: l10n.featuresSchedules,
       subtitle: Text(l10n.featuresSchedulesSubtitle),
       actions: [
+        if (list?.any((task) => task.status == 'ended' && task.usesTargetProtocol) == true)
+          GlassIconButton(
+            icon: AppIcons.delete,
+            tooltip: l10n.scheduleClearEnded,
+            onPressed: _clearing ? null : _clearEnded,
+          ),
         GlassIconButton(
           icon: AppIcons.add,
           tooltip: l10n.featuresNew,
@@ -172,12 +218,10 @@ class _SchedulesPageState extends ConsumerState<SchedulesPage> {
                   ScheduleFilter.active,
                   l10n.featuresSchedulesActiveCount(list.where((t) => t.active).length),
                 ),
-                PillSegment(
-                  ScheduleFilter.ended,
-                  l10n.featuresSchedulesEndedCount(list.where((t) => !t.active).length),
-                ),
+                if (hasPaused) PillSegment(ScheduleFilter.paused, l10n.commonPaused),
+                PillSegment(ScheduleFilter.ended, l10n.featuresSchedulesEndedCount(list.where(_ended).length)),
               ],
-              selected: _filter,
+              selected: filter,
               onChanged: (f) => setState(() => _filter = f),
             ),
           ),
@@ -194,7 +238,7 @@ class _SchedulesPageState extends ConsumerState<SchedulesPage> {
             switchOutCurve: AppMotion.std,
             layoutBuilder: (current, previous) =>
                 Stack(alignment: Alignment.topCenter, children: [...previous, ?current]),
-            child: KeyedSubtree(key: ValueKey(_filter), child: body),
+            child: KeyedSubtree(key: ValueKey(filter), child: body),
           ),
         ),
       ],
@@ -236,6 +280,13 @@ class ScheduleDetailPage extends ConsumerStatefulWidget {
 class _ScheduleDetailPageState extends ConsumerState<ScheduleDetailPage> {
   late ScheduleTask _task = widget.task;
   bool _busy = false;
+  Timer? _floorTimer;
+
+  @override
+  void dispose() {
+    _floorTimer?.cancel();
+    super.dispose();
+  }
 
   void _toast(String text) => ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(text)));
 
@@ -246,14 +297,57 @@ class _ScheduleDetailPageState extends ConsumerState<ScheduleDetailPage> {
   }
 
   Future<void> _openEditor() async {
+    var task = _current();
+    if (task.usesTargetProtocol) {
+      final client = ref.read(activeConnectionProvider).value?.client;
+      if (client == null) return _toast(context.l10n.commonEngineUnreachable);
+      setState(() => _busy = true);
+      try {
+        final fresh = await client.viewSchedule(task.id);
+        if (!mounted || client != ref.read(activeConnectionProvider).value?.client) return;
+        if (fresh == null) {
+          ref.invalidate(schedulesProvider);
+          return _toast(context.l10n.featuresScheduleNotFound);
+        }
+        task = fresh;
+      } catch (error) {
+        if (!mounted || client != ref.read(activeConnectionProvider).value?.client) return;
+        if (!client.isOptionalEndpointAbsent(error, 'schedule/view')) {
+          return _toast(featureErrorText(context.l10n.featuresSchedulesReadFailed, error));
+        }
+      } finally {
+        if (mounted) setState(() => _busy = false);
+      }
+    }
     final saved = await Navigator.of(context).push<ScheduleTask>(
       MaterialPageRoute(
-        builder: (_) => ScheduleEditorPage(task: _current(), now: widget.now),
+        builder: (_) => ScheduleEditorPage(task: task, now: widget.now),
       ),
     );
     if (saved == null || !mounted) return;
     setState(() => _task = saved);
     showBriefNotice(context, context.l10n.commonSaved);
+  }
+
+  Future<void> _toggleActive() async {
+    final client = ref.read(activeConnectionProvider).value?.client;
+    if (client == null) return _toast(context.l10n.commonEngineUnreachable);
+    final task = _current();
+    setState(() => _busy = true);
+    try {
+      final result = await client.updateTargetSchedule(task, {'active': !task.active});
+      if (!mounted || client != ref.read(activeConnectionProvider).value?.client) return;
+      ref.invalidate(schedulesProvider);
+      if (result.task case final saved?) {
+        _task = saved;
+      } else {
+        _toast(scheduleUpdateError(result.code));
+      }
+    } catch (error) {
+      if (mounted) _toast(featureErrorText(context.l10n.commonSaveFailed, error));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 
   Future<void> _runNow() async {
@@ -262,16 +356,24 @@ class _ScheduleDetailPageState extends ConsumerState<ScheduleDetailPage> {
     final task = _current();
     setState(() => _busy = true);
     try {
-      await runScheduleNow(client, task, timeZone: ref.read(deviceTimeZoneProvider).value);
-      if (!mounted) return;
+      final result = await runScheduleNow(client, task, timeZone: ref.read(deviceTimeZoneProvider).value);
+      if (!mounted || client != ref.read(activeConnectionProvider).value?.client) return;
+      if (result != null) {
+        _task = result;
+        ref.invalidate(schedulesProvider);
+        ref.invalidate(scheduleHistoryProvider(widget.task));
+      }
+      final destination = result?.lastDeliveryTargetSessionId ?? result?.sessionId ?? task.sessionId;
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
         SnackBar(
           content: Text(context.l10n.featuresScheduleSent),
           persist: false,
-          action: SnackBarAction(
-            label: context.l10n.featuresView,
-            onPressed: () => openSessionInChat(context, ref, task.sessionId),
-          ),
+          action: destination == null
+              ? null
+              : SnackBarAction(
+                  label: context.l10n.featuresView,
+                  onPressed: () => openSessionInChat(context, ref, destination),
+                ),
         ),
       );
     } catch (error) {
@@ -284,27 +386,14 @@ class _ScheduleDetailPageState extends ConsumerState<ScheduleDetailPage> {
   }
 
   Future<void> _delete() async {
-    final ok = await showAppDialog<bool>(
-      context: context,
-      builder: (dialog) => AlertDialog(
-        title: Text(context.l10n.featuresScheduleDeleteTitle),
-        content: Text(context.l10n.featuresScheduleDeleteHint),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(dialog, false), child: Text(context.l10n.commonCancel)),
-          FilledButton(
-            style: FilledButton.styleFrom(
-              backgroundColor: DshColors.of(dialog).danger,
-              foregroundColor: DshColors.of(dialog).onDanger,
-            ),
-            onPressed: () => Navigator.pop(dialog, true),
-            child: Text(context.l10n.commonDelete),
-          ),
-        ],
-      ),
-    );
-    if (ok != true || !mounted) return;
     final client = ref.read(activeConnectionProvider).value?.client;
     if (client == null) return _toast(context.l10n.commonEngineUnreachable);
+    final ok = await _confirmDelete(
+      context,
+      context.l10n.featuresScheduleDeleteTitle,
+      context.l10n.featuresScheduleDeleteHint,
+    );
+    if (ok != true || !mounted || client != ref.read(activeConnectionProvider).value?.client) return;
     Feel.thud();
     setState(() => _busy = true);
     final task = _current();
@@ -343,6 +432,15 @@ class _ScheduleDetailPageState extends ConsumerState<ScheduleDetailPage> {
     final session = sessions?.where((s) => s.sessionId == task.sessionId).firstOrNull;
     final sessionTitle = session?.projections.title?.trim();
     final history = ref.watch(scheduleHistoryProvider(widget.task));
+    final workspaceId = task.workspaceId;
+    final workspace = workspaceId == null
+        ? null
+        : ref.watch(hostWorkspacesProvider).value?.where((w) => w.workspaceId == workspaceId).firstOrNull;
+    final held = task.deliveryFloorEndsAt?.isAfter(widget.now ?? DateTime.now()) ?? false;
+    _floorTimer?.cancel();
+    if (held && widget.now == null) {
+      _floorTimer = Timer(task.deliveryFloorEndsAt!.difference(DateTime.now()), () => setState(() {}));
+    }
     const gap = SizedBox(height: 24);
     return AppPage(
       title: task.title.isEmpty ? l10n.featuresScheduleUntitled : task.title,
@@ -362,7 +460,13 @@ class _ScheduleDetailPageState extends ConsumerState<ScheduleDetailPage> {
           ),
         ),
         title: task.title.isEmpty ? l10n.featuresScheduleUntitled : task.title,
-        subtitle: Text(task.active ? l10n.featuresScheduleActive : l10n.featuresEnded),
+        subtitle: Text(
+          task.active
+              ? l10n.featuresScheduleActive
+              : task.status == 'paused'
+              ? l10n.commonPaused
+              : l10n.featuresEnded,
+        ),
         stats: [
           (scheduleRule(task), l10n.featuresScheduleRun),
           if (task.active && task.scheduledAt != null)
@@ -390,18 +494,31 @@ class _ScheduleDetailPageState extends ConsumerState<ScheduleDetailPage> {
                     title: l10n.featuresTimeZone,
                     value: zoneLabel(tz, at: widget.now),
                   ),
-                ListPageRow(
-                  icon: AppIcons.chat,
-                  title: l10n.featuresScheduleLinkedChat,
-                  subtitle: sessions == null
-                      ? null
-                      : session == null
-                      ? l10n.featuresScheduleChatDeleted
-                      : sessionTitle == null || sessionTitle.isEmpty
-                      ? l10n.commonUntitledChat
-                      : sessionTitle,
-                  onTap: session == null ? null : () => openSessionInChat(context, ref, task.sessionId),
-                ),
+                if (task.sessionId == null) ...[
+                  ListPageRow(
+                    icon: AppIcons.chat,
+                    title: l10n.featuresScheduleLinkedChat,
+                    subtitle: task.target?['kind'] == 'new' ? l10n.scheduleEachNew : l10n.commonNewChat,
+                  ),
+                  if (workspaceId != null || task.cwd != null)
+                    ListPageRow(
+                      icon: AppIcons.workspace,
+                      title: l10n.featuresWorkspace,
+                      subtitle: workspace?.title ?? workspaceId ?? task.cwd,
+                    ),
+                ] else
+                  ListPageRow(
+                    icon: AppIcons.chat,
+                    title: l10n.featuresScheduleLinkedChat,
+                    subtitle: sessions == null
+                        ? null
+                        : session == null
+                        ? l10n.featuresScheduleChatDeleted
+                        : sessionTitle == null || sessionTitle.isEmpty
+                        ? l10n.commonUntitledChat
+                        : sessionTitle,
+                    onTap: session == null ? null : () => openSessionInChat(context, ref, task.sessionId),
+                  ),
               ],
             ),
             gap,
@@ -417,17 +534,29 @@ class _ScheduleDetailPageState extends ConsumerState<ScheduleDetailPage> {
             gap,
             ListPageCard(
               children: [
-                if (task.active)
+                if (task.active || task.status == 'paused')
                   ListPageRow(
                     icon: AppIcons.edit,
                     title: l10n.featuresScheduleEdit,
                     onTap: _busy ? null : () => unawaited(_openEditor()),
                   ),
+                if (task.usesTargetProtocol && task.status != 'ended')
+                  ListPageRow(
+                    icon: task.active ? AppIcons.pause : AppIcons.play,
+                    title: task.active ? l10n.schedulePause : l10n.scheduleResume,
+                    chevron: false,
+                    onTap: _busy || task.executionActive ? null : _toggleActive,
+                  ),
                 ListPageRow(
                   icon: AppIcons.play,
                   title: l10n.featuresScheduleRunNow,
+                  subtitle: held
+                      ? formatWhen(task.deliveryFloorEndsAt!, now: widget.now)
+                      : task.executionActive
+                      ? l10n.commonRunning
+                      : null,
                   chevron: false,
-                  onTap: _busy ? null : () => unawaited(_runNow()),
+                  onTap: _busy || held || task.executionActive ? null : () => unawaited(_runNow()),
                 ),
               ],
             ),
@@ -450,6 +579,9 @@ class _ScheduleDetailPageState extends ConsumerState<ScheduleDetailPage> {
                       icon: AppIcons.history,
                       title: run.deliveredAt == null ? '—' : formatWhen(run.deliveredAt!, now: widget.now),
                       subtitle: run.prompt?.split('\n').first,
+                      onTap: run.targetSessionId == null
+                          ? null
+                          : () => openSessionInChat(context, ref, run.targetSessionId),
                     ),
                 ],
                 AsyncError(:final error) => [
@@ -478,7 +610,7 @@ class _ScheduleDetailPageState extends ConsumerState<ScheduleDetailPage> {
                   danger: true,
                   title: l10n.featuresScheduleDelete,
                   chevron: false,
-                  onTap: _busy ? null : () => unawaited(_delete()),
+                  onTap: _busy || task.executionActive ? null : () => unawaited(_delete()),
                 ),
               ],
             ),

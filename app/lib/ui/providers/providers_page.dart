@@ -26,6 +26,7 @@ import '../settings/index/spots.dart';
 import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
+import 'auxiliary_models_page.dart';
 import 'new_chat_defaults_card.dart';
 import 'provider_detail_page.dart';
 import 'provider_form_page.dart';
@@ -68,6 +69,19 @@ class ProvidersPage extends ConsumerWidget {
           : Text(summary),
       children: [
         const NewChatDefaultsCard(),
+        if (ref.watch(currentModelCatalogProvider)?.auxiliarySlots != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 24),
+            child: ListPageCard(
+              children: [
+                ListPageRow(
+                  icon: AppIcons.model,
+                  title: l10n.auxiliaryModels,
+                  onTap: () => _push(context, const AuxiliaryModelsPage()),
+                ),
+              ],
+            ),
+          ),
         _OfficialAccounts(openAi: official, openAiReady: officialReady),
         if (legacy.isNotEmpty) _SubscriptionAccounts(statuses: legacy),
         if (view.value?.supported == false)

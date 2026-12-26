@@ -13,8 +13,7 @@
 ///   watches the target, then `{kind: change, change}` for each invalidation
 ///   (a file's new version or `absent`; a directory's direct children);
 ///
-/// Searching the workspace by name goes through `fileReferences/list`
-/// (references_api.dart), as the `@` completion does.
+/// `workspaceFiles/search` matches names and relative paths under the Session root.
 ///
 /// Paths are absolute or relative to the Session's workspace root.
 library;
@@ -23,7 +22,9 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'endpoint_compat.dart';
 import 'errors.dart';
+import 'references_api.dart';
 import 'json.dart';
 import 'session_api.dart';
 import 'workspace_location.dart';
@@ -191,7 +192,61 @@ final class DshWorkspaceWatchChange extends DshWorkspaceWatchFrame {
 /// default `maxLines`).
 const int workspaceMaxPageLines = 5000;
 
+typedef WorkspaceSearchResult = ({List<FileReferenceCandidate> matches, bool truncated, bool incomplete});
+
 extension DshWorkspaceApi on DshClient {
+  /// Search the execution directory. Before 0.4, search inferred the root and
+  /// accepted neither a path nor a location.
+  Future<WorkspaceSearchResult> searchWorkspace(
+    String sessionId,
+    String query, {
+    List<String> excludedPaths = const [],
+    bool includeHidden = false,
+    bool respectGitignore = true,
+  }) async {
+    const endpoint = 'workspaceFiles/search';
+    final request = {
+      'query': query,
+      'excludedPaths': excludedPaths,
+      'includeHidden': includeHidden,
+      'respectGitignore': respectGitignore,
+    };
+    Future<Object?> search() async {
+      if (!usesWorkspaceLocations) {
+        try {
+          return await rpc.call(endpoint, {'workspaceFileScopeId': sessionId, 'request': request});
+        } catch (error) {
+          if (!needsWorkspaceLocation(endpoint, error)) rethrow;
+        }
+      }
+      return rpc.call(endpoint, {...await workspaceLocation(sessionId, '.'), 'request': request});
+    }
+
+    final result = asMapOrEmpty(await search());
+    return (
+      matches: [
+        for (final row in asListOrEmpty(result['matches']))
+          if (row case {'path': final String path, 'type': final String type})
+            FileReferenceCandidate(path: path, isDirectory: type == 'directory'),
+      ],
+      truncated: result['truncated'] == true,
+      incomplete: result['incomplete'] == true,
+    );
+  }
+
+  /// Keep older file panels usable when their Host has only @ completions.
+  Future<List<FileReferenceCandidate>> workspaceFileCandidates(String sessionId, String query) async {
+    const endpoint = 'workspaceFiles/search';
+    if (supportsEndpoint(endpoint)) {
+      try {
+        return (await searchWorkspace(sessionId, query)).matches;
+      } catch (error) {
+        if (!isOptionalEndpointAbsent(error, endpoint)) rethrow;
+      }
+    }
+    return fileReferences(sessionId, query);
+  }
+
   /// `workspaceFiles/list`; [path] '' means the workspace root.
   Future<DshWorkspaceListing> listWorkspace(String sessionId, String path) async {
     final wire = path.isEmpty ? '.' : path;

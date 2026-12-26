@@ -163,7 +163,11 @@ class PullRequestController extends Notifier<PullRequestLookup> {
     bool stale() => !ref.mounted || generation != _generation;
     final WorkspaceGit? git;
     try {
-      git = await readWorkspaceGit(workspaceFileReader(client, sessionId), cwd);
+      // A remote workspace's session-list cwd is its local stand-in. Git
+      // metadata lives under the working directory on the execution host.
+      final directory = (await client.projections(sessionId))?.executionDirectory ?? cwd;
+      if (stale()) return;
+      git = await readWorkspaceGit(workspaceFileReader(client, sessionId), directory);
     } on Object {
       // The Host is unreachable for now: keep what shows, ask on the next tick.
       if (stale()) return;
