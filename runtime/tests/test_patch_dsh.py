@@ -525,6 +525,17 @@ class PatchDsh(unittest.TestCase):
             for version, by_file in pins["patches"][name].items():
                 self.assertEqual(sorted(by_file), sorted(rel for rel, _ in files), (name, version))
 
+    def test_shipped_existing_file_hunks_have_context(self):
+        shipped = os.path.join(HERE, "..", "patches")
+        for name in rtbuild.patch_names(shipped):
+            created = set()
+            files = rtbuild.parse_unified_diff(read(os.path.join(shipped, name)), created)
+            for rel, hunks in files:
+                if rel in created:
+                    continue
+                for i, (old, _) in enumerate(hunks, 1):
+                    self.assertTrue(old, (name, rel, i))
+
     def test_shipped_android_chain_is_the_ohos_prefix(self):
         shipped = os.path.join(HERE, "..", "patches")
         pins = load(os.path.join(shipped, "pins.json"))
