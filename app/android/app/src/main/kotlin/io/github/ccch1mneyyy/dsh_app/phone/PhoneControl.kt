@@ -391,8 +391,12 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
             override fun existingReplayDriver(owner: PhoneTasks.Owner, app: PhoneAppIdentity): PhoneDriver? =
                 background.existingReplayDriver(owner, app) { task.isCurrent(owner) }
                     ?.let { observations.bind(it, owner) }
-            // She is talking with the person right now: put the system page in front of them.
-            override fun notifyFix(kind: String) = notifyFixFor(task, kind, open = companion() && kind == "a11y")
+            // Outside-room bridge runs report missing accessibility without switching the user's app.
+            override fun notifyFix(kind: String) {
+                task.activeOwner()?.let { notifyFix(kind, it) }
+            }
+            override fun notifyFix(kind: String, owner: PhoneTasks.Owner) = notifyFixFor(task, owner, kind, open =
+                CompanionPhoneFix.mayOpenSettings(kind, bridged, sessionId, sessionId in companionSessions))
         }
         task.addListener { state -> onSessionTask(task, state) }
         return PhoneCore(env, task, log, core.worker, skillTrace = skillTrace,
@@ -1520,12 +1524,24 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
 
     override fun zone(): ZoneId = ZoneId.systemDefault()
 
-    override fun notifyFix(kind: String) = notifyFixFor(tasks, kind)
+    override fun notifyFix(kind: String) {
+        tasks.activeOwner()?.let { notifyFix(kind, it) }
+    }
 
-    private fun notifyFixFor(task: PhoneTasks, kind: String, open: Boolean = false) {
-        if (!task.firstNotice(kind)) return
-        if (open) runCatching { app.startActivity(accessibilitySettingsIntent()) }
-        if (!nm.areNotificationsEnabled()) return
+    override fun notifyFix(kind: String, owner: PhoneTasks.Owner) = notifyFixFor(tasks, owner, kind)
+
+    private fun notifyFixFor(task: PhoneTasks, owner: PhoneTasks.Owner, kind: String, open: Boolean = false) {
+        task.presentFixNotice(owner, kind, mayPresent = open,
+            attemptPresentation = { runCatching { app.startActivity(accessibilitySettingsIntent()) } },
+            canNotify = {
+                nm.areNotificationsEnabled() && (Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
+                    nm.getNotificationChannel(CHANNEL_FIX)?.importance != NotificationManager.IMPORTANCE_NONE)
+            },
+            postNotice = ::postFixNotice,
+        )
+    }
+
+    private fun postFixNotice() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             nm.createNotificationChannel(NotificationChannel(CHANNEL_FIX, AppStrings.get(app, R.string.phone_fix_channel), NotificationManager.IMPORTANCE_HIGH))
         }

@@ -141,7 +141,11 @@ class PhoneTasks(
     private var visualLifecycle = -1L
     private val visualScopes = mutableMapOf<PhoneScreen, VisualScope>()
     private val visualGrants = mutableMapOf<PhoneScreen, VisualScope>()
-    private val notified = HashSet<String>()
+    private class FixNotice {
+        var presentationSpent = false
+        var notificationReceipt: Any? = null
+    }
+    private val fixNotices = HashMap<String, FixNotice>()
     private var app: String? = null
     private var paused = false
     private val interjections = ArrayList<String>()
@@ -606,8 +610,49 @@ class PhoneTasks(
         fire()
     }
 
-    /** First time this task something was reported to the person (one fix-me notification per kind). */
-    fun firstNotice(kind: String): Boolean = synchronized(lock) { notified.add(kind) }
+    /** Reserve a tappable notice for the exact live task and kind. */
+    private fun reserveFixNotice(owner: Owner, kind: String): Any? = synchronized(lock) {
+        if (!owner.active || !currentLocked(owner)) return null
+        val notice = fixNotices.getOrPut(kind) { FixNotice() }
+        if (notice.notificationReceipt != null) return null
+        notice.presentationSpent = true
+        Any().also { notice.notificationReceipt = it }
+    }
+
+    /**
+     * The existing optional presentation attempt and the tappable notice are
+     * different outcomes. Sample notification availability after the attempt;
+     * an unavailable notice can be retried within the same task without
+     * repeating that attempt. Platform callbacks never run under the lock.
+     */
+    internal fun presentFixNotice(owner: Owner, kind: String, mayPresent: Boolean,
+                                  attemptPresentation: () -> Unit,
+                                  canNotify: () -> Boolean, postNotice: () -> Unit) {
+        val attempt = mayPresent && synchronized(lock) {
+            if (!owner.active || !currentLocked(owner)) return@synchronized false
+            val notice = fixNotices.getOrPut(kind) { FixNotice() }
+            if (notice.presentationSpent) return@synchronized false
+            notice.presentationSpent = true
+            true
+        }
+        if (attempt) attemptPresentation()
+        val needed = synchronized(lock) {
+            owner.active && currentLocked(owner) && fixNotices[kind]?.notificationReceipt == null
+        }
+        if (!needed || !canNotify()) return
+        val receipt = reserveFixNotice(owner, kind) ?: return
+        try {
+            postNotice()
+        } catch (error: Exception) {
+            // An explicit post failure may be retried; never clear a newer
+            // task's reservation, even if the failed callback was delayed.
+            synchronized(lock) {
+                val notice = fixNotices[kind]
+                if (notice != null && notice.notificationReceipt === receipt) notice.notificationReceipt = null
+            }
+            throw error
+        }
+    }
 
     fun setApp(label: String?) {
         synchronized(lock) {
@@ -675,7 +720,7 @@ class PhoneTasks(
         uncertainOperatorWrites.clear()
         visualScopes.clear(); visualGrants.clear(); visualLifecycle = lifecycle
         waived = false
-        notified.clear()
+        fixNotices.clear()
         interjections.clear()
         app = null
         paused = false
