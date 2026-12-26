@@ -272,6 +272,26 @@ void main() {
       expect(fmt(base.copyWith(hour: 18).nextRuns(_now)), '今天 18:00 / 明天 18:00 / 10月26日 周一 18:00');
     });
 
+    test('month and advanced rules cannot retain seconds omitted by their cron', () {
+      final precise = base.copyWith(second: 30, monthDays: {31});
+      final monthly = precise.withKind(RepeatKind.monthly);
+      expect(monthly.second, 0);
+      expect(monthly.clock, '09:00:00');
+      expect(monthly.toTiming()!.toChange(), {
+        'kind': 'cron',
+        'cron': {'expression': '0 9 31 * *', 'time_zone': _sh},
+      });
+      expect(monthly.nextRuns(_now, count: 1), [DateTime.utc(2026, 10, 31, 1)]);
+      expect(precise.copyWith(kind: RepeatKind.monthly).second, 0);
+      expect(monthly.copyWith(second: 59).second, 0);
+      final advanced = precise.withKind(RepeatKind.cron);
+      expect(advanced.second, 0);
+      expect(advanced.withKind(RepeatKind.monthly).second, 0);
+      final weekly = precise.withKind(RepeatKind.weekly);
+      expect(weekly.second, 30);
+      expect(precise.second, 30);
+    });
+
     test('monthly skips months without the day', () {
       final d = base.copyWith(kind: RepeatKind.monthly, monthDays: {31});
       expect(fmt(d.nextRuns(_now)), '10月31日 周六 09:00 / 12月31日 周四 09:00 / 2027年1月31日 周日 09:00');

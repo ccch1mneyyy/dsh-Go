@@ -56,7 +56,7 @@ class ScheduleDraft {
     required this.kind,
     required this.hour,
     required this.minute,
-    this.second = 0,
+    int second = 0,
     this.weekdays = const {1, 2, 3, 4, 5},
     this.monthDays = const {1},
     this.interval = 1,
@@ -64,7 +64,7 @@ class ScheduleDraft {
     required this.date,
     this.expression = '0 9 * * 1-5',
     required this.timeZone,
-  });
+  }) : second = kind == RepeatKind.monthly || kind == RepeatKind.cron ? 0 : second;
 
   /// A new task: every day at 09:00 in [timeZone]; the one-shot date starts
   /// tomorrow, the weekly day on today's weekday.
@@ -157,7 +157,7 @@ class ScheduleDraft {
   final int hour;
   final int minute;
 
-  /// Kept from a stored rule that has seconds; the builder edits minutes.
+  /// Kept from a stored second-resolution rule; five-field cron has only minutes.
   final int second;
 
   /// ISO weekdays for 每周.
