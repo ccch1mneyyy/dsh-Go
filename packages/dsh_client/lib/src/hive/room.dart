@@ -269,17 +269,16 @@ class RoomLog {
   /// Every record, oldest first.
   List<RoomRecord> get all => _sorted ??= _records.values.toList()..sort(_before);
 
-  /// The room now, or as it was at [until].
+  /// The room now, or a canonical prefix at [until]. A remote wall clock can
+  /// run behind the records its author has already seen: never show such a
+  /// later record before the preceding records in the merged room.
   RoomView view({int? until}) {
     if (_view == null || _viewed != until) {
       _viewed = until;
       _view = RoomView._(
         until == null
             ? all
-            : [
-                for (final record in all)
-                  if (record.time <= until) record,
-              ],
+            : all.takeWhile((record) => record.time <= until).toList(growable: false),
       );
     }
     return _view!;
@@ -290,6 +289,22 @@ class RoomView {
   RoomView._(this.records);
 
   final List<RoomRecord> records;
+
+  /// A room's canonical rank and its earliest coherent position on a wall
+  /// clock timeline. The latter is a running maximum, not a correction to
+  /// the actual timestamps (which stay on the records).
+  late final Map<String, ({int order, int time})> timeline = () {
+    var time = records.firstOrNull?.time ?? 0;
+    final moments = <String, ({int order, int time})>{};
+    for (final (order, record) in records.indexed) {
+      if (record.time > time) time = record.time;
+      moments[record.id] = (order: order, time: time);
+    }
+    return Map<String, ({int order, int time})>.unmodifiable(moments);
+  }();
+
+  int orderOf(String id) => timeline[id]?.order ?? -1;
+  int get lastTimelineTime => timeline[records.lastOrNull?.id]?.time ?? 0;
 
   late final JsonMap? _open = records.map((record) => asMap(record.json['open'])).nonNulls.firstOrNull;
   late final String title = asString(_open?['title']) ?? '';

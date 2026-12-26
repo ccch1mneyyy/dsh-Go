@@ -87,6 +87,28 @@ void main() {
     expect(news(), isEmpty, reason: 'whoever stopped it knows');
   });
 
+  test('a corrected clock uses the canonical tail for the exact stall timeout', () {
+    room.add('t1', '补测试');
+    now = testMorning.add(const Duration(minutes: 10));
+    room.say('claude', '分工好了');
+    now = testMorning;
+    final word = room.say('you', '接着做');
+    rest();
+
+    now = now.add(const Duration(milliseconds: 89999));
+    expect(news(), isEmpty);
+    now = now.add(const Duration(milliseconds: 1));
+    expect(news().map((each) => (each.kind, each.key)), [(CompanionHiveNewsKind.stuck, 'stuck:$word')]);
+
+    sessions = [testSession('claude/1', room: 'r1', busy: true)];
+    expect(news(), isEmpty, reason: 'Busy work is not stalled even after the timeout.');
+    rest();
+    final next = room.say('you', '再试一下');
+    expect(news(), isEmpty, reason: 'A newer canonical record restarts the raw-time timeout.');
+    now = now.add(const Duration(seconds: 90));
+    expect(news().map((each) => (each.kind, each.key)), [(CompanionHiveNewsKind.stuck, 'stuck:$next')]);
+  });
+
   test('work on a device out of reach does not stand still', () {
     room
       ..put({
@@ -133,6 +155,26 @@ void main() {
     expect(news(), isEmpty);
     now = now.add(const Duration(minutes: 2));
     expect((news().single.kind, news().single.text), (CompanionHiveNewsKind.done, '锁好了'));
+  });
+
+  test('a corrected clock uses the raw tail for the fallback completion notice', () {
+    room
+      ..add('t1', '补测试')
+      ..take('claude', 't1');
+    now = testMorning.add(const Duration(minutes: 10));
+    room.say('claude', '快好了');
+    now = testMorning;
+    room.finish('claude', 't1', '测试都过了');
+    rest();
+
+    now = now.add(const Duration(milliseconds: 89999));
+    expect(news(), isEmpty);
+    now = now.add(const Duration(milliseconds: 1));
+    expect(news().map((each) => (each.kind, each.text)), [(CompanionHiveNewsKind.done, '测试都过了')]);
+
+    room.say('you', '再核对一下');
+    room.say('claude', '核对好了', to: ['you']);
+    expect(news().single.kind, CompanionHiveNewsKind.done, reason: 'A closing reply does not wait 90 seconds.');
   });
 
   test('a room that needed no tasks is done when its member answers', () {

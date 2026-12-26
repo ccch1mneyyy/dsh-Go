@@ -250,6 +250,150 @@ void main() {
     return (jsonDecode(result.content) as Map<String, Object?>, result);
   }
 
+  group('room identity does not depend on the presentation order', () {
+    const title = '同名群';
+
+    List<HiveSource> skewedRooms({bool reverse = false, bool tie = false, bool firstAway = false}) {
+      final now = TestCompanion.now.millisecondsSinceEpoch;
+      final a = TestRoom('a', title, const [], () => TestCompanion.now)
+        ..put({'by': 'you', 'say': 'Ahead before correction', 'time': tie ? now : now + 120000})
+        ..put({'by': 'you', 'say': 'Corrected clock', 'time': now - 1000});
+      final b = TestRoom('b', title, const [], () => TestCompanion.now)
+        ..put({'by': 'you', 'say': 'Ordinary clock', 'time': tie ? now - 1000 : now + 1000});
+      final sources = [
+        testDevice(HostRef.local, '手机', ['dsh'], watch: firstAway ? null : phoneWatch, rooms: [a]),
+        testDevice(testPc, '电脑', ['claude'], watch: pcWatch, rooms: [b]),
+      ];
+      return reverse ? sources.reversed.toList() : sources;
+    }
+
+    void expectAmbiguous(Map<String, Object?> data, CompanionAgentToolResult result) {
+      expect(result.isError, isTrue);
+      expect(result.externalWebContent, isTrue);
+      expect(data['code'], 'ambiguous_room');
+      expect(data['candidates'], [
+        {'room': 'a', 'title': title, 'device': '手机'},
+        {'room': 'b', 'title': title, 'device': '电脑'},
+      ]);
+      expect(phoneWatch.asked, isEmpty);
+      expect(pcWatch.asked, isEmpty);
+    }
+
+    test('duplicate titles can reverse raw-tail and timeline order but no room is selected or watched', () async {
+      final her = await TestCompanion.open();
+      final sources = skewedRooms();
+      final model = HiveModel.of(sources);
+      expect([...model.rooms]..sort((a, b) => b.last.compareTo(a.last)), [model.room('b'), model.room('a')]);
+      int maxTime(HiveRoom room) => room.view.records.map((r) => r.time).reduce((a, b) => a > b ? a : b);
+      expect([...model.rooms]..sort((a, b) => maxTime(b).compareTo(maxTime(a))), [
+        model.room('a'),
+        model.room('b'),
+      ]);
+      her.devices(sources);
+      final tools = buildTools(her);
+      final (data, result) = await invoke(tools, 'hive_look', {'room': title, 'watch': true});
+      expectAmbiguous(data, result);
+      expect(her.state.rooms, isEmpty);
+      expect(her.state.card, isNull);
+    });
+
+    test('ambiguous destructive operation does not reach approval or RPC, including auto-approve', () async {
+      final her = await TestCompanion.open();
+      her.devices(skewedRooms(firstAway: true));
+      var approvals = 0;
+      for (final auto in [false, true]) {
+        final tools = buildTools(
+          her,
+          autoApprove: () => auto,
+          requestApproval: (_) async {
+            approvals++;
+            return CompanionHiveApprovalDecision.allowOnce;
+          },
+        );
+        final (data, result) = await invoke(tools, 'hive_delete', {'room': title});
+        expectAmbiguous(data, result);
+      }
+      expect(approvals, 0);
+    });
+
+    test('equal raw clocks and reversed input both return sorted candidates, never send', () async {
+      final her = await TestCompanion.open();
+      for (final reverse in [false, true]) {
+        final sources = skewedRooms(reverse: reverse, tie: true);
+        final model = HiveModel.of(sources);
+        expect(model.room('a')!.last, model.room('b')!.last);
+        her.devices(sources);
+        final (data, result) = await invoke(buildTools(her), 'hive_say', {'room': title, 'text': '明确目标之前不应发送'});
+        expectAmbiguous(data, result);
+      }
+    });
+
+    // Every tool that accepts a pre-existing room resolves it at the same
+    // entrance, before per-tool argument validation, side effects or approval.
+    for (final entry in {
+      'hive_answer': {'text': 'answer'},
+      'hive_stop': <String, Object?>{},
+      'hive_invite': {
+        'agents': ['Claude'],
+      },
+      'hive_kick': {'member': 'claude'},
+      'hive_member_config': {'member': 'claude', 'mode': 'bypassPermissions'},
+      'hive_task': {'title': 'Task'},
+    }.entries) {
+      test('${entry.key} rejects a duplicate title at the shared entrance', () async {
+        final her = await TestCompanion.open();
+        her.devices(skewedRooms());
+        final (data, result) = await invoke(buildTools(her, autoApprove: () => true), entry.key, {
+          'room': title,
+          ...entry.value,
+        });
+        expectAmbiguous(data, result);
+      });
+    }
+
+    test('exact ID beats title collisions and a unique title still works across mirrored copies', () async {
+      final her = await TestCompanion.open();
+      final target = TestRoom('target-id', title, const [], () => TestCompanion.now);
+      final collision = TestRoom('other', 'target-id', const [], () => TestCompanion.now)
+        ..put({'by': 'you', 'say': 'Newer title collision', 'time': TestCompanion.now.millisecondsSinceEpoch + 1000});
+      her.devices([
+        testDevice(HostRef.local, '手机', ['dsh'], watch: phoneWatch, rooms: [target]),
+        testDevice(testPc, '电脑', ['claude'], watch: pcWatch, rooms: [target, collision]),
+      ]);
+      final tools = buildTools(her);
+      final (byId, idResult) = await invoke(tools, 'hive_say', {'room': 'target-id', 'text': 'By ID'});
+      expect(idResult.isError, isFalse);
+      expect(byId['room'], 'target-id');
+      final (byTitle, titleResult) = await invoke(tools, 'hive_say', {'room': title, 'text': 'By title'});
+      expect(titleResult.isError, isFalse);
+      expect(byTitle['room'], 'target-id');
+      expect(phoneWatch.asked, [
+        ['say', 'target-id', 'By ID', null],
+        ['say', 'target-id', 'By title', null],
+      ]);
+      expect(pcWatch.asked, isEmpty);
+      final (overview, result) = await invoke(tools, 'hive_look', {});
+      expect(result.isError, isFalse);
+      expect(overview['totalRooms'], 2);
+    });
+
+    test('missing or known-away exact rooms keep the original diagnostic behavior', () async {
+      final her = await TestCompanion.open();
+      her.devices(devices());
+      final tools = buildTools(her);
+      await invoke(tools, 'hive_look', {'room': 'r1', 'watch': true});
+      her.devices([]);
+      final (missingRoom, missing) = await invoke(tools, 'hive_say', {'room': 'not-a-room', 'text': 'No target'});
+      expect(missing.isError, isTrue);
+      expect(missingRoom['code'], 'no_such_room');
+      final (awayRoom, away) = await invoke(tools, 'hive_say', {'room': 'r1', 'text': 'Device away'});
+      expect(away.isError, isTrue);
+      expect(awayRoom['code'], 'device_away');
+      expect(phoneWatch.asked, isEmpty);
+      expect(pcWatch.asked, isEmpty);
+    });
+  });
+
   group('upgraded hive_look', () {
     test('overview includes all devices, cached models/efforts, busy counts, and never drops active rooms past 12', () async {
       final her = await TestCompanion.open();

@@ -90,7 +90,7 @@ List<RoomEntry> roomEntries(HiveRoom room, List<HiveEvent> events) {
   final answers = [
     for (final record in room.view.records)
       if (record.change?['answer'] case final String text when text.trim().isNotEmpty)
-        (id: record.id, time: record.time, text: text.trim()),
+        (id: record.id, moment: room.view.timeline[record.id]!, text: text.trim()),
   ];
   // What still waits for an answer stands under the talk, with its choices.
   final open = room.source.watch == null
@@ -109,17 +109,17 @@ List<RoomEntry> roomEntries(HiveRoom room, List<HiveEvent> events) {
   }
 
   void answered(int until) {
-    while (answers.isNotEmpty && answers.first.time <= until) {
+    while (answers.isNotEmpty && answers.first.moment.order <= until) {
       final answer = answers.removeAt(0);
-      goOn(answer.id, answer.time);
+      goOn(answer.id, answer.moment.time);
       entries.add(RoomAnswered('${answer.id} answer', answer.text));
     }
   }
 
   for (final (index, event) in here.indexed) {
     if (open.contains(event.id)) continue;
-    answered(event.time);
-    goOn(event.id, event.time);
+    answered(event.roomOrder);
+    goOn(event.id, event.timelineTime);
     final last = entries.lastOrNull;
     final same = switch (last) {
       RoomSaid(event: final before) || RoomAsked(event: final before) =>
@@ -152,7 +152,8 @@ List<RoomEntry> roomEntries(HiveRoom room, List<HiveEvent> events) {
               : RoomFinished(
                   event,
                   task,
-                  tasks.values.where((each) => each.state == RoomTaskState.done && each.time <= event.time).length,
+                  tasks.values.where((each) =>
+                    each.state == RoomTaskState.done && room.view.orderOf(each.rev) <= event.roomOrder).length,
                   tasks.length,
                 ),
         );
