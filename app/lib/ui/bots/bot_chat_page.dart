@@ -30,6 +30,7 @@ import 'bot_draft_send.dart';
 import 'bot_avatar.dart';
 import 'unavailable_message.dart';
 import 'bot_chat_kit.dart';
+import 'bot_recorded_view_card.dart';
 import 'bot_details_page.dart';
 import 'bot_format.dart';
 import 'bot_pending_card.dart';
@@ -185,6 +186,7 @@ class _BotChatPageState extends ConsumerState<BotChatPage> {
                   ),
                   BotTypingRow() => const SizedBox.shrink(),
                   BotItemRow(:final item) => switch (item.kind) {
+                    DsBotItemKind.recordedView when item.recordedView != null => BotRecordedViewCard(record: item.recordedView!),
                     DsBotItemKind.user => BotUserMessage(text: item.text, images: item.images, onQuote: onQuote),
                     DsBotItemKind.bot => _WithCards(
                       chat: chat,
@@ -200,7 +202,7 @@ class _BotChatPageState extends ConsumerState<BotChatPage> {
                     ),
                     DsBotItemKind.answer => BotEventLine(text: l10n.botsAnsweredQuestion, icon: AppIcons.done),
                     DsBotItemKind.divider => BotEventLine(text: l10n.botsEarlierMessages, icon: AppIcons.history),
-                    DsBotItemKind.unknown => const SizedBox.shrink(),
+                    DsBotItemKind.unknown || DsBotItemKind.pendingView || DsBotItemKind.recordedView => const SizedBox.shrink(),
                   },
                 },
               ),

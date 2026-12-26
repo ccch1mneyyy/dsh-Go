@@ -371,6 +371,8 @@ List<BotRow> transcriptRows(
   DateTime? last;
   String? speaker;
   for (final item in items) {
+    // The live question dock owns a pending view; its transcript stub is not a second card.
+    if (item.kind == DsBotItemKind.pendingView) continue;
     final time = item.time;
     if (time != null && (last == null || time.difference(last) > const Duration(minutes: 15))) {
       rows.add(BotTimeRow(time));

@@ -26,6 +26,7 @@ import 'bot_draft_send.dart';
 import 'bot_avatar.dart';
 import 'unavailable_message.dart';
 import 'bot_chat_kit.dart';
+import 'bot_recorded_view_card.dart';
 import 'bot_chat_page.dart';
 import 'bot_format.dart';
 import 'bot_mention.dart';
@@ -237,6 +238,7 @@ class _RoomChatPageState extends ConsumerState<RoomChatPage> {
                   BotStreamingRow() => const SizedBox.shrink(),
                   BotTypingRow(:final bot, :final label) => BotTypingLine(bot: bot, label: label),
                   BotItemRow(:final item, :final continued) => switch (item.kind) {
+                    DsBotItemKind.recordedView when item.recordedView != null => BotRecordedViewCard(record: item.recordedView!),
                     DsBotItemKind.user => BotUserMessage(text: item.text, images: item.images, onQuote: onQuote),
                     DsBotItemKind.bot => GroupMessage(
                       item: item,
