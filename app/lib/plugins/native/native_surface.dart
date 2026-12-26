@@ -241,6 +241,9 @@ class NativeSurfaceController extends Notifier<NativeSurfaceState> {
   int get generation => _reads;
   HostRef? _host;
   NativeSurfaceState? _retained;
+  // At most one recovery rebuild per genuine catalog validation, including
+  // the race where a missing-handler reply arrives after the catalog.
+  Object? _recoveredValidation;
 
   bool get _readsView =>
       key.surface == NativeSurface.panel ||
@@ -289,17 +292,21 @@ class NativeSurfaceController extends Notifier<NativeSurfaceState> {
     // During a reload a feed can end with not-found and be registered again
     // before the next catalog GET. Even a 304 then confirms a new read of
     // the same declarations; the old subscription or failed view is gone.
+    var observed = nativeCatalogValidation(client, ref.read(nativeCapsProvider));
     ref.listen(nativeRawContributionsProvider, (_, next) {
-      if (!next.isLoading &&
-          !next.hasError &&
-          next.value != null &&
-          (state.failure == 'not-found' || state.failure == 'no-handler')) {
-        ref.invalidateSelf();
-      }
+      if (next.isLoading || next.hasError || next.value == null) return;
+      final caps = ref.read(nativeCapsProvider);
+      final previous = observed;
+      observed = nativeCatalogValidation(client, caps);
+      if (_missingHandler(state.failure)) _recoverAfterCatalog(client, caps, previous);
     });
     final stream = ref.watch(nativeStreamProvider);
     if (_readsView) {
-      unawaited(Future.microtask(_read));
+      final owner = ref;
+      final generation = _reads;
+      unawaited(Future<void>.microtask(() async {
+        if (owner.mounted && generation == _reads) await _read();
+      }));
     } else if (key.live && stream != null) {
       _follow(stream, data: _data);
     } else {
@@ -323,14 +330,31 @@ class NativeSurfaceController extends Notifier<NativeSurfaceState> {
   void _issue(String code) =>
       _diagnostics.report(key.package, key.pointer, [NativeIssue('', nativeIssueText(code), code: code)]);
 
+  static bool _missingHandler(String? code) => code == 'not-found' || code == 'no-handler';
+
+  bool _recoverAfterCatalog(NativeBridge client, DshGoCaps caps, Object? before) {
+    if (!ref.mounted ||
+        !identical(client, ref.read(nativeBridgeProvider)) ||
+        caps != ref.read(nativeCapsProvider)) {
+      return false;
+    }
+    final latest = nativeCatalogValidation(client, caps);
+    if (latest == null || identical(latest, before) || identical(latest, _recoveredValidation)) return false;
+    _recoveredValidation = latest;
+    ref.invalidateSelf();
+    return true;
+  }
+
   /// Reads the panel's view (and initial data); then follows the stream.
   Future<void> _read() async {
     if (!ref.mounted) return;
     final client = ref.read(nativeBridgeProvider);
     if (client == null) return;
     final read = ++_reads;
+    final caps = ref.read(nativeCapsProvider);
+    final validation = nativeCatalogValidation(client, caps);
     try {
-      final view = await client.view(key.package, key.id, scope: key.scope, caps: ref.read(nativeCapsProvider));
+      final view = await client.view(key.package, key.id, scope: key.scope, caps: caps);
       if (!ref.mounted || read != _reads) return;
       _diagnostics.surfaceAvailable(key.package, key.pointer);
       _diagnostics.view(key.package, view.bytes);
@@ -345,13 +369,20 @@ class NativeSurfaceController extends Notifier<NativeSurfaceState> {
       final code = e is DshRemoteException && e.code.startsWith('dsh-go/') && !e.code.startsWith('dsh-go/http-')
           ? e.code.substring('dsh-go/'.length)
           : null;
+      if (_missingHandler(code) && _recoverAfterCatalog(client, caps, validation)) return;
       if (code != null) _issue(code);
       _set(state.copyWith(loading: false, offline: code == null, failure: code));
     }
   }
 
   void _follow(DshGoStream stream, {Object? data}) {
-    _sub = stream.subscribe(pkg: key.package, id: key.id, scope: key.scope, rev: _rev, data: data).listen(_onEvent);
+    final client = ref.read(nativeBridgeProvider);
+    final caps = ref.read(nativeCapsProvider);
+    final validation = client == null ? null : nativeCatalogValidation(client, caps);
+    final owner = ref;
+    _sub = stream.subscribe(pkg: key.package, id: key.id, scope: key.scope, rev: _rev, data: data).listen((event) {
+      if (owner.mounted) _onEvent(event, client, caps, validation);
+    });
     _links = stream.links.listen((link) {
       if (!ref.mounted) return;
       final offline = link == DshGoLink.backoff;
@@ -367,7 +398,7 @@ class NativeSurfaceController extends Notifier<NativeSurfaceState> {
     _links = null;
   }
 
-  void _onEvent(DshGoEvent event) {
+  void _onEvent(DshGoEvent event, NativeBridge? client, DshGoCaps caps, Object? validation) {
     if (!ref.mounted) return;
     switch (event) {
       case DshGoData(:final data, :final rev):
@@ -384,6 +415,7 @@ class NativeSurfaceController extends Notifier<NativeSurfaceState> {
         if (_readsView) unawaited(_read());
       case DshGoEnded(:final reason):
         _stop();
+        if (client != null && _missingHandler(reason) && _recoverAfterCatalog(client, caps, validation)) return;
         _issue(reason);
         _set(state.copyWith(loading: false, failure: reason));
     }

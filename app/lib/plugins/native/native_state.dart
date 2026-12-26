@@ -239,7 +239,16 @@ final nativeBridgeProvider = Provider<NativeBridge?>((ref) {
 });
 
 /// The last answer and the capabilities it was rendered for are one snapshot.
-final _lastRead = Expando<({DshGoCaps caps, DshGoContributions value})>('dshGoContributions');
+final _lastRead = Expando<({DshGoCaps caps, DshGoContributions value, Object validation})>('dshGoContributions');
+
+/// Identity of the last actual catalog response for this bridge and these
+/// capabilities. A 304 validates the same value; a cached error fallback
+/// does not. Neither the contribution revision nor its object identity
+/// can distinguish the two.
+Object? nativeCatalogValidation(NativeBridge bridge, DshGoCaps caps) {
+  final cached = _lastRead[bridge];
+  return cached != null && cached.caps == caps ? cached.validation : null;
+}
 
 /// Raw contributions of the active host; null without a bridge that serves
 /// them. Read once connected, again when the installed list changes (a plugin
@@ -258,7 +267,11 @@ final nativeRawContributionsProvider = FutureProvider<DshGoContributions?>((ref)
   try {
     final read = await client.contributions(caps, previous: previous);
     // Superseded requests may finish; only the current read can publish a validator.
-    if (read != null && ref.mounted) _lastRead[client] = (caps: caps, value: read);
+    if (ref.mounted) {
+      // Null is the SDK's successful confirmation that the route is absent.
+      // It must not leave an old catalog able to reappear on the next error.
+      _lastRead[client] = read == null ? null : (caps: caps, value: read, validation: Object());
+    }
     return read;
   } on DshException {
     return previous;
