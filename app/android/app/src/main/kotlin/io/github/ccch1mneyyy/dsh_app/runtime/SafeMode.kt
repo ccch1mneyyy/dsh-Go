@@ -149,15 +149,17 @@ object SafeMode {
   disabled: true
 - id: tool-plugin-manager
   disabled: true
-# rc.1 Standard and Creator presets contain their own plugin-manager tools.
-# Keep the shipped PTC and Minimal compositions, which do not enable those tools.
+# rc.2 Standard, Creator, and PTC presets contain their own plugin-manager tools.
+# Keep the shipped Minimal (and Chat) compositions, which do not enable those tools.
 - id: preset-standard
   disabled: true
 - id: preset-cordis
   disabled: true
+- id: preset-ptc
+  disabled: true
 - id: agent-preset-registry
   config:
-    default: ptc
+    default: minimal
 # No live recomposition: edits to any profile take effect only on the next boot.
 - id: hmr
   disabled: true
@@ -377,7 +379,7 @@ object SafeMode {
         // l10n:keep agent repair briefing
         appendLine("## 原数据与救援数据")
         // l10n:keep agent repair briefing
-        appendLine("- 安全模式默认使用官方 PTC 预设，也可选择官方 Minimal；Standard 和 Creator 依赖已关闭的插件管理服务，在安全模式中不可用。正常模式的预设不变。")
+        appendLine("- 安全模式默认使用官方 Minimal 预设；Standard、Creator 和 PTC 依赖已关闭的插件管理服务，在安全模式中不可用。正常模式的预设不变。")
         // l10n:keep agent repair briefing
         appendLine("- 当前救援 DSH_HOME 是 `$HOME`；原数据在 `$ORIGINAL_HOME`，修复工具和 trial 始终针对原目录。原对话不会显示在救援会话列表里。")
         // l10n:keep agent repair briefing
