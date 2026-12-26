@@ -747,6 +747,38 @@ void main() {
       expect(sockets.last.closedWith, 1000);
     });
 
+    test('a catalog observer catches handshake gaps, shares the socket and releases only its own interest', () async {
+      final sockets = <_FakeSocket>[];
+      final stream = DshGoStream(() async {
+        final socket = _FakeSocket();
+        sockets.add(socket);
+        return socket;
+      }, backoff: (_) => const Duration(milliseconds: 5));
+      addTearDown(stream.close);
+      var invalidations = 0;
+      final listener = stream.changes.listen((_) => invalidations++);
+      addTearDown(listener.cancel);
+      final first = stream.followCatalog();
+      final second = stream.followCatalog();
+      await _settle(() => sockets.length == 1 && sockets.single.sent.isNotEmpty);
+      expect(sockets.single.sent.map((m) => m['t']), ['hello']);
+      sockets.single.push({'t': 'welcome', 'v': 1, 'hb': 25});
+      await _settle(() => invalidations == 1);
+      sockets.single.push({'t': 'changed'});
+      await _settle(() => invalidations == 2);
+      first();
+      first();
+      expect(sockets.single.closedWith, isNull);
+      sockets.single.drop();
+      await _settle(() => sockets.length == 2 && sockets.last.sent.isNotEmpty);
+      sockets.last.push({'t': 'welcome', 'v': 1, 'hb': 25});
+      await _settle(() => invalidations == 3);
+      second();
+      expect(stream.link, DshGoLink.idle);
+      expect(sockets.last.closedWith, 1000);
+      expect(stream.subscriptionCount, 0);
+    });
+
     test('a silent socket is dropped and reconnected', () async {
       final sockets = <_FakeSocket>[];
       final stream = DshGoStream(

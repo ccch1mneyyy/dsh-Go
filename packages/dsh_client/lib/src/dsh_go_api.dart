@@ -2786,6 +2786,7 @@ class DshGoStream {
   /// Taps waiting on the socket (deferred results, or a connection for an
   /// invoke): the socket stays while there are any.
   int _holds = 0;
+  int _catalogReaders = 0;
   final _welcome = <Completer<String?>>[];
   final _pendings = <String, Completer<DshGoOutcome>>{};
 
@@ -2797,6 +2798,23 @@ class DshGoStream {
 
   /// Contributions changed on the Host (`changed`).
   Stream<DshGoChanged> get changes => _changes.stream;
+
+  /// Observe registrations without first knowing an existing surface ID.
+  /// A fresh handshake must revalidate the catalog: changes may have happened
+  /// before connecting, in the background, or between reconnects.
+  void Function() followCatalog() {
+    if (_closed) return () {};
+    _holds++;
+    if (++_catalogReaders == 1 && _welcomed) _changes.add(const DshGoChanged());
+    _ensureConnected();
+    var released = false;
+    return () {
+      if (released) return;
+      released = true;
+      _catalogReaders--;
+      release();
+    };
+  }
 
   int get subscriptionCount => _subs.length;
 
@@ -3225,7 +3243,9 @@ class DshGoStream {
     final type = asString(map['t']);
     switch (type) {
       case 'welcome':
+        final firstWelcome = !_welcomed;
         _welcomed = map['v'] == dshGoProtocol;
+        if (firstWelcome && _welcomed && _catalogReaders > 0) _changes.add(const DshGoChanged());
         bridge = asString(map['bridge']);
         conn = asString(map['conn']);
         negotiatedFeatures = asStringList(map['features']).where(features.contains).toSet();
