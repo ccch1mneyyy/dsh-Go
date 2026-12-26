@@ -5,6 +5,7 @@
 # Preserve unavailable/rejected authorization outcomes; upstream has no independent task confirmation (schedule-authorization.test.mjs).
 # Defer private task schemas until parse; upstream constructs them during module import (schedule-authorization.test.mjs).
 # Keep asynchronous schedule notices outside management leases and fence first live writes before queue publication (session-first-write.test.mjs).
+# Do not re-wake an already-attempted reminder left in an idle inbox after a turn error; upstream recoverOutstandingExecution loops indefinitely (schedule-recovery-loop.test.mjs).
 --- a/node_modules/@deepseek-ai/dsh-schedule/lib/index.js
 +++ b/node_modules/@deepseek-ai/dsh-schedule/lib/index.js
 @@ -12,6 +12,7 @@
@@ -15,7 +16,25 @@
  import { defineDomain, domainTable } from "@deepseek-ai/dsh-storage-domain";
  //#region lib/types/source-error.js
  /** Structured failures for observation submission and automation-task delivery. */
-@@ -1312,6 +1313,7 @@
+@@ -1230,6 +1231,7 @@
+ 	sessionController;
+ 	time;
+ 	executing = /* @__PURE__ */ new Set();
++	dshGoAttemptedMessages = /* @__PURE__ */ new Set();
+ 	stopping = false;
+ 	/**
+ 	* @param ctx - Host services used to resume and enqueue.
+@@ -1304,6 +1306,9 @@
+ 				return;
+ 			}
+ 			if (source !== void 0 && task.status !== "active") throw new SourceError(`Automation task "${id}" is not active.`, "SOURCE_TASK_INACTIVE");
++			if (source === void 0 && !this.executing.has(id) && this.nextAdmissionAt(task) <= Date.now() && task.lastDelivery !== void 0) {
++				this.dshGoAttemptedMessages.delete(`${task.lastDelivery.targetSessionId}\0${task.lastDelivery.messageId}`);
++			}
+ 			if (this.executing.has(id) || this.nextAdmissionAt(task) > Date.now() || await this.recoverOutstandingExecution(task)) {
+ 				if (source !== void 0) throw new SourceError(`Automation task "${id}" cannot accept another delivery yet.`, "SOURCE_TASK_BUSY");
+ 				return {
+@@ -1312,6 +1317,7 @@
  				};
  			}
  			const target = await this.resolveTarget(task);
@@ -23,7 +42,109 @@
  			if (this.stopping) throw new SourceError("The Schedule runtime is stopping.", "SOURCE_CLOSED");
  			const occurrenceAt = new Date(Date.now()).toISOString();
  			const held = task.target.kind !== "new" ? [id] : [];
-@@ -1645,6 +1647,7 @@
+@@ -1363,6 +1369,15 @@
+ 	}
+ 	async drive() {
+ 		this.time.arm(void 0);
++		if (this.dshGoAttemptedMessages.size > 0) {
++			const currentKeys = /* @__PURE__ */ new Set();
++			for (const task of this.tasks()) {
++				if (task.lastDelivery !== void 0) currentKeys.add(`${task.lastDelivery.targetSessionId}\0${task.lastDelivery.messageId}`);
++			}
++			for (const key of this.dshGoAttemptedMessages) {
++				if (!currentKeys.has(key)) this.dshGoAttemptedMessages.delete(key);
++			}
++		}
+ 		const failed = /* @__PURE__ */ new Set();
+ 		const handled = /* @__PURE__ */ new Set();
+ 		const scanNow = Date.now();
+@@ -1391,18 +1406,29 @@
+ 	async deliverDue(group, batch) {
+ 		let admitted = group;
+ 		const committed = /* @__PURE__ */ new Set();
++		const blocked = [];
+ 		try {
+ 			const candidates = [];
+ 			for (const member of group) {
+-				if (this.nextAdmissionAt(member) > Date.now() || await this.recoverOutstandingExecution(member)) continue;
++				if (this.nextAdmissionAt(member) > Date.now()) continue;
++				try {
++					if (await this.recoverOutstandingExecution(member)) continue;
++				} catch (error) {
++					if (error && error.code === "DSH_GO_SCHEDULE_RECOVERY_BLOCKED") {
++						this.ctx.logger.warn(`schedule: reminders ${JSON.stringify([member.record.id])} were not acknowledged: ${String(error)}`);
++						if (Date.parse(member.record.scheduledAt) <= Date.now()) blocked.push(member.record.id);
++						continue;
++					}
++					throw error;
++				}
+ 				candidates.push(member);
+ 			}
+ 			const checkedAt = Date.now();
+ 			admitted = candidates.filter((member) => Date.parse(member.record.scheduledAt) <= checkedAt);
+ 			const first = admitted[0];
+-			if (first === void 0) return [];
++			if (first === void 0) return blocked;
+ 			const target = await this.resolveTarget(first);
+-			if (this.stopping) return [];
++			if (this.stopping) return blocked;
+ 			const now = Date.now();
+ 			admitted = admitted.filter((member) => Date.parse(member.record.scheduledAt) <= now);
+ 			const deliveries = admitted.map((task) => ({
+@@ -1410,7 +1436,7 @@
+ 				occurrence: isRecurringScheduleRecord(task.record) ? resolveRecurringOccurrence(task.record, now) : { occurrenceAt: task.record.scheduledAt }
+ 			}));
+ 			const single = deliveries[0];
+-			if (single === void 0) return [];
++			if (single === void 0) return blocked;
+ 			const text = batch ? renderRecurringReminderBatchFraming(deliveries.map(({ task, occurrence }) => ({
+ 				record: task.record,
+ 				occurrenceAt: occurrence.occurrenceAt
+@@ -1433,13 +1459,13 @@
+ 			} finally {
+ 				this.settle(held, committed, sent.execution);
+ 			}
+-			return [];
++			return blocked;
+ 		} catch (error) {
+ 			const pending = admitted.filter((member) => !committed.has(member.record.id));
+ 			const failedAt = Date.now();
+ 			const ids = pending.map((member) => member.record.id);
+ 			this.ctx.logger.warn(`schedule: reminders ${JSON.stringify(ids)} were not acknowledged: ${String(error)}`);
+-			return pending.filter((member) => Date.parse(member.record.scheduledAt) <= failedAt).map((member) => member.record.id);
++			return [...new Set([...blocked, ...pending.filter((member) => Date.parse(member.record.scheduledAt) <= failedAt).map((member) => member.record.id)])];
+ 		}
+ 	}
+ 	/** Earliest wall-clock instant at which this task may admit another delivery. */
+@@ -1472,10 +1498,17 @@
+ 		}
+ 		const message = [...agent.inbox.nextTurn, ...agent.inbox.nextStep].find((candidate) => candidate.id === receipt.messageId);
+ 		if (message === void 0) return false;
++		const attemptKey = `${receipt.targetSessionId}\0${receipt.messageId}`;
++		if (agent.status === "idle" && this.dshGoAttemptedMessages.has(attemptKey)) {
++			const error = new Error(`Previous reminder "${receipt.messageId}" remained unconsumed in idle Session "${receipt.targetSessionId}" after execution`);
++			error.code = "DSH_GO_SCHEDULE_RECOVERY_BLOCKED";
++			throw error;
++		}
+ 		const held = this.tasks().filter((candidate) => candidate.target.kind !== "new" && candidate.lastDelivery?.messageId === receipt.messageId && candidate.lastDelivery.targetSessionId === receipt.targetSessionId).map((candidate) => candidate.record.id);
+ 		for (const id of held) this.executing.add(id);
+ 		try {
+ 			if (agent.status === "idle") {
++				this.dshGoAttemptedMessages.add(attemptKey);
+ 				agent.inbox.remove(message.id);
+ 				agent.followup(message);
+ 				const execution = held.length > 0 ? agent.whenIdle() : void 0;
+@@ -1502,7 +1535,9 @@
+ 		});
+ 		for (const id of held) this.executing.add(id);
+ 		try {
++			const wasIdle = agent.status === "idle";
+ 			agent.followup(message);
++			if (wasIdle) this.dshGoAttemptedMessages.add(`${agent.session.id}\0${message.id}`);
+ 			const execution = held.length > 0 ? agent.whenIdle() : void 0;
+ 			if (!await this.ctx.sessions.flush(agent.session)) throw new Error("Session persistence did not acknowledge the reminder");
+ 			return {
+@@ -1645,6 +1680,7 @@
  //#endregion
  //#region lib/types/storage.js
  /** Durable Host-wide Schedule tasks, independently of Session activation. */
@@ -31,7 +152,7 @@
  const recordSchema = z$1.unknown().transform((value, context) => {
  	try {
  		return decodeScheduleRecord(value);
-@@ -1701,7 +1704,7 @@
+@@ -1701,7 +1737,7 @@
  * ignores the former Session binding; a missing target uses that binding or a stable create-once destination.
  * Normal decoding does not write. The next edit or delivery writes this current shape without `sessionId`.
  */
@@ -40,7 +161,7 @@
  	record: recordSchema,
  	sessionId: z$1.unknown().optional(),
  	target: targetSchema.optional(),
-@@ -1782,6 +1785,7 @@
+@@ -1782,6 +1818,7 @@
  	const { prompt: _prompt, ...receipt } = latest;
  	return isDeepStrictEqual(receipt, task.lastDelivery);
  }, { message: "Last delivery must match the latest saved delivery receipt" });
@@ -48,7 +169,7 @@
  /** Authoritative Host tasks retain their domain, backend routing, and envelope; v2 also reads v1 without startup writes. */
  const scheduleDomain = defineDomain({
  	name: "schedule",
-@@ -2224,6 +2228,7 @@
+@@ -2224,6 +2261,7 @@
  		controllerChild;
  		operation;
  		stopping = false;
@@ -56,7 +177,7 @@
  		/**
  		* @param ctx - Host services owning storage, dispatch, and Session restoration.
  		* @param config - Validated delivery-history retention and new-Session admission configuration.
-@@ -2266,6 +2271,7 @@
+@@ -2266,6 +2304,7 @@
  				const domain = await this.ready;
  				const cleanup = async () => {
  					this.stopping = true;
@@ -64,7 +185,7 @@
  					await this.chain;
  					await this.runtime?.dispose();
  					await this.notifications;
-@@ -2369,29 +2375,33 @@
+@@ -2369,29 +2408,33 @@
  		* @returns The stored task. Cancellation does not roll back an in-flight write.
  		*/
  		async create(request, actorSessionId, signal) {
@@ -112,7 +233,7 @@
  				await domain.table("tasks").put(id, task);
  				this.emitChanged();
  				this.runtime?.requestDrive();
-@@ -2540,36 +2550,41 @@
+@@ -2540,36 +2583,41 @@
  		* @returns The updated task, the deletion outcome, or a non-mutating miss or conflict.
  		*/
  		async edit(request, actorSessionId, signal) {
@@ -170,7 +291,7 @@
  				await tasks.put(request.id, task);
  				this.emitChanged();
  				this.runtime?.requestDrive();
-@@ -2577,6 +2592,78 @@
+@@ -2577,6 +2625,78 @@
  				return this.entry(task);
  			});
  		}
@@ -249,7 +370,7 @@
  		/**
  		* Dispatch one post-commit `schedule/changed` notification, containing
  		* synchronous listener failures: every call site emits only after its durable
-@@ -2634,6 +2721,7 @@
+@@ -2634,6 +2754,7 @@
  		}
  		/** Check arming prerequisites without activating a Session; repeated inside the mutation FIFO. */
  		async validateTarget(target, signal) {
@@ -257,7 +378,7 @@
  			if (target.kind === "new") {
  				this.requireSessionCreation();
  				return;
-@@ -2711,7 +2799,9 @@
+@@ -2711,7 +2832,9 @@
  		* Callers queue inside the serialized operation, so teardown, which drains that queue first, cannot overtake it.
  		*/
  		queueNotification(task, actorSessionId, change) {
@@ -268,7 +389,7 @@
  		}
  		/**
  		* Remove every active task that delivers to one Session, inside the queue the tools
-@@ -2766,6 +2856,23 @@
+@@ -2766,6 +2889,23 @@
  			await this.controllerChild.await();
  			return operation.controller = this.webController;
  		}
@@ -292,7 +413,7 @@
  		serialize(work) {
  			if (this.stopping) return Promise.reject(new SourceError("The Schedule service is stopping.", "SOURCE_CLOSED"));
  			const pending = this.chain.then(async () => {
-@@ -2775,7 +2882,8 @@
+@@ -2775,7 +2915,8 @@
  					controller: void 0
  				};
  				try {
