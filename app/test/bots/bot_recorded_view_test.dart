@@ -63,4 +63,77 @@ void main() {
     expect(find.byType(BotViewCard), findsNothing);
     expect(find.byType(TextButton), findsOneWidget); // web link, not a tool action
   });
+
+  Future<void> pumpTable(WidgetTester tester, Map<String, Object?> table) async {
+    final item = DsBotItem.fromJson({'kind': 'closed', 'title': 'Report', 'view': table});
+    await tester.pumpWidget(
+      goldenApp(
+        brightness: Brightness.light,
+        home: Scaffold(body: BotRecordedViewCard(record: item.recordedView!)),
+      ),
+    );
+  }
+
+  testWidgets('numeric historical cells preserve their Dart values instead of rounding', (tester) async {
+    await pumpTable(tester, {
+      'type': 'table',
+      'columns': ['Small', 'Large', 'Flag'],
+      'rows': [
+        [0.001, 9007199254740993, true],
+      ],
+    });
+    expect(find.text('0.001'), findsWidgets);
+    expect(find.text('9007199254740993'), findsWidgets);
+    expect(find.text('true'), findsWidgets);
+    expect(find.byType(TextButton), findsNothing);
+  });
+
+  final labelAtLimit = List.filled(40, 'L').join();
+  final cellAtLimit = List.filled(80, 'C').join();
+  testWidgets('exact native text boundaries still render without a web fallback', (tester) async {
+    await pumpTable(tester, {
+      'type': 'table',
+      'columns': [labelAtLimit],
+      'rows': [
+        [cellAtLimit],
+      ],
+      'caption': '',
+    });
+    expect(find.text(labelAtLimit), findsWidgets);
+    expect(find.text(cellAtLimit), findsWidgets);
+    expect(find.byType(TextButton), findsNothing);
+  });
+
+  for (final testCase in [
+    (name: 'long cell', label: 'Value', value: '${cellAtLimit}X', caption: ''),
+    (name: 'long label', label: '${labelAtLimit}X', value: 'Value', caption: ''),
+    (name: 'caption', label: 'Value', value: 'Data', caption: 'Important context'),
+  ]) {
+    testWidgets('a ${testCase.name} uses the existing web fallback rather than losing data', (tester) async {
+      await pumpTable(tester, {
+        'type': 'table',
+        'columns': [testCase.label],
+        'rows': [
+          [testCase.value],
+        ],
+        'caption': testCase.caption,
+      });
+      expect(find.text('Report'), findsOneWidget);
+      expect(find.byType(TextButton), findsOneWidget);
+      expect(find.byType(BotViewCard), findsNothing);
+      expect(find.text('$cellAtLimit…'), findsNothing);
+      expect(find.text('$labelAtLimit…'), findsNothing);
+    });
+  }
+
+  testWidgets('empty tables retain the current noninteractive empty state', (tester) async {
+    await pumpTable(tester, {
+      'type': 'table',
+      'columns': ['Value'],
+      'rows': [],
+    });
+    expect(find.text('Report'), findsOneWidget);
+    expect(find.byType(TextButton), findsNothing);
+    expect(find.byType(BotViewCard), findsNothing);
+  });
 }

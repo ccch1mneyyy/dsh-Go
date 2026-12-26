@@ -47,4 +47,33 @@ void main() {
       isFalse,
     );
   });
+
+  test('stable room entry id survives pending-to-recorded transition', () {
+    DsBotItem item(bool pending, String id) => DsBotItem.fromJson({
+      'kind': pending ? 'view' : 'closed',
+      'id': id,
+      'callId': 'reused',
+      'time': 1000,
+      'view': table,
+      if (pending) 'pending': true,
+    });
+    final pending = item(true, 'stable');
+    final settled = item(false, 'stable');
+    expect(pending.sameAs(settled), isTrue);
+    expect(settled.sameAs(pending), isTrue);
+    expect(item(true, 'distinct').sameAs(settled), isFalse);
+  });
+
+  test('without stable room ids, pending is never a historical record match', () {
+    DsBotItem item(bool pending) => DsBotItem.fromJson({
+      'kind': pending ? 'view' : 'closed',
+      'callId': 'reused',
+      'time': 1000,
+      'view': table,
+      if (pending) 'pending': true,
+    });
+    expect(item(true).sameAs(item(false)), isFalse);
+    expect(item(false).sameAs(item(true)), isFalse);
+    expect(item(false).sameAs(item(false)), isTrue);
+  });
 }

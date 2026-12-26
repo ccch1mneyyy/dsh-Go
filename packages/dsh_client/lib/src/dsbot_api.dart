@@ -937,16 +937,17 @@ class DsBotItem {
 
   /// Same entry (dedupe of a page and the feed).
   bool sameAs(DsBotItem other) {
+    // A room entry keeps its authoritative id when a pending view settles.
+    if (id != null && other.id != null) return id == other.id;
     if (kind == DsBotItemKind.recordedView || other.kind == DsBotItemKind.recordedView) {
       if (kind != other.kind) return false;
-      if (id != null && other.id != null) return id == other.id;
       // Short provider call ids can be reused; time alone collides across siblings.
       if (recordedView?.callId case final call? when other.recordedView?.callId != null) {
         return call == other.recordedView!.callId && time == other.time;
       }
       return identical(this, other); // without an identity, never discard a distinct recording
     }
-    return id != null && other.id != null ? id == other.id : kind == other.kind && time == other.time && text == other.text;
+    return kind == other.kind && time == other.time && text == other.text;
   }
 }
 
