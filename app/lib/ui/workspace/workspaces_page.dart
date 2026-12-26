@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/l10n.dart';
 import '../../state/connection_state.dart';
+import '../../state/drawer_view_state.dart';
 import '../../state/workspaces_state.dart';
 import '../common/feature_tile.dart';
 import '../common/list_page_row.dart';
@@ -26,7 +27,7 @@ class WorkspacesPage extends ConsumerWidget {
     final l10n = context.l10n;
     final state = ref.watch(workspacesProvider);
     final sections = ref.watch(workspaceSectionsProvider);
-    final counts = ref.watch(workspaceCountsProvider);
+    final counts = ref.watch(workspaceDrawerCountsProvider).byWorkspace;
     final local = ref.watch(activeConnectionProvider.select((c) => c.value?.isLocal ?? true));
 
     void add() => addWorkspace(context);

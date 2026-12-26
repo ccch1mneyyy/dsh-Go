@@ -11,6 +11,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../l10n/l10n.dart';
 import '../../state/connection_state.dart';
 import '../../state/deepseek_import_state.dart';
+import '../../state/drawer_view_state.dart';
 import '../../state/sessions_state.dart';
 import '../../state/workspaces_state.dart';
 import '../common/app_dialog.dart';
@@ -46,14 +47,6 @@ Future<Workspace?> addWorkspace(BuildContext context) async {
     return null;
   }
 }
-
-/// Conversation counts per workspace among the drawer's conversations.
-final workspaceCountsProvider = Provider<Map<String, int>>((ref) {
-  final visible = [for (final s in ref.watch(sessionsProvider).value ?? const <SessionSummary>[]) s.sessionId];
-  return {
-    for (final w in ref.watch(workspacesProvider).workspaces) w.workspaceId: workspaceConversationCount(w, visible),
-  };
-});
 
 /// 「N 个对话」, or 「没有对话」.
 String conversationCountLabel(int n) => n == 0 ? appL10n.remoteWorkspaceNoChats : appL10n.remoteWorkspaceChatCount(n);
@@ -178,7 +171,7 @@ class _WorkspaceActions extends ConsumerWidget {
     final l10n = context.l10n;
     final workspace = ref.watch(workspacesProvider.select((s) => s.byId(workspaceId)));
     final prefs = ref.watch(workspacePrefsProvider);
-    final count = ref.watch(workspaceCountsProvider.select((c) => c[workspaceId] ?? 0));
+    final count = ref.watch(workspaceDrawerCountsProvider.select((c) => c.byWorkspace[workspaceId] ?? 0));
     final local = ref.watch(activeConnectionProvider.select((c) => c.value?.isLocal ?? true));
     final theme = Theme.of(context);
     final colors = DshColors.of(context);

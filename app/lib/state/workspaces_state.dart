@@ -509,13 +509,6 @@ String workspaceTitle(Workspace w) {
   return parts.isEmpty ? w.path : parts.last;
 }
 
-/// Conversations of [w] among [visible] (the drawer's list: no archived,
-/// blank or subagent conversations).
-int workspaceConversationCount(Workspace w, Iterable<String> visible) {
-  final members = w.sessionIds.toSet();
-  return visible.where(members.contains).length;
-}
-
 /// The workspace used last: the one whose conversation moved most recently,
 /// else the one created last. The official client's `recentWorkspace`.
 Workspace? recentWorkspace(List<Workspace> workspaces, Iterable<SessionSummary> sessions) {

@@ -11,7 +11,6 @@ import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
 import '../../state/connection_state.dart';
 import '../../state/drawer_view_state.dart';
-import '../../state/sessions_state.dart';
 import '../../state/workspaces_state.dart';
 import '../common/app_sheet.dart';
 import '../common/empty_view.dart';
@@ -144,8 +143,7 @@ class _WorkspaceSheetState extends ConsumerState<WorkspaceSheet> {
     final query = _search.text.trim().toLowerCase();
     var sections = ref.watch(workspaceSectionsProvider);
     final selected = ref.watch(selectedWorkspaceProvider)?.workspaceId;
-    final counts = ref.watch(workspaceCountsProvider);
-    final total = ref.watch(sessionsProvider.select((s) => s.value?.length ?? 0));
+    final counts = ref.watch(workspaceDrawerCountsProvider);
     final local = ref.watch(activeConnectionProvider.select((c) => c.value?.isLocal ?? true));
     final prefs = ref.read(workspacePrefsProvider.notifier);
 
@@ -205,7 +203,7 @@ class _WorkspaceSheetState extends ConsumerState<WorkspaceSheet> {
                     _ChoiceRow(
                       icon: AppIcons.conversations,
                       title: l10n.remoteWorkspaceAllChats,
-                      count: total,
+                      count: counts.all,
                       selected: selected == null,
                       onTap: () => pick(null),
                     ),
@@ -228,7 +226,7 @@ class _WorkspaceSheetState extends ConsumerState<WorkspaceSheet> {
                         icon: AppIcons.workspace,
                         title: workspaceTitle(w),
                         subtitle: displayPath(w.path, local: local),
-                        count: counts[w.workspaceId] ?? 0,
+                        count: counts.byWorkspace[w.workspaceId] ?? 0,
                         selected: selected == w.workspaceId,
                         onTap: () => pick(w.workspaceId),
                         onLongPress: feelPress(() => showWorkspaceActions(context, w)),
