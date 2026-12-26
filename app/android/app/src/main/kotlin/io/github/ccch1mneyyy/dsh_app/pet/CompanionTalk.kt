@@ -599,11 +599,12 @@ internal class TalkView(
         override fun onGenericMotionEvent(event: MotionEvent): Boolean {
             val older = event.actionMasked == MotionEvent.ACTION_SCROLL &&
                 event.getAxisValue(MotionEvent.AXIS_VSCROLL) > 0f
-            // Wheel and accessibility are user scrolls even without a touch drag.
-            // Keep the requested older offset as the expanded viewport grows.
-            if (older && canScrollVertically(-1)) followEnd = false
             val opened = older && pullDown()
-            return super.onGenericMotionEvent(event) || opened
+            val before = scrollY
+            val handled = super.onGenericMotionEvent(event)
+            // A wheel tick can round to zero. A real move uses the same end tolerance as a drag.
+            if (older && scrollY < before) followEnd = !canScrollVertically(1)
+            return handled || opened
         }
 
         private fun onBubble(x: Float, y: Float): Boolean = (0 until log.childCount).any {
