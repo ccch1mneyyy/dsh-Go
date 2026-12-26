@@ -568,7 +568,10 @@ class ChatController extends Notifier<ChatState> {
   /// A send whose outcome is unknown (the connection dropped mid-call).
   /// Retrying its draft reuses the request id, which DSH dedups; on iOS a
   /// replacement attachment is a new submission even with the same name.
-  ({String content, String requestId})? _unsettled;
+  // Keep the original local command interaction until the first actual prompt
+  // invocation. A null token means it is already consumed or there is no
+  // known interaction for this retry.
+  ({String content, String requestId, Object? commandInteraction})? _unsettled;
 
   /// Device minus Host clock; null until a live event was seen (and always
   /// null on the on-device engine, which shares the clock).
@@ -1472,18 +1475,33 @@ class ChatController extends Notifier<ChatState> {
       return false;
     }
     final body = verbatim ? text : trimmed;
+    final originalCommandInteraction = _commands._interactionToken;
+    final originalUnsettled = _unsettled;
     if (!_canControl && (mode == SendMode.interrupt || !await waitForSync())) return false;
     if (!ref.mounted || !identical(client, _client) || !_canControl) return false;
     final operation = _ChatOperation(ref, client, _syncScope);
     final content = _contentKey(body, attachments);
-    final retrying = originalRequestId != null || _unsettled?.content == content;
-    final requestId = originalRequestId ?? (retrying ? _unsettled!.requestId : _requestId());
+    final unsettled = _unsettled;
+    final retrying = originalRequestId != null || unsettled?.content == content;
+    final requestId = originalRequestId ?? (retrying ? unsettled!.requestId : _requestId());
+    // An older logical request must not retire a later command, even after
+    // a retry. An explicit id without our unsettled record may already have
+    // been delivered; do not invent a new command interaction for it.
+    // The retry record may have changed while waiting for sync; do not
+    // borrow a newer command interaction even when retry routing reuses its id.
+    Object? commandInteraction = !retrying
+        ? originalCommandInteraction
+        : originalUnsettled?.requestId == requestId &&
+              unsettled?.requestId == requestId &&
+              identical(originalUnsettled?.commandInteraction, unsettled?.commandInteraction)
+        ? unsettled?.commandInteraction
+        : null;
     _unsettled = null;
     // Retired on the same Host: the text comes back. A send that may have landed (or a retry of
     // one) keeps its request id for the next try, so the Host takes it once.
     bool retire({bool uncertain = false}) {
       if ((uncertain || retrying) && ref.mounted && identical(_client, operation.client)) {
-        _unsettled = (content: content, requestId: requestId);
+        _unsettled = (content: content, requestId: requestId, commandInteraction: commandInteraction);
       }
       return _retireSend(requestId);
     }
@@ -1503,9 +1521,7 @@ class ChatController extends Notifier<ChatState> {
     _delivering.add(requestId);
     // A retried request can already be in the log; the Host will not echo it twice.
     if (retrying) _dropEchoed(_transcript.events);
-    _commands.beginInteraction();
     state = state.copyWith(
-      commands: _commandList(),
       pending: _placePending(),
       // A lost stream keeps saying so.
       clearError: !state.streamLost,
@@ -1571,6 +1587,15 @@ class ChatController extends Notifier<ChatState> {
         requestId: requestId,
         mode: promptMode,
         deliveryAllowed: deliveryAllowed,
+        onPromptInvoked: () {
+          // Only the first actual prompt call retires this interaction.
+          // Image fallback and a retry reuse the consumed token.
+          final previous = commandInteraction;
+          commandInteraction = null;
+          if (previous != null && _currentOperation(operation) && _commands._retireInteraction(previous)) {
+            state = state.copyWith(commands: _commandList());
+          }
+        },
       );
       _sent();
       if (ref.exists(chatAlertsProvider)) {
@@ -1597,7 +1622,7 @@ class ChatController extends Notifier<ChatState> {
       if (!_currentOperation(operation)) return retire(uncertain: unknown);
       _recordSendFailure(operation, e, unknown: unknown);
       if (unknown) {
-        _unsettled = (content: content, requestId: requestId);
+        _unsettled = (content: content, requestId: requestId, commandInteraction: commandInteraction);
       }
       _pending = List.unmodifiable(_pending.where((p) => p.requestId != requestId));
       final failure = _sendFailure(e);
@@ -1843,6 +1868,7 @@ class ChatController extends Notifier<ChatState> {
     required String requestId,
     required PromptMode mode,
     bool Function()? deliveryAllowed,
+    void Function()? onPromptInvoked,
   }) async {
     final client = operation.client;
     final images = [
@@ -1851,14 +1877,16 @@ class ChatController extends Notifier<ChatState> {
     ];
     Future<void> prompt(List<PromptImage> images, ({List<String> receipts, List<String> paths}) files) {
       _requireCurrent(operation);
-      if (deliveryAllowed != null && !deliveryAllowed()) {
-        throw const DshClosedException('Prepared phone route source changed');
+      if (deliveryAllowed != null) {
+        if (!deliveryAllowed()) throw const DshClosedException('Prepared phone route source changed');
+        // The caller's synchronous predicate can retire this operation.
+        _requireCurrent(operation);
       }
       final paths = files.paths.map((path) => '- ${jsonEncode(path)}').join('\n');
       final content = paths.isEmpty
           ? text
           : [if (text.isNotEmpty) text, '${appL10n.stateWorkspaceFilesHint}\n$paths'].join('\n\n');
-      return client.prompt(
+      final sent = client.prompt(
         sessionId,
         content,
         images: images,
@@ -1868,6 +1896,10 @@ class ChatController extends Notifier<ChatState> {
         // No clientTimeZone: DSH needs an IANA name, which Dart can't provide; the
         // local process already runs with TZ set from the device (RuntimeController).
       );
+      // Do not publish provider state between the final delivery guard and
+      // this invocation: a synchronous listener could otherwise retire it.
+      onPromptInvoked?.call();
+      return sent;
     }
 
     try {
@@ -2229,7 +2261,11 @@ class ChatController extends Notifier<ChatState> {
         lost.add(prompt);
         failure = e;
         if (_outcomeUnknown(e, prompt.attachments)) {
-          _unsettled = (content: _contentKey(prompt.text, prompt.attachments), requestId: prompt.requestId);
+          _unsettled = (
+            content: _contentKey(prompt.text, prompt.attachments),
+            requestId: prompt.requestId,
+            commandInteraction: null,
+          );
         }
       } finally {
         if (_currentOperation(operation)) _finishMoving(operation, prompt.requestId);
@@ -2616,6 +2652,14 @@ class CommandLog {
   List<CommandNotice>? _view;
   Object _interaction = Object();
   CommandNotice? _failure;
+
+  Object get _interactionToken => _interaction;
+
+  bool _retireInteraction(Object interaction) {
+    if (!identical(_interaction, interaction)) return false;
+    beginInteraction();
+    return true;
+  }
 
   // An unlogged failure is not an event in the conversation's history.
   Object beginInteraction() {
