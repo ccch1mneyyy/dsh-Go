@@ -29,6 +29,7 @@ import 'code_block.dart';
 import 'html_block.dart';
 import 'markdown_blocks.dart';
 import 'markdown_image.dart';
+import 'markdown_link_hover.dart';
 import 'markdown_math.dart';
 import 'markdown_prepare.dart';
 import 'markdown_split.dart';
@@ -875,7 +876,7 @@ class _MarkdownBodyState extends State<MarkdownBody> {
       controller: _fenceBudget,
       child: MarkdownImageFont(
         size: body.fontSize!,
-        child: MarkdownGalleryScope(child: markdown),
+        child: MarkdownGalleryScope(child: MarkdownLinkHover(source: widget.text, child: markdown)),
       ),
     );
   }
