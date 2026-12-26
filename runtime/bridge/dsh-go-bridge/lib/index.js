@@ -354,7 +354,8 @@ export function apply(ctx, config) {
   ctx.effect(() => () => native.dispose(), "dsh-go-bridge: native core");
   ctx.provide("dshGo", native.service);
   const agentHost = mountAgentHost(ctx, {
-    skips: agent => isCompanion(agent),
+    /* 大肥鱼等 companion 会话也可能是房间成员，不能没有 peers/work 工具 */
+    skips: () => false,
     getPluginMcpServers: () => (typeof native.agentMcpServers === 'function' ? native.agentMcpServers() : []),
     onSessionEvent: (info, event) => native.hooks.observeAgentEvent(info, event),
   });
