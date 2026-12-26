@@ -17,17 +17,19 @@ const checker = prefix && await import(pathToFileURL(join(resolve(prefix),
 
 for (const path of manifests) {
   const manifest = JSON.parse(await readFile(path, 'utf8'))
-  test(`${manifest.name} admits old and 0.3 hosts through the real host checker`, {
+  test(`${manifest.name} admits old and 0.4 hosts through the real host checker`, {
     skip: !prefix && 'Set DSH_PREFIX to a verified runtime prefix',
   }, () => {
     const oldest = manifest.name === 'dsh-go-example-overlay' ? '0.2.2-rc.1' : '0.2.1-rc.2'
-    for (const version of [oldest, '0.2.2-rc.1', '0.3.0-alpha.1', '0.3.0-rc.2', '0.3.0']) {
+    for (const version of [oldest, '0.2.2-rc.1', '0.3.0-alpha.1', '0.3.0-rc.2', '0.3.0', '0.4.0-rc.1', '0.4.0']) {
       assert.equal(checker.evaluatePluginCompatibility(manifest, {}, version), undefined, version)
     }
-    for (const version of ['0.4.0-alpha.1', '0.4.0']) {
+    for (const version of ['0.4.0-alpha.1', '0.5.0-alpha.1', '0.5.0']) {
       assert.equal(checker.evaluatePluginCompatibility(manifest, {}, version).exempted, false, version)
     }
     const old = structuredClone(manifest)
+    old.engines.dsh = old.engines.dsh.split(' || ').slice(0, 2).join(' || ')
+    assert.equal(checker.evaluatePluginCompatibility(old, {}, '0.4.0-rc.1').exempted, false)
     old.engines.dsh = old.engines.dsh.split(' || ')[0]
     assert.equal(checker.evaluatePluginCompatibility(old, {}, '0.3.0-alpha.1').exempted, false)
   })

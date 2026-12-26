@@ -125,7 +125,8 @@ class FakeWorkspaceHost extends DshCarrier {
   DshTracer? get tracer => null;
 
   @override
-  bool allowsEndpoint(String endpoint) => canCreate || endpoint != 'directoryPicker/createDirectory';
+  bool allowsEndpoint(String endpoint) =>
+      endpoint != 'session/searchStream' && (canCreate || endpoint != 'directoryPicker/createDirectory');
 
   static RpcResult _fail(String code, [Map<String, Object?> details = const {}]) =>
       RpcError(DshRemoteException(code, code, details));

@@ -1,4 +1,4 @@
-// Full pinned 0.3 Cordis, LlmRuntime, AgentRegistry and DeepSeekAdapter modules,
+// Full pinned 0.4 Cordis, LlmRuntime, AgentRegistry and DeepSeekAdapter modules,
 // actual fetch and loopback HTTP. Agent/coordinator, auth and Files-store peers
 // are controlled. This is not a full AgentLoop, paid provider or upload test.
 import assert from 'node:assert/strict';
@@ -17,7 +17,7 @@ const prefix = process.env.DSH_COMPANION_DEEPSEEK_PREFIX;
 // Runtime pins identify the current complete core package followed by companion.
 // Other packages retain their individually declared scope; this is not a full Host.
 const integration = (name, run) => test(name, {
-  skip: !prefix && 'Set DSH_COMPANION_DEEPSEEK_PREFIX to the verified 0.3 companion prefix',
+  skip: !prefix && 'Set DSH_COMPANION_DEEPSEEK_PREFIX to the verified 0.4 companion prefix',
   concurrency: false, timeout: 15000,
 }, run);
 const collect = stream => Array.fromAsync(stream);
@@ -40,9 +40,9 @@ async function fixture(t, options = {}) {
   const pins = JSON.parse(await readFile(new URL('../patches/pins.json', import.meta.url), 'utf8'));
   for (const pkg of ['dsh-llm', 'dsh-llm-deepseek']) {
     const relative = `node_modules/@deepseek-ai/${pkg}/lib/index.js`;
-    assert.equal(JSON.parse(await readFile(join(base, pkg, 'package.json'), 'utf8')).version, '0.3.0-rc.2');
+    assert.equal(JSON.parse(await readFile(join(base, pkg, 'package.json'), 'utf8')).version, '0.4.0-rc.1');
     assert.equal(createHash('sha256').update(await readFile(join(resolve(prefix), relative))).digest('hex'),
-      pins.patches[`companion/${pkg}.diff`]['0.3.0-rc.2'][relative].after);
+      pins.patches[`companion/${pkg}.diff`]['0.4.0-rc.1'][relative].after);
   }
   const load = name => import(pathToFileURL(join(base, name, 'lib/index.js')).href);
   const [cordis, engine, data, projections, agents, provider] = await Promise.all([
@@ -166,7 +166,7 @@ async function admit(f, { retirePermit } = {}) {
 }
 const terminal = value => value.chunks.findLast(chunk => chunk.type === 'finish')?.reason;
 
-integration('0.3 DeepSeek ordinary HTTP keeps extensions and exact cumulative raw usage', async t => {
+integration('0.4 DeepSeek ordinary HTTP keeps extensions and exact cumulative raw usage', async t => {
   const f = await fixture(t), result = await f.run();
   assert.equal(terminal(result).kind, 'stop');
   assert.equal(f.fetches.length, 1); assert.equal(f.requests.length, 1);
@@ -183,7 +183,7 @@ integration('0.3 DeepSeek ordinary HTTP keeps extensions and exact cumulative ra
   assert.equal(receipt.usage.output_tokens, 7);
 });
 
-integration('0.3 DeepSeek auxiliary bypasses both body and header extensions and records physical dispatch', async t => {
+integration('0.4 DeepSeek auxiliary bypasses both body and header extensions and records physical dispatch', async t => {
   const f = await fixture(t); let middleware = 0;
   f.ctx.on('llm/stream', () => { middleware++; throw new Error('unexpected ordinary middleware'); });
   await f.auxiliary();
@@ -195,7 +195,7 @@ integration('0.3 DeepSeek auxiliary bypasses both body and header extensions and
   assert.deepEqual(f.events.filter(event => event.type === 'usage').map(event => event.raw), [startUsage, finalUsage]);
 });
 
-integration('0.3 DeepSeek private auxiliary connection cannot issue a second physical POST', async t => {
+integration('0.4 DeepSeek private auxiliary connection cannot issue a second physical POST', async t => {
   const f = await fixture(t), call = await f.adapter.prepareCompanionAuxiliaryCall(f.config.provider, f.config.model, f.abort.signal, f.observer);
   await collect(call.stream(f.request()));
   await assert.rejects(collect(call.stream(f.request())), { code: 'COMPANION_AUXILIARY_RETRY_DENIED' });
@@ -203,7 +203,7 @@ integration('0.3 DeepSeek private auxiliary connection cannot issue a second phy
   assert.equal(f.events.filter(event => event.type === 'dispatch').length, 1);
 });
 
-integration('0.3 DeepSeek provider-payload budget and owner guard precede fetch', async t => {
+integration('0.4 DeepSeek provider-payload budget and owner guard precede fetch', async t => {
   const budget = [], f = await fixture(t, { observer: { checkRequest(body, boundary) {
     budget.push({ body: JSON.parse(body), boundary }); return false;
   } } });
@@ -213,7 +213,7 @@ integration('0.3 DeepSeek provider-payload budget and owner guard precede fetch'
   assert.equal(f.fetches.length, 0); assert.equal(f.events.length, 0);
 });
 
-integration('0.3 DeepSeek synchronous fetch failure is an invocation without delivery proof', async t => {
+integration('0.4 DeepSeek synchronous fetch failure is an invocation without delivery proof', async t => {
   const f = await fixture(t, { syncFetchError: new Error('synthetic synchronous transport failure') });
   await assert.rejects(f.auxiliary(), { code: 'TRANSPORT' });
   assert.equal(f.fetches.length, 1); assert.equal(f.requests.length, 0);
@@ -221,26 +221,26 @@ integration('0.3 DeepSeek synchronous fetch failure is an invocation without del
   assert.equal(f.events.some(event => event.type === 'complete'), false);
 });
 
-integration('0.3 DeepSeek retains missing-credential preflight', async t => {
+integration('0.4 DeepSeek retains missing-credential preflight', async t => {
   const f = await fixture(t, { noCredential: true });
   await assert.rejects(f.auxiliary(), { code: 'MISSING_CREDENTIAL' });
   assert.equal(f.fetches.length, 0); assert.equal(f.events.length, 0);
 });
 
-integration('0.3 DeepSeek auth revocation signal is live at the physical boundary', async t => {
+integration('0.4 DeepSeek auth revocation signal is live at the physical boundary', async t => {
   const revoked = new AbortController(); revoked.abort(new Error('synthetic credential revoked'));
   const f = await fixture(t, { auth: { revoked: revoked.signal } });
   await assert.rejects(f.auxiliary(), { code: 'TRANSPORT' });
   assert.equal(f.fetches.length, 0); assert.equal(f.events.length, 0);
 });
 
-integration('0.3 DeepSeek recall proof survives real LLM and provider dispatch', async t => {
+integration('0.4 DeepSeek recall proof survives real LLM and provider dispatch', async t => {
   const f = await fixture(t), a = await admit(f), result = await f.run({}, a.origin);
   assert.equal(terminal(result).kind, 'stop'); assert.equal(a.permits.length, 2);
   assert.equal(f.fetches.length, 1); assert.equal(f.requests.length, 1);
 });
 
-integration('0.3 DeepSeek final synchronous guard closes an actual queued-admission race', async t => {
+integration('0.4 DeepSeek final synchronous guard closes an actual queued-admission race', async t => {
   const f = await fixture(t), a = await admit(f, { retirePermit: 2 }), result = await f.run({}, a.origin);
   assert.equal(terminal(result).failure.code, 'COMPANION_RECALL_RETIRED');
   assert.deepEqual(a.order, ['post-admit guard', 'retire']);
@@ -248,7 +248,7 @@ integration('0.3 DeepSeek final synchronous guard closes an actual queued-admiss
   assert.equal(result.snapshot.physicalRequests, 0);
 });
 
-integration('0.3 DeepSeek resolves plugin headers before its final admission', async t => {
+integration('0.4 DeepSeek resolves plugin headers before its final admission', async t => {
   let a; const f = await fixture(t, { onHeaders() { a.retire(); } }); a = await admit(f);
   const result = await f.run({}, a.origin);
   assert.equal(terminal(result).failure.code, 'COMPANION_RECALL_RETIRED');
@@ -256,7 +256,7 @@ integration('0.3 DeepSeek resolves plugin headers before its final admission', a
   assert.equal(f.fetches.length, 0); assert.equal(f.requests.length, 0);
 });
 
-integration('0.3 DeepSeek checks exact phone-context state after async auth preparation', async t => {
+integration('0.4 DeepSeek checks exact phone-context state after async auth preparation', async t => {
   const gate = Promise.withResolvers(), entered = Promise.withResolvers();
   const f = await fixture(t, { phoneCopy: true, authGate: gate.promise, onAuth() { entered.resolve(); } });
   const pending = f.run(); await entered.promise; f.retirePhone(); gate.resolve();
@@ -280,7 +280,7 @@ const staleThenSuccess = (_request, response, number) => {
   response.end(number === 1 ? JSON.stringify({ error: { type: 'invalid_request_error', message: 'file id fixture-file-1 expired' } }) : sse());
 };
 
-integration('0.3 DeepSeek ordinary Files retry has a separate permit and separate receipt per POST', async t => {
+integration('0.4 DeepSeek ordinary Files retry has a separate permit and separate receipt per POST', async t => {
   const peers = imagePeers(), f = await fixture(t, { vision: true, ...peers, respond: staleThenSuccess }), a = await admit(f);
   const messages = [f.engine.createUserMessage({ source: { kind: 'user' }, content: [{ type: 'image', attachment: peers.ref }] })];
   const result = await f.run({ messages }, a.origin);
@@ -292,7 +292,7 @@ integration('0.3 DeepSeek ordinary Files retry has a separate permit and separat
   assert.deepEqual(result.snapshot.receipts.map(receipt => [receipt.httpStatus, receipt.terminal]), [[400, 'http_error'], [200, 'complete']]);
 });
 
-integration('0.3 DeepSeek a retired retry permit cannot dispatch the second Files POST', async t => {
+integration('0.4 DeepSeek a retired retry permit cannot dispatch the second Files POST', async t => {
   const peers = imagePeers(), f = await fixture(t, { vision: true, ...peers, respond: staleThenSuccess }), a = await admit(f, { retirePermit: 3 });
   const messages = [f.engine.createUserMessage({ source: { kind: 'user' }, content: [{ type: 'image', attachment: peers.ref }] })];
   const result = await f.run({ messages }, a.origin);
@@ -302,7 +302,7 @@ integration('0.3 DeepSeek a retired retry permit cannot dispatch the second File
   assert.equal(result.snapshot.physicalRequests, 1);
 });
 
-integration('0.3 DeepSeek transient JPEG stays inline without attachment or Files access', async t => {
+integration('0.4 DeepSeek transient JPEG stays inline without attachment or Files access', async t => {
   const f = await fixture(t, { vision: true, attachments: { readImageRequest() { throw new Error('durable attachment access'); } },
     files: { ensureUploaded() { throw new Error('Files upload'); } } });
   await f.auxiliary({ screenImage: jpeg });
@@ -314,7 +314,7 @@ integration('0.3 DeepSeek transient JPEG stays inline without attachment or File
   assert.equal(f.requests[0].headers['anthropic-beta'], undefined);
 });
 
-integration('0.3 DeepSeek transient image honors the model byte target before POST', async t => {
+integration('0.4 DeepSeek transient image honors the model byte target before POST', async t => {
   const f = await fixture(t, { vision: true, model: { imageTargetBytes: 4 } });
   assert.equal(f.connection.models[0].imageTargetBytes, 4);
   assert.throws(() => f.provider.resolveAdapterOptions({ models: [{ id: 'obsolete-config', inputModalities: ['image'], imageMaxBytes: 4 }] }),
@@ -323,7 +323,7 @@ integration('0.3 DeepSeek transient image honors the model byte target before PO
   assert.equal(f.authCalls.length, 0); assert.equal(f.fetches.length, 0);
 });
 
-integration('0.3 DeepSeek transient image rejects dimensions that disagree with an otherwise accepted JPEG', async t => {
+integration('0.4 DeepSeek transient image rejects dimensions that disagree with an otherwise accepted JPEG', async t => {
   const f = await fixture(t, { vision: true });
   await f.auxiliary({ screenImage: jpeg });
   assert.equal(f.authCalls.length, 1); assert.equal(f.fetches.length, 1); assert.equal(f.requests.length, 1);
@@ -331,7 +331,7 @@ integration('0.3 DeepSeek transient image rejects dimensions that disagree with 
   assert.equal(f.authCalls.length, 1); assert.equal(f.fetches.length, 1); assert.equal(f.requests.length, 1);
 });
 
-integration('0.3 DeepSeek auxiliary Files rejection cannot enter the ordinary retry path', async t => {
+integration('0.4 DeepSeek auxiliary Files rejection cannot enter the ordinary retry path', async t => {
   const peers = imagePeers(), f = await fixture(t, { vision: true, ...peers, respond: staleThenSuccess });
   const call = await f.llm.prepareCompanionAuxiliaryCall(f.config, f.abort.signal, f.observer);
   const messages = [f.engine.createUserMessage({ source: { kind: 'user' }, content: [{ type: 'image', attachment: peers.ref }] })];
@@ -340,7 +340,7 @@ integration('0.3 DeepSeek auxiliary Files rejection cannot enter the ordinary re
   assert.equal(peers.uploads.length, 1); assert.equal(peers.invalidations.length, 0);
 });
 
-integration('0.3 DeepSeek auxiliary owner can revoke during auth before physical invocation', async t => {
+integration('0.4 DeepSeek auxiliary owner can revoke during auth before physical invocation', async t => {
   let retired = false;
   const f = await fixture(t, { onAuth() { retired = true; }, observer: { guard() {
     if (retired) throw new f.engine.LlmError('synthetic owner retired', 'COMPANION_AUXILIARY_STALE');
@@ -350,7 +350,7 @@ integration('0.3 DeepSeek auxiliary owner can revoke during auth before physical
   assert.equal(f.events.length, 0);
 });
 
-integration('0.3 DeepSeek cancellation after HTTP acceptance closes its physical receipt', async t => {
+integration('0.4 DeepSeek cancellation after HTTP acceptance closes its physical receipt', async t => {
   const accepted = Promise.withResolvers();
   const f = await fixture(t, { respond(_request, response) {
     response.writeHead(200, { 'content-type': 'text/event-stream' });
@@ -363,7 +363,7 @@ integration('0.3 DeepSeek cancellation after HTTP acceptance closes its physical
   assert.equal(result.snapshot.receipts[0].complete, false);
 });
 
-integration('0.3 DeepSeek ordinary CONTENT_REFUSED retains provider explanation and raw completion receipt', async t => {
+integration('0.4 DeepSeek ordinary CONTENT_REFUSED retains provider explanation and raw completion receipt', async t => {
   const f = await fixture(t, { response: { empty: true, stop: 'refusal' } }), result = await f.run();
   assert.equal(terminal(result).failure.code, 'CONTENT_REFUSED');
   assert.match(terminal(result).failure.message, /synthetic explanation/);
@@ -372,13 +372,13 @@ integration('0.3 DeepSeek ordinary CONTENT_REFUSED retains provider explanation 
   assert.equal(receipt.errorCode, 'CONTENT_REFUSED'); assert.deepEqual(receipt.usage.final_usage, finalUsage);
 });
 
-integration('0.3 DeepSeek a refusal with an open block is not a proven complete transport', async t => {
+integration('0.4 DeepSeek a refusal with an open block is not a proven complete transport', async t => {
   const f = await fixture(t, { response: { stop: 'refusal', open: true } });
   await assert.rejects(f.auxiliary(), { code: 'CONTENT_REFUSED' });
   assert.equal(f.events.some(event => event.type === 'complete'), false);
 });
 
-integration('0.3 DeepSeek truncated SSE preserves observed usage without completion', async t => {
+integration('0.4 DeepSeek truncated SSE preserves observed usage without completion', async t => {
   const f = await fixture(t, { response: { incomplete: true } }), result = await f.run();
   assert.equal(terminal(result).failure.code, 'STREAM_CLOSED');
   const receipt = result.snapshot.receipts[0];
@@ -391,7 +391,7 @@ for (const [label, wire, expected, initial] of [
   ['unnamed initial', frame(undefined, { error: { type: 'overloaded_error', message: 'synthetic rejected' } }), 'SERVER', true],
   ['after message start', frame('message_start', { message: { usage: startUsage } }) + frame('error', { error: { type: 'overloaded_error', message: 'synthetic rejected' } }), 'SERVER', false],
   ['mismatched event', frame('error', { error: { type: 'rate_limit_error', message: 'synthetic rejected' } }, 'ping'), 'MALFORMED_RESPONSE', false],
-]) integration(`0.3 DeepSeek initial-rejection observer distinguishes ${label}`, async t => {
+]) integration(`0.4 DeepSeek initial-rejection observer distinguishes ${label}`, async t => {
   const f = await fixture(t, { sse: wire });
   await assert.rejects(f.auxiliary(), { code: expected });
   assert.equal(f.fetches.length, 1); assert.equal(f.requests.length, 1);
@@ -420,7 +420,7 @@ async function bridge(t, f) {
   };
 }
 
-integration('0.3 DeepSeek actual auxiliary HTTP bridge accepts complete CONTENT_REFUSED evidence', async t => {
+integration('0.4 DeepSeek actual auxiliary HTTP bridge accepts complete CONTENT_REFUSED evidence', async t => {
   const f = await fixture(t, { response: { empty: true, stop: 'refusal' } }), http = await bridge(t, f);
   const info = await http(`/auxiliary?sessionId=${f.agent.id}`);
   const events = await http('/auxiliary', { v: 1, instanceId: info.instanceId, sessionId: f.agent.id, requestId: 'refused-proposal',
@@ -431,7 +431,7 @@ integration('0.3 DeepSeek actual auxiliary HTTP bridge accepts complete CONTENT_
   assert.equal(f.requests.length, 1);
 });
 
-integration('0.3 DeepSeek actual lookup answer HTTP bridge classifies CONTENT_REFUSED', async t => {
+integration('0.4 DeepSeek actual lookup answer HTTP bridge classifies CONTENT_REFUSED', async t => {
   const f = await fixture(t, { response: { empty: true, stop: 'refusal' } }), http = await bridge(t, f);
   const info = await http(`/lookup?sessionId=${f.agent.id}`);
   const events = await http('/lookup', { v: 1, instanceId: info.instanceId, sessionId: f.agent.id, requestId: 'refused-answer',

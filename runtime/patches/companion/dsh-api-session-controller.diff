@@ -32,18 +32,18 @@
  export interface SessionPromptValue {
 --- a/node_modules/@deepseek-ai/dsh-api-session-controller/lib/types/commands.d.ts
 +++ b/node_modules/@deepseek-ai/dsh-api-session-controller/lib/types/commands.d.ts
-@@ -2,8 +2,8 @@
- import type { Context } from '@deepseek-ai/cordis';
- import type { MessageSource } from '@deepseek-ai/dsh-llm';
+@@ -7,8 +7,8 @@
+ import { type SessionObservation } from '@deepseek-ai/dsh-session-query';
  import { ApiSessionAgentController } from './agent.ts';
--import type { SessionAttachmentRequest, SessionAttachmentValue, SessionCancelRequest, SessionCancelValue, SessionCreateRequest, SessionCreateValue, SessionForkRequest, SessionForkValue, SessionPromptRequest, SessionPromptValue, SessionRenameRequest, SessionRenameValue, SessionSelectModelRequest, SessionSelectModelValue, SessionUpdateQueueRequest, SessionUpdateQueueValue } from './types.ts';
+ import { type ForkCut } from './fork-cut.ts';
+-import type { SessionAttachmentRequest, SessionAttachmentValue, SessionCancelRequest, SessionCancelValue, SessionCreateRequest, SessionCreateValue, SessionForkRequest, SessionForkValue, SessionPromptRequest, SessionPromptValue, SessionRenameRequest, SessionRenameValue, SessionResumeQueueRequest, SessionResumeQueueValue, SessionSelectModelRequest, SessionSelectModelValue, SessionUpdateQueueRequest, SessionUpdateQueueValue } from './types.ts';
 -type PromptContentCandidate = SessionPromptRequest['content'][number] | Extract<SessionUpdateQueueRequest['action'], {
-+import type { SessionAttachmentRequest, SessionAttachmentValue, SessionCancelRequest, SessionCancelValue, SessionCreateRequest, SessionCreateValue, SessionForkRequest, SessionForkValue, SessionUserPromptRequest, SessionPromptValue, SessionRenameRequest, SessionRenameValue, SessionSelectModelRequest, SessionSelectModelValue, SessionUpdateQueueRequest, SessionUpdateQueueValue } from './types.ts';
++import type { SessionAttachmentRequest, SessionAttachmentValue, SessionCancelRequest, SessionCancelValue, SessionCreateRequest, SessionCreateValue, SessionForkRequest, SessionForkValue, SessionUserPromptRequest, SessionPromptValue, SessionRenameRequest, SessionRenameValue, SessionResumeQueueRequest, SessionResumeQueueValue, SessionSelectModelRequest, SessionSelectModelValue, SessionUpdateQueueRequest, SessionUpdateQueueValue } from './types.ts';
 +type PromptContentCandidate = SessionUserPromptRequest['content'][number] | Extract<SessionUpdateQueueRequest['action'], {
      readonly kind: 'edit';
  }>['content'][number];
  /**
-@@ -63,7 +63,7 @@
+@@ -104,7 +104,7 @@
       * @param source - caller metadata recorded on the accepted ordinary or retry user message.
       * @returns acknowledgement that the Agent accepted the prompt.
       */

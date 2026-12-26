@@ -71,4 +71,102 @@ void main() {
     expect(page.items, isEmpty);
     expect(page.hasMore, isFalse);
   });
+
+  test('session/searchStream collects ranked batches including archived sessions', () async {
+    final client = await connect();
+    await client.mux.ready();
+    host.onOpen = (socket, id, endpoint, payload) {
+      expect(endpoint, 'session/searchStream');
+      expect(payload, {
+        'args': {
+          'request': {'query': '登录', 'archived': 'include'},
+        },
+      });
+      for (final session in ['s2', 's1']) {
+        socket.item(id, {
+          'type': 'matches',
+          'items': [
+            {'sessionId': session, 'snippet': '登录 $session', 'field': 'user'},
+          ],
+        });
+      }
+      socket.item(id, {'type': 'done', 'available': true, 'complete': true, 'hasMore': true});
+      socket.send({'type': 'end', 'streamId': id});
+    };
+    final page = await client.searchSessionsPage('登录');
+    expect(page.items.map((item) => item.sessionId), ['s2', 's1']);
+    expect(page.items.first.snippet, '登录 s2');
+    expect(page.hasMore, isTrue);
+    expect(host.rpcCalls, isEmpty);
+  });
+
+  test('unary-only connection opens the stream if the legacy export is missing', () async {
+    final client = await connect();
+    host.onOpen = (socket, id, endpoint, payload) {
+      expect(endpoint, 'session/searchStream');
+      socket.item(id, {'type': 'done', 'available': false, 'complete': true, 'hasMore': false});
+    };
+    await expectLater(
+      client.searchSessionsPage('x'),
+      throwsA(isA<DshRemoteException>().having((e) => e.code, 'code', 'session/search-disabled')),
+    );
+    expect(host.rpcCalls.single['method'], 'session/search');
+  });
+
+  test('a truncated search stream cannot return partial hits as a completed page', () async {
+    final client = await connect();
+    await client.mux.ready();
+    host.onOpen = (socket, id, endpoint, payload) {
+      socket.item(id, {
+        'type': 'matches',
+        'items': [
+          {'sessionId': 's', 'snippet': 'x'},
+        ],
+      });
+      socket.send({'type': 'end', 'streamId': id});
+    };
+    await expectLater(client.searchSessionsPage('x'), throwsA(isA<DshProtocolException>()));
+    expect(host.rpcCalls, isEmpty);
+  });
+
+  for (final (current, legacy) in [('session/searchStream', 'session/search'), ('session/events', 'session/page')]) {
+    test('$current falls back only for a missing export on the same endpoint', () async {
+      final client = await connect();
+      await client.mux.ready();
+      var missing = 'session/another';
+      Map<String, Object?> error() => {
+        'code': 'gateway/invocation-unavailable',
+        'message': 'missing endpoint',
+        'details': {'endpoint': missing},
+      };
+      host.onOpen = (socket, id, endpoint, payload) {
+        expect(endpoint, current);
+        socket.send({'type': 'error', 'streamId': id, 'error': error()});
+      };
+      host.handlers[current] = (_) => {'ok': false, 'error': error()};
+      host.handlers[legacy] = (args) {
+        if (legacy == 'session/page') {
+          expect(args['request'], {
+            'address': {'kind': 'session', 'sessionId': 's'},
+            'throughSeq': 13,
+            'beforeSeq': 9,
+          });
+        } else {
+          expect(args['request'], {'query': 'x'});
+        }
+        return {
+          'ok': true,
+          'value': {'items': [], 'records': [], 'hasMore': true},
+        };
+      };
+      Future<bool> read() async => current == 'session/events'
+          ? (await client.history('s', throughSeq: 13, beforeSeq: 9)).hasMore
+          : (await client.searchSessionsPage('x')).hasMore;
+      await expectLater(read(), throwsA(isA<DshRemoteException>()));
+      expect(host.rpcCalls.where((call) => call['method'] == legacy), isEmpty);
+      missing = current;
+      expect(await read(), isTrue);
+      expect(host.rpcCalls.last['method'], legacy);
+    });
+  }
 }

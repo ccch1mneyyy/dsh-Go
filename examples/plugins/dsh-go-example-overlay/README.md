@@ -6,7 +6,7 @@
 
 ## 包的约定
 
-- [清单](package.json) 使用真实的 `exports["./client"]`、`dsh.client.platform: "web"` 和 [bundle patch](cordis.patch.yml)，不是原生插件 SDK 清单。声明支持原有 0.2.x 范围和 `>=0.3.0-alpha.1 <0.4.0-0`；版本声明不代表逐版本运行验证。
+- [清单](package.json) 使用真实的 `exports["./client"]`、`dsh.client.platform: "web"` 和 [bundle patch](cordis.patch.yml)，不是原生插件 SDK 清单。声明支持原有 0.2.x 范围和 `>=0.3.0-alpha.1 <0.4.0-0 || >=0.4.0-rc.1 <0.5.0-0`；版本声明不代表逐版本运行验证。
 - [网页源码](lib/client.js) 通过宿主 `window.__ModuleLoader__.load` 加载，用 `require("react")` 取得宿主已有的 React，随后 `ctx.slots.inject/register` 注册。没有 npm 依赖、JSX、打包器、下载脚本或额外构建链；无需 `npm install`。
 - 参考本仓库真实的 [route probe](../../../runtime/tests/route-probe/client.js) 和 [bridge 清单](../../../runtime/bridge/dsh-go-bridge/package.json)，不是凭空发明加载协议。[引擎半侧](lib/index.js) 不注册服务或执行操作。
 

@@ -1,4 +1,4 @@
-// Actual 0.3 title executor and BasicCompactionEngine, with real Cordis,
+// Actual 0.4 title executor and BasicCompactionEngine, with real Cordis,
 // Session/Store/Data/Projections, token meter and LlmRuntime. Only the model
 // adapter and Agent shape are controlled. This invokes the summarization hook,
 // not the automatic pressure/replacement transaction or a physical provider.
@@ -12,19 +12,19 @@ import test from 'node:test';
 
 const prefix = process.env.DSH_COMPANION_AUX_GATES_PREFIX;
 const integration = (name, run) => test(name, {
-  skip: !prefix && 'Set DSH_COMPANION_AUX_GATES_PREFIX to the verified 0.3 companion prefix',
+  skip: !prefix && 'Set DSH_COMPANION_AUX_GATES_PREFIX to the verified 0.4 companion prefix',
   concurrency: false, timeout: 15000,
 }, run);
 
-async function fixture(t) {
+async function fixture(t, hooks = {}) {
   const base = join(resolve(prefix), 'node_modules', '@deepseek-ai');
   const pins = JSON.parse(await fs.readFile(new URL('../patches/pins.json', import.meta.url), 'utf8'));
   for (const name of ['dsh-llm', 'dsh-session', 'dsh-session-store', 'dsh-session-data-persisted',
     'dsh-compaction-basic', 'dsh-session-title-llm']) {
-    assert.equal(JSON.parse(await fs.readFile(join(base, name, 'package.json'), 'utf8')).version, '0.3.0-rc.2');
+    assert.equal(JSON.parse(await fs.readFile(join(base, name, 'package.json'), 'utf8')).version, '0.4.0-rc.1');
     const bytes = await fs.readFile(join(base, name, 'lib/index.js'));
     assert.equal(createHash('sha256').update(bytes).digest('hex'),
-      pins.patches[`companion/${name}.diff`]['0.3.0-rc.2'][`node_modules/@deepseek-ai/${name}/lib/index.js`].after);
+      pins.patches[`companion/${name}.diff`]['0.4.0-rc.1'][`node_modules/@deepseek-ai/${name}/lib/index.js`].after);
   }
   const load = name => import(pathToFileURL(join(base, name, 'lib/index.js')).href);
   const [cordis, llm, store, titles] = await Promise.all([
@@ -48,9 +48,10 @@ async function fixture(t) {
     inputModalities: ['text'], context: { contextWindow: 8192 } };
   ctx.llm.registerAdapter([route.provider], {
     providerInfo: id => ({ id, name: 'Controlled auxiliary adapter' }), providerRetryPolicy: () => undefined,
-    resolveModel: async () => model,
+    resolveModel: async () => { hooks.resolveModel?.(); return model; },
     async prepareCall(config) {
       preparedCalls.push(config);
+      hooks.prepareCall?.();
       return { model, stream: options => (async function* () {
         dispatched.push(options);
         yield { type: 'text-delta', index: 0, text: 'completed auxiliary output' };
@@ -63,14 +64,14 @@ async function fixture(t) {
   const user = text => llm.createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] });
   const event = session.append('user/message', user('ordinary source message'), { surfaceOp: 'append' });
   const signal = new AbortController().signal;
-  const agent = { id: session.id, session, options: route, ctx };
+  const agent = { id: session.id, session, options: route, model: { current: () => route }, ctx };
   const titleConfig = titles.resolveSessionTitleLlmConfig({ maxInputBytes: 4096, maxOutputTokens: 100, timeoutMs: 5000 });
   const title = () => titles.executeSessionTitleLlm(ctx, titleConfig, { session, route, signal }, 'controlled-title-provider', {
-    system: 'Produce a title', input: 'ordinary source message', messageSeqs: [event.seq], selectReasoningEffort: () => undefined,
+    system: 'Produce a title', input: 'ordinary source message', messageSeqs: [event.seq], slot: { resolve: async route => ({ route }) },
   });
   // The independent prefix is intentional: a Session-owned quarantine must
   // block summarization even when its freshly rebuilt Messages have no tags.
-  const input = { messages: [user('detached replay prefix')] };
+  const input = { messages: [user('detached replay prefix')], inputTokens: 10 };
   const summarize = () => ctx.compaction.summarize(input, agent, signal);
   const history = () => store.appendPluginRecord(session, 'plugin:dsh-go/companion-recall', { v: 1 });
   async function marker() {
@@ -80,7 +81,7 @@ async function fixture(t) {
   return { ctx, session, title, summarize, history, marker, preparedCalls, dispatched, titles };
 }
 
-integration('0.3 title generation records ordinary calls and rejects protected history before preparation', async t => {
+integration('0.4 title generation records ordinary calls and rejects protected history before preparation', async t => {
   const f = await fixture(t), result = await f.title();
   assert.equal(result.blocks[0].text, 'completed auxiliary output');
   assert.equal(f.preparedCalls.length, 1); assert.equal(f.dispatched.length, 1);
@@ -92,7 +93,7 @@ integration('0.3 title generation records ordinary calls and rejects protected h
   assert.equal(f.preparedCalls.length, 1); assert.equal(f.dispatched.length, 1); assert.equal(f.session.seq, seq);
 });
 
-integration('0.3 title generation also rejects marker-only protection before any new durable request', async t => {
+integration('0.4 title generation also rejects marker-only protection before any new durable request', async t => {
   const f = await fixture(t);
   assert.equal((await f.title()).blocks[0].text, 'completed auxiliary output');
   assert.equal(f.session.dshGoRecallHistory, false);
@@ -101,7 +102,7 @@ integration('0.3 title generation also rejects marker-only protection before any
   assert.equal(f.preparedCalls.length, 1); assert.equal(f.dispatched.length, 1); assert.equal(f.session.seq, seq);
 });
 
-integration('0.3 actual compaction summarizer blocks protected Sessions even for detached replay Messages', async t => {
+integration('0.4 actual compaction summarizer blocks protected Sessions even for detached replay Messages', async t => {
   const f = await fixture(t), result = await f.summarize();
   assert.equal(result.summary[0].text, 'completed auxiliary output'); assert.equal(result.llmStreamCall, true);
   assert.equal(f.preparedCalls.length, 1); assert.equal(f.dispatched.length, 1);
@@ -111,7 +112,7 @@ integration('0.3 actual compaction summarizer blocks protected Sessions even for
   assert.equal(f.preparedCalls.length, 1); assert.equal(f.dispatched.length, 1);
 });
 
-integration('0.3 actual compaction summarizer rejects marker-only protection', async t => {
+integration('0.4 actual compaction summarizer rejects marker-only protection', async t => {
   const f = await fixture(t);
   assert.equal((await f.summarize()).summary[0].text, 'completed auxiliary output');
   assert.equal(f.session.dshGoRecallHistory, false); await f.marker();
@@ -119,10 +120,34 @@ integration('0.3 actual compaction summarizer rejects marker-only protection', a
   assert.equal(f.preparedCalls.length, 1); assert.equal(f.dispatched.length, 1);
 });
 
-integration('0.3 compaction quarantine is checked after the actual answered-route projection await', async t => {
+integration('0.4 compaction quarantine is checked after the actual answered-route projection await', async t => {
   const f = await fixture(t);
   assert.equal((await f.summarize()).summary[0].text, 'completed auxiliary output');
   const pending = f.summarize(); f.history();
   await assert.rejects(pending, { code: 'COMPANION_RECALL_AUXILIARY_BLOCKED' });
   assert.equal(f.preparedCalls.length, 1); assert.equal(f.dispatched.length, 1);
+});
+
+integration('0.4 title slot resolution cannot admit newly protected history to the adapter', async t => {
+  const f = await fixture(t);
+  const pending = f.title();
+  f.history();
+  await assert.rejects(pending, { code: 'COMPANION_RECALL_AUXILIARY_BLOCKED' });
+  assert.equal(f.preparedCalls.length, 0);
+  assert.equal(f.dispatched.length, 0);
+});
+
+integration('0.4 title preparation rechecks the source before logging or dispatching the request', async t => {
+  const f = await fixture(t, { prepareCall: () => f.history() });
+  await assert.rejects(f.title(), { code: 'COMPANION_RECALL_AUXILIARY_BLOCKED' });
+  assert.equal(f.preparedCalls.length, 1);
+  assert.equal(f.dispatched.length, 0);
+  assert(!(await f.session.readEvents()).some(event => event.type === 'session/title-llm-request'));
+});
+
+integration('0.4 compaction cannot dispatch history protected during model resolution', async t => {
+  const f = await fixture(t, { resolveModel: () => f.history() });
+  await assert.rejects(f.summarize(), { code: 'COMPANION_RECALL_AUXILIARY_BLOCKED' });
+  assert.equal(f.preparedCalls.length, 0);
+  assert.equal(f.dispatched.length, 0);
 });

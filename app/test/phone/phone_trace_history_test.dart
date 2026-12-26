@@ -203,7 +203,7 @@ void main() {
       final export = await _NativeRead(Future.value(_trace())).exportJson(_id, localClient: client);
       _expectNative(export);
       expect(client.historyCalls, 2);
-      expect(requests, ['/api/session/projections', '/api/session/page']);
+      expect(requests, ['/api/session/projections', '/api/session/events']);
     }),
   );
 }

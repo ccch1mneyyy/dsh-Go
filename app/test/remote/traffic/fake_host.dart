@@ -306,6 +306,7 @@ class FakeHost {
           'items': [for (final s in sessions.values) s.summary()],
         };
       case 'session/page':
+      case 'session/events':
         final request = (args['request']! as Map).cast<String, Object?>();
         final session = sessions[((request['address']! as Map)['sessionId'])]!;
         final turnWindow = request['turnWindow'] as Map?;

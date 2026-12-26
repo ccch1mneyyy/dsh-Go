@@ -104,6 +104,33 @@ void main() {
     expect(host.calls.single.$2['endpoint'], 'models/initializeDefaultModel');
   });
 
+  test('session history and ranked search route as unary and stream on 0.4', () async {
+    final host = _Rpc({'session/events', 'session/searchStream'});
+    final carrier = RemoteTunnelCarrier(
+      hostId: 'host',
+      open: (_) async => RemoteHostSession(rpc: host, capabilities: [], harnessVersion: '0.4.0-rc.1'),
+    );
+    addTearDown(carrier.close);
+    await DshRpc(carrier).call('session/events', {
+      'request': {'throughSeq': 6},
+    });
+    final link = await carrier.openLink(const MuxOptions());
+    final frames = <Map<String, Object?>>[];
+    link.start(onFrame: frames.add, onLost: (_, _) {});
+    link.open('search', 'session/searchStream', {
+      'args': {
+        'request': {'query': 'word', 'archived': 'include'},
+      },
+    });
+    await Future<void>.delayed(Duration.zero);
+    expect(host.calls.map((call) => (call.$1, call.$2['endpoint'])), [
+      ('harness.remote.call', 'session/events'),
+      ('harness.remote.stream.open', 'session/searchStream'),
+    ]);
+    expect(frames, isEmpty);
+    await link.close(1000, 'test finished');
+  });
+
   test('user interrupt keeps its child-only arguments', () async {
     final host = _Rpc({'subagents/interruptByUser'});
     final carrier = RemoteTunnelCarrier(

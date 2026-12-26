@@ -104,7 +104,7 @@ integration('actual Session replay and compaction contain no request-only phone 
   // compactor, summary channel and provider serialization remain pinned code.
   f.ctx.provide('tokenMeter', {
     measure(session) { const nodes = session.surface.nodes.map(seq => ({ seq, tokens: 1024, heuristicTokens: 1024 }));
-      return { nodes, totalTokens: nodes.length * 1024 }; },
+      return { nodes, totalTokens: nodes.length * 1024, surfaceTokens: nodes.length * 1024 }; },
     estimateMessage: () => 1,
   });
   const { BasicCompactionEngine } = await f.engine.load('dsh-compaction-basic');

@@ -675,7 +675,7 @@ bool _isLowSurrogate(int unit) => unit >= 0xDC00 && unit <= 0xDFFF;
 
 typedef FallbackContentSearch = Future<({List<ContentHit> items, bool hasMore})?> Function(String query);
 
-/// `session/search` on a [DshClient], backed by the lightweight user-message
+/// `session/searchStream` or legacy `session/search` on a [DshClient], backed by the lightweight user-message
 /// and turn-outline search when the Host's SQLite index is off (`openAt: never`)
 /// or when FTS5 `unicode61` misses a CJK substring.
 class HostContentSearch implements SessionContentSearch {
@@ -688,9 +688,10 @@ class HostContentSearch implements SessionContentSearch {
   static final _unsupported = Expando<bool>('sessionContentSearchUnsupported');
   static final _rpcUnsupported = Expando<bool>('sessionSearchRpcUnsupported');
 
+  bool get _hasEndpoint => client.supportsEndpoint('session/searchStream') || client.supportsEndpoint('session/search');
+
   @override
-  bool get knownUnsupported =>
-      _unsupported[client] ?? (!client.supportsEndpoint('session/search') && fallbackSearch == null);
+  bool get knownUnsupported => _unsupported[client] ?? (!_hasEndpoint && fallbackSearch == null);
 
   @override
   void markUnsupported() => _unsupported[client] = true;
@@ -699,7 +700,7 @@ class HostContentSearch implements SessionContentSearch {
   Future<({List<ContentHit> items, bool hasMore})> search(String query) => _search(query);
 
   Future<_ContentPage> _search(String query, {bool Function(_ContentPage)? acceptHostPage}) async {
-    final rpcDisabled = _rpcUnsupported[client] == true || !client.supportsEndpoint('session/search');
+    final rpcDisabled = _rpcUnsupported[client] == true || !_hasEndpoint;
     if (!rpcDisabled) {
       final _ContentPage page;
       try {
@@ -855,7 +856,12 @@ Future<({List<ContentHit> items, bool hasMore})?> _searchHostUserCorpus(Ref ref,
 /// query service not mounted, method missing) rather than a passing failure.
 bool isContentSearchUnsupported(Object error) {
   if (error is! DshRemoteException) return false;
-  const codes = {'gateway/method-unavailable', 'gateway/service-unavailable', 'gateway/lookup-unavailable'};
+  const codes = {
+    'session/search-disabled',
+    'gateway/method-unavailable',
+    'gateway/service-unavailable',
+    'gateway/lookup-unavailable',
+  };
   if (codes.contains(error.code)) return true;
   final message = error.message.toLowerCase();
   return message.contains('search is disabled') ||

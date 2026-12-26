@@ -49,7 +49,7 @@ async function fixture(t, { script = [], skills = [item()], nativeFailure, restr
     for (const [name, config] of [
       ['dsh-subprocess-local', {}], ['dsh-sandbox-local', {}],
       ['dsh-sandbox-policy', { mode: 'danger-full-access', workspaceRoot: root }],
-      ['dsh-ptc-runtime-node', { executionMode: 'per-call' }], ['dsh-tool-registry-ptc', {}],
+      ['dsh-ptc-runtime-node', {}], ['dsh-tool-registry-ptc', {}],
     ]) {
       const plugin = await load(name);
       await ctx.plugin(plugin.default ?? plugin, config).await();

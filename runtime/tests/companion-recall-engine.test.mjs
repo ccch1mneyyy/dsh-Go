@@ -144,7 +144,8 @@ integration('actual ReactLoop retry and next tool step each obtain fresh admissi
     : count === 2 ? toolReply() : textResponse() });
   registerTool(f, () => { bodies++; });
   let retryDecisions = 0;
-  f.ctx.on('agent/request-error', (_event, next) => retryDecisions++ === 0 ? { kind: 'retry' } : next());
+  f.ctx.on('agent/request-finish', ({ reason }, next) =>
+    reason.kind === 'error' && retryDecisions++ === 0 ? { kind: 'retry' } : next());
   const observed = observeAdmissions(f);
   const { agent } = await boundAgent(f, 'retry-step');
   await f.send(agent, 'Use the synthetic tool.');
@@ -269,7 +270,7 @@ integration('title helper denies marked source before preparation/logging; ordin
   const { agent } = await boundAgent(f, 'title-source');
   const { executeSessionTitleLlm } = await f.engine.load('dsh-session-title-llm');
   const config = { provider: f.route.provider, model: f.route.model, timeoutMs: 1000, maxInputBytes: 4096, maxOutputTokens: 128 };
-  const prepared = { input: 'A synthetic title input', system: 'Write a title.', messageSeqs: [1], selectReasoningEffort: () => 'off' };
+  const prepared = { input: 'A synthetic title input', system: 'Write a title.', messageSeqs: [1], slot: { resolve: async route => ({ route }) } };
   const request = (session) => ({ session, route: f.route, signal: new AbortController().signal });
   await assert.rejects(executeSessionTitleLlm(f.ctx, config, request(agent.session), 'fixture', prepared), { code: 'COMPANION_RECALL_AUXILIARY_BLOCKED' });
   assert.equal(f.requests.length, 0);
@@ -302,7 +303,7 @@ integration('actual manual and automatic compaction deny marked summaries while 
   // maintenance, transaction markers, summarizer and model transport are real.
   const meter = {
     measure(session) { const nodes = session.surface.nodes.map((seq) => ({ seq, tokens: 1024, heuristicTokens: 1024 }));
-      return { nodes, totalTokens: nodes.length * 1024 }; },
+      return { nodes, totalTokens: nodes.length * 1024, surfaceTokens: nodes.length * 1024 }; },
     estimateMessage: () => 1,
   };
   f.ctx.provide('tokenMeter', meter);
@@ -385,13 +386,13 @@ integration('absent coordinator fallback blocks sidecar before open and history-
     header: copied.header, inheritedEventCount: copied.inheritedEventCount,
     async read() { return { events: eventsOf(f, copied), eventState: 'shared-frozen' }; },
     async append() { appends++; }, async close() { closes++; } }; } });
-  assert.throws(() => f.engine.loop.AgentLoop.prototype.resumeWith.call(loop, ownerCtx,
-    { resumeSessionId: agent.id }), { code: 'COMPANION_RECALL_RETIRED' });
+  const resume = sessionId => f.engine.loop.AgentLoop.prototype.acquireSessionData.call(loop, ownerCtx,
+    { kind: 'resume', sessionId });
+  await assert.rejects(resume(agent.id), { code: 'COMPANION_RECALL_RETIRED' });
   assert.equal(opens, 0);
   // Different copied ID has no sidecar. The actual read discovers the log marker
   // before interrupted-turn closers or Session publication and still closes.
-  await assert.rejects(f.engine.loop.AgentLoop.prototype.resumeWith.call(loop, ownerCtx,
-    { resumeSessionId: 'different-copied-cold-id' }), { code: 'COMPANION_RECALL_RETIRED' });
+  await assert.rejects(resume('different-copied-cold-id'), { code: 'COMPANION_RECALL_RETIRED' });
   assert.equal(opens, 1);
   assert.equal(closes, 1);
   assert.equal(appends, 0);
@@ -454,11 +455,11 @@ integration('actual SessionData create and transferred data refuse protected wri
     assert.equal(await backend.stat(id), undefined, 'rejection must precede file creation');
   }
   // A caller can hand the real factory already acquired writable data. The
-  // unflushed prefix must be refused before the restore marker is persisted.
+  // unflushed prefix must be refused before any buffered event is persisted.
   const id = 'data-transferred';
   const data = await f.ctx.sessionData.create(id, {});
   data.append(seed);
-  await assert.rejects(f.ctx.agents.createFromData(data, { mode: 'restore', agentOptions: f.route }),
+  await assert.rejects(f.ctx.agents.createFromData(data, { agentOptions: f.route }),
     { code: 'companion/recall-retired' });
   assert.equal(f.ctx.agents.get(id), undefined);
   assert.equal(f.ctx.sessions.get(id), undefined);

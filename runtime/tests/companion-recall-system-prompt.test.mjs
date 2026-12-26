@@ -1,4 +1,4 @@
-// Actual unmodified 0.3 SystemPrompt/Cordis/scope services. The recall proof
+// Actual unmodified 0.4 SystemPrompt/Cordis/scope services. The recall proof
 // callback is a controlled boundary here; coordinator ownership is tested in
 // companion-recall.test.mjs and full model admission in the engine suites.
 // Run only against a separately verified prefix; no model or network is used.
@@ -11,7 +11,7 @@ import * as fullContext from '../bridge/dsh-go-bridge/lib/companion/full-context
 
 const prefix = process.env.DSH_SYSTEM_PROMPT_PREFIX;
 const integration = (name, run) => test(name, {
-  skip: !prefix && 'Set DSH_SYSTEM_PROMPT_PREFIX to the verified 0.3.0-rc.2 runtime prefix',
+  skip: !prefix && 'Set DSH_SYSTEM_PROMPT_PREFIX to the verified 0.4.0-rc.1 runtime prefix',
   concurrency: false, timeout: 15000,
 }, run);
 const section = { name: 'dsh-go:confirmed-memory', order: 100,
@@ -20,7 +20,7 @@ const section = { name: 'dsh-go:confirmed-memory', order: 100,
 async function fixture(t) {
   const base = join(resolve(prefix), 'node_modules', '@deepseek-ai');
   const manifest = JSON.parse(await readFile(join(base, 'dsh-system-prompt', 'package.json'), 'utf8'));
-  assert.equal(manifest.version, '0.3.0-rc.2');
+  assert.equal(manifest.version, '0.4.0-rc.1');
   const load = (name) => import(pathToFileURL(join(base, name, 'lib/index.js')).href);
   const [cordis, scopes, prompt, data, projections] = await Promise.all([
     load('cordis'), load('dsh-scope'), load('dsh-system-prompt'),
@@ -49,7 +49,7 @@ async function fixture(t) {
   return { ctx, scope, context, proofs, retired, removeRecall, render: prompt.renderPrompt };
 }
 
-integration('actual 0.3 SystemPrompt confines recall presentation to its proven scoped assembly', async (t) => {
+integration('actual 0.4 SystemPrompt confines recall presentation to its proven scoped assembly', async (t) => {
   const f = await fixture(t);
   f.proofs.set(f.context, section);
   const accepted = await f.ctx.systemPrompt.assemble(f.context);
@@ -63,7 +63,7 @@ integration('actual 0.3 SystemPrompt confines recall presentation to its proven 
   assert.equal((await f.ctx.systemPrompt.assemble(f.context)).sections.some(value => value.name === section.name), false);
 });
 
-integration('actual 0.3 complete prompts override waterfall recall and require the loop final check', async (t) => {
+integration('actual 0.4 complete prompts override waterfall recall and require the loop final check', async (t) => {
   const f = await fixture(t);
   f.proofs.set(f.context, section);
   f.scope.ctx.systemPrompt.section({
@@ -76,7 +76,7 @@ integration('actual 0.3 complete prompts override waterfall recall and require t
   // model request was admitted; the retained loop verifyAssembly must reject.
 });
 
-integration('actual 0.3 full-context disposal and recall replacement stop presentation from its old owner', async (t) => {
+integration('actual 0.4 full-context disposal and recall replacement stop presentation from its old owner', async (t) => {
   const f = await fixture(t);
   f.proofs.set(f.context, section);
   assert((await f.ctx.systemPrompt.assemble(f.context)).sections.some(value => value.name === section.name));

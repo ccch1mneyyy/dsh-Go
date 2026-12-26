@@ -50,11 +50,11 @@ async function fixture(t) {
     const fiber = ctx.plugin({ inject: ['agents'], apply(child) { ownerCtx = child; } });
     await fiber;
     const session = await createSession(ctx, `jobs-active-owner-${++serial}`);
-    // register() accepts an already-constructed Agent. Session, Registry,
+    // enter() accepts an already-constructed Agent. Session, Registry,
     // registration/disposer and owner fiber are real; no AgentLoop/LLM runs.
     const agent = { id: session.id, session, ctx: ownerCtx, status: 'idle' };
-    const detach = ownerCtx.agents.register(agent);
-    await detach;
+    const detach = ctx.agents.enter(agent, undefined);
+    ownerCtx.effect(() => detach);
     assert.equal(ctx.agents.get(agent.id), agent);
     return { agent, detach, fiber };
   }

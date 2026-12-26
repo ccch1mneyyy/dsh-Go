@@ -3,12 +3,18 @@
 # Final recall admission: upstream dispatch does not recheck the accepted companion request owner after asynchronous preparation (companion-recall-engine.test.mjs).
 --- a/node_modules/@deepseek-ai/dsh-llm-deepseek/lib/index.js
 +++ b/node_modules/@deepseek-ai/dsh-llm-deepseek/lib/index.js
-@@ -3,3 +3,3 @@
+@@ -1,7 +1,7 @@
+ import z from "@deepseek-ai/schemastery";
+ import { isVolatile } from "@deepseek-ai/cosmokit";
  import { assertNever, deepEqualJson } from "@deepseek-ai/dsh-util-values";
 -import { APP_IDENTITY, LlmAdapter, LlmError, RetryPolicySchema, attributionHeaders, contentHasImage, errorChain, isContextWindowExceededError, isQuotaExceededError, offloadedImageText, projectOffloadedImages, requestImageHandleText, resolveImageAttachmentAccess, resolveRetryPolicy, textOnlyImageText } from "@deepseek-ai/dsh-llm";
 +import { dshGoRecall, APP_IDENTITY, LlmAdapter, LlmError, RetryPolicySchema, attributionHeaders, contentHasImage, errorChain, isContextWindowExceededError, isQuotaExceededError, offloadedImageText, projectOffloadedImages, requestImageHandleText, resolveImageAttachmentAccess, resolveRetryPolicy, textOnlyImageText } from "@deepseek-ai/dsh-llm";
  import { MAX_TIMER_DELAY_MS, deadline, idleWatchdog, timeoutOf } from "@deepseek-ai/dsh-timeout";
-@@ -1583,2 +1583,47 @@
+ import { isAttachmentError, longEdgeDimensions, requestImageDimensions } from "@deepseek-ai/dsh-attachment";
+ import { brandString } from "@deepseek-ai/dsh-brand";
+@@ -1615,6 +1615,51 @@
+ function* imageRefs(blocks) {
+ 	for (const block of blocks) if (block.type === "image") yield block.attachment;
  }
 +/** One request-owned JPEG; no attachment store, Files API or durable reference. */
 +function prepareCompanionScreenImage(history, connection, modelId, image) {
@@ -56,13 +62,21 @@
 +	return { messages, versions };
 +}
  /** Normalize retained image references before converting Messages content.
-@@ -1911,3 +1956,4 @@
+ * @param history - durable history; never mutated.
+ * @param connection - request-local image budgets.
+@@ -1943,7 +1988,8 @@
+ * @param activity - pulse the idle watchdog for events and heartbeat comments.
+ * @returns JSON events, including message_stop; the translator owns completion.
  */
 -async function* parseSse(body, activity) {
 +async function* parseSse(body, activity, auxiliary) {
 +	let onlyHeartbeats = true;
  	const events = body.pipeThrough(new TextDecoderStream()).pipeThrough(new EventSourceParserStream({ onComment: activity }));
-@@ -1922,1 +1968,8 @@
+ 	for await (const frame of events) {
+ 		activity();
+@@ -1954,6 +2000,13 @@
+ 			throw new LlmError("DeepSeek Messages SSE contains invalid JSON", "MALFORMED_RESPONSE");
+ 		}
  		const event = object(raw);
 +		const namedError = event.type === "error" && (frame.event === void 0 || frame.event === "error");
 +		const unnamedError = frame.event === void 0 && event.type === void 0 && typeof event.error?.message === "string";
@@ -71,16 +85,30 @@
 +			auxiliary?.observer.observe({ type: "initial_provider_rejection", kind });
 +		}
 +		if (event.type !== "ping") onlyHeartbeats = false;
-@@ -2072,3 +2125,3 @@
+ 		if (frame.event === void 0 && event.type === void 0 && typeof event.error?.message === "string") throw providerError(event, void 0);
+ 		if (typeof event.type !== "string" || frame.event !== void 0 && frame.event !== event.type) throw new LlmError("DeepSeek Messages SSE event type mismatch", "MALFORMED_RESPONSE");
+ 		if (event.type === "error") throw providerError(event, void 0);
+@@ -2108,7 +2161,7 @@
+ * @returns blocks, then final usage and a finish chunk on completion. A refusal yields final usage before throwing `CONTENT_REFUSED`;
+ *   completed tool arguments that are not one JSON object throw `INVALID_TOOL_ARGUMENTS`.
  */
--async function* translate(events, model) {
-+async function* translate(events, model, auxiliary, chat) {
+-async function* translate(events, model, identity = {}) {
++async function* translate(events, model, identity = {}, auxiliary, chat) {
  	const blocks = /* @__PURE__ */ new Map();
-@@ -2084,1 +2137,3 @@
+ 	const usage = {
+ 		inputTokens: 0,
+@@ -2122,6 +2175,8 @@
+ 	for await (const event of events) {
+ 		if (event.type === "message_start") {
  			if (started) return malformed("duplicate message_start");
 +			companionAuxiliaryUsage(auxiliary, "message_start", object(event.message).usage);
 +			companionChatUsage(chat, "message_start", object(event.message).usage);
-@@ -2136,3 +2191,9 @@
+ 			const initial = object(event.message).usage;
+ 			if (initial !== void 0) {
+ 				updateUsage(usage, initial, reported, false);
+@@ -2178,8 +2233,14 @@
+ 			}
+ 		} else if (event.type === "message_delta") {
  			const delta = object(event.delta);
 +			if (delta.stop_reason != null) {
 +				auxiliary?.observer.observe({ type: "stop", stopReason: delta.stop_reason });
@@ -90,14 +118,25 @@
  			else if (delta.stop_reason != null) reason = stopReason(delta.stop_reason);
 +			companionAuxiliaryUsage(auxiliary, "message_delta", event.usage);
 +			companionChatUsage(chat, "message_delta", event.usage);
-@@ -2142,1 +2203,2 @@
+ 			if (event.usage !== void 0) {
+ 				updateUsage(usage, event.usage, reported, true);
+ 				yield usageChunk();
+@@ -2187,10 +2248,12 @@
+ 		} else {
+ 			usage.totalTokens = usage.inputTokens + usage.outputTokens + (usage.cacheReadTokens ?? 0) + (usage.cacheWriteTokens ?? 0);
  			if (refused !== void 0) {
 +				if ([...blocks.values()].every((block) => block.closed)) companionComplete(auxiliary, chat, { kind: "error", failure: refused.failure });
-@@ -2149,2 +2211,3 @@
+ 				yield usageChunk();
+ 				throw refused;
+ 			}
  			if (reason === void 0 || [...blocks.values()].some((block) => !block.closed)) return malformed("message_stop without settled blocks and stop reason");
 +			companionComplete(auxiliary, chat, reason);
  			if (blocks.size === 0 && reason.kind === "stop") throw new LlmError("DeepSeek Messages returned no content", "EMPTY_RESPONSE");
-@@ -2228,4 +2291,46 @@
+ 			if (reason.kind !== "max-tokens") {
+ 				for (const { content } of blocks.values()) if (content.type === "tool-call") checkToolArguments(content);
+@@ -2268,8 +2331,50 @@
+ 	var e = new Error(message);
+ 	return e.name = "SuppressedError", e.error = error, e.suppressed = suppressed, e;
  });
 +/** A dispatch is fetch invocation, never a claim of remote delivery or billing. */
 +function companionAuxiliaryFetch(auxiliary, url, init) {
@@ -144,7 +183,11 @@
 +	dshGoCompanionScreenImage = true;
 +	dshGoCompanionChatUsage = true;
  	dependencies;
-@@ -2272,2 +2377,15 @@
+ 	files;
+ 	imageAccess = (ref) => {
+@@ -2312,6 +2417,19 @@
+ 			stream: (options) => this.generate(options, connection)
+ 		};
  	}
 +	/** Bound connection and private observer for one POST; optional screen pixels stay request-local. */
 +	async prepareCompanionAuxiliaryCall(provider, model, signal, observer) {
@@ -160,20 +203,32 @@
 +		};
 +	}
  	stream(options) {
-@@ -2283,3 +2401,3 @@
+ 		const connection = this.dependencies.options();
+ 		this.dependencies.admit?.(connection, options.model);
+@@ -2323,7 +2441,7 @@
+ 	missingCredential(connection, provider) {
+ 		return this.dependencies.missingCredential?.(connection, provider) ?? new LlmError(`llm-deepseek: no credential for provider route "${provider}"`, "MISSING_CREDENTIAL");
  	}
 -	async *generate(options, connection) {
 +	async *generate(options, connection, auxiliary) {
  		const env_1 = {
-@@ -2294,3 +2412,3 @@
+ 			stack: [],
+ 			error: void 0,
+@@ -2335,7 +2453,7 @@
+ 			const reading = { identity: {} };
+ 			const iterator = this.request(options, connection, watchdog.signal, () => {
  				watchdog.pulse();
--			});
-+			}, auxiliary);
+-			}, reading);
++			}, reading, auxiliary);
  			try {
-@@ -2318,5 +2436,10 @@
+ 				while (true) {
+ 					const next = await watchdog.next(iterator);
+@@ -2369,9 +2487,14 @@
+ 			__disposeResources(env_1);
+ 		}
  	}
--	async *request(options, connection, signal, activity) {
-+	async *request(options, connection, signal, activity, auxiliary) {
+-	async *request(options, connection, signal, activity, reading) {
++	async *request(options, connection, signal, activity, reading, auxiliary) {
 +		const chat = auxiliary === void 0 ? dshGoRecall.chatUsage(options) : void 0;
  		signal.throwIfAborted();
 -		const { messages, versions } = await prepareImages(options.messages, connection, options.model, this.dependencies.resolveAttachments?.(), this.imageAccess, signal);
@@ -183,22 +238,38 @@
 +			: prepareCompanionScreenImage(options.messages, connection, options.model, transientImage);
 +		const imageAccess = transientImage === void 0 ? this.imageAccess : () => void 0;
  		const auth = await this.dependencies.resolveAuth(connection, connection.baseURL);
-@@ -2330,3 +2453,3 @@
+ 		if (auth === void 0) throw this.missingCredential(connection, options.provider);
+ 		const live = auth.revoked === void 0 ? signal : AbortSignal.any([signal, auth.revoked]);
+@@ -2381,7 +2504,7 @@
+ 				headers: auth.headers,
+ 				credentialHeaders: auth.credentialHeaders
  			}, connection.filePolicy, live, activity);
 -			let inline = false;
 +			let inline = transientImage !== void 0;
  			while (true) {
-@@ -2342,3 +2465,3 @@
+ 				live.throwIfAborted();
+ 				files.beginAttempt();
+@@ -2393,7 +2516,7 @@
+ 					inline = true;
+ 					continue;
  				}
 -				const body = serialize(options, connection, inline ? inlineImages(messages, versions, connection) : messages, versions, this.imageAccess, (reason) => {
 +				const body = serialize(options, connection, inline ? inlineImages(messages, versions, connection) : messages, versions, imageAccess, (reason) => {
  					this.dependencies.onReplayDegrade?.({
-@@ -2355,3 +2478,3 @@
+ 						provider: options.provider,
+ 						model: options.model,
+@@ -2406,7 +2529,7 @@
+ 					...options.sessionId === void 0 ? {} : { sessionId: String(options.sessionId) },
+ 					...options.purpose === void 0 ? {} : { purpose: options.purpose }
  				};
 -				const extensions = await prepareRequestExtensions(body, {
 +				const extensions = auxiliary === void 0 ? await prepareRequestExtensions(body, {
  					...requestIdentity,
-@@ -2371,6 +2494,6 @@
+ 					hostname: new URL(messagesURL).hostname
+ 				}, this.dependencies.prepareExtensions, (fields, error) => {
+@@ -2422,10 +2545,10 @@
+ 						model: options.model,
+ 						error
  					});
 -				});
 +				}) : { payload: JSON.stringify(body), accept: async () => {} };
@@ -207,14 +278,20 @@
 -				const response = await fetch(messagesURL, {
 +				const init = {
  					method: "POST",
-@@ -2387,3 +2510,3 @@
+ 					signal: live,
+ 					body: extensions.payload,
+@@ -2438,34 +2561,54 @@
+ 						...betas.length === 0 ? {} : { "anthropic-beta": betas.join(",") },
+ 						"x-deepseek-harness-user-id": this.dependencies.resolveUserId(),
  						...options.sessionId === void 0 ? {} : { "x-deepseek-harness-session-id": String(options.sessionId) },
 -						...this.dependencies.resolveHeaders?.(requestIdentity),
 +						...auxiliary === void 0 ? this.dependencies.resolveHeaders?.(requestIdentity) : {},
  						...auth.headers,
-@@ -2391,22 +2514,42 @@
+ 						...requestIdentity.purpose === "compaction" ? { "x-deepseek-harness-compact": "1" } : {}
  					}
 -				});
+-				const identity = responseIdentity(response.headers);
+-				reading.identity = identity;
 -				if (!response.ok) {
 -					const text = await response.text();
 -					let raw;
@@ -222,13 +299,8 @@
 -						raw = JSON.parse(text);
 -					} catch (_nonJsonGatewayError) {}
 -					const detail = providerErrorDetail$1(raw);
+-					reading.identity = {};
 -					if (await files.retry(detail)) continue;
--					const failure = providerError(raw, response.status, response.headers);
--					const message = files.errorMessage(response.status, failure.message, detail);
--					throw LlmError.fromFailure({
--						...failure.failure,
--						message
--					}, { cause: new Error(text) });
 +				};
 +				// Headers and extensions may invoke plugins. Finish them before the final
 +				// admission, including on every stale-file retry, then send without await.
@@ -239,6 +311,14 @@
 +				let observationError;
 +				try {
 +					const response = await companionChatFetch(chat, physical, auxiliary, messagesURL, init);
++					const identity = responseIdentity(response.headers);
+ 					reading.identity = identity;
+-					const failure = providerError(raw, response.status, response.headers);
+-					const message = files.errorMessage(response.status, failure.message, detail);
+-					throw LlmError.fromFailure({
+-						...failure.failure,
+-						message
+-					}, { cause: new Error(text) });
 +					auxiliary?.observer.observe({ type: "http", status: response.status });
 +					dshGoRecall.chatObserve(physical.observer, "observe", { type: "http", status: response.status });
 +					if (!response.ok) {
@@ -248,7 +328,9 @@
 +							raw = JSON.parse(text);
 +						} catch (_nonJsonGatewayError) {}
 +						const detail = providerErrorDetail$1(raw);
++						reading.identity = {};
 +						if (auxiliary === void 0 && await files.retry(detail)) continue;
++						reading.identity = identity;
 +						const failure = providerError(raw, response.status, response.headers);
 +						const message = files.errorMessage(response.status, failure.message, detail);
 +						throw LlmError.fromFailure({
@@ -258,7 +340,7 @@
 +					}
 +					await extensions.accept();
 +					if (response.body === null) throw new LlmError("DeepSeek Messages returned no response body", "EMPTY_RESPONSE");
-+					yield* translate(parseSse(response.body, activity, auxiliary), options.model, auxiliary, physical.observer);
++					yield* translate(parseSse(response.body, activity, auxiliary), options.model, identity, auxiliary, physical.observer);
 +					return;
 +				} catch (error) {
 +					observationError = error;
@@ -271,6 +353,8 @@
  				}
 -				await extensions.accept();
 -				if (response.body === null) throw new LlmError("DeepSeek Messages returned no response body", "EMPTY_RESPONSE");
--				yield* translate(parseSse(response.body, activity), options.model);
+-				yield* translate(parseSse(response.body, activity), options.model, identity);
 -				return;
  			}
+ 		} catch (error) {
+ 			if (auth.onRequestError !== void 0) {

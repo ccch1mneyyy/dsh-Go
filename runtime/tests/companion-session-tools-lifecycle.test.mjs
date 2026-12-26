@@ -1,4 +1,4 @@
-// Actual 0.3 Agent, scope, tool registry, Cordis disposal and streamed HTTP body.
+// Actual 0.4 Agent, scope, tool registry, Cordis disposal and streamed HTTP body.
 // The owner's admission and active-Agent controller are controlled Host inputs;
 // this fixture never sends a model request or invokes a phone action.
 import assert from 'node:assert/strict';
@@ -47,7 +47,7 @@ async function fixture(t, { executionHost = false } = {}) {
     'dsh-agent', 'dsh-agent-preset-registry', 'dsh-system-prompt', 'dsh-llm',
     'dsh-tools', 'dsh-tool-registry-native', 'dsh-agent-loop',
   ];
-  if (executionHost) plugins.push('dsh-fs-local', 'dsh-working-directory', 'dsh-exec-host', 'dsh-tool-exec-host');
+  if (executionHost) plugins.push('dsh-fs-local', 'dsh-working-directory', 'dsh-exec-host', 'dsh-exec-host-policy');
   await writeFile(main, JSON.stringify(plugins.map(name => ({ id: name, name: modulePath(name),
     ...name === 'dsh-fs-local' ? { config: { cwd: home } } : {},
     ...name === 'dsh-working-directory' ? { config: { defaultDirectory: home } } : {},
@@ -70,6 +70,7 @@ async function fixture(t, { executionHost = false } = {}) {
       async open() { transportOpens++; throw new Error('Phone tools must not open an execution-host transport'); },
     }));
     // A committed selection is the input; no remote directory check or SSH runs here.
+    ctx.execHostPolicy.setAllowedHosts(agent.session, [{ kind: 'exec-host', ...target }]);
     agent.session.append('workspace-root/change', { cwd: home, host: target });
   }
   ctx.provide('sessionController', { resolveAgent: async id => ({ agent: ctx.agents.get(id) }) });

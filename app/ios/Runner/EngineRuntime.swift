@@ -363,8 +363,8 @@ final class RuntimeInstaller {
   }
 }
 
-/// Strips legacy DSH 0.2.x config keys removed (`z.never()`) or deprecated (`agent-loop.agents`)
-/// in DSH 0.3.0-rc.2 from user `cordis.patch.yml` layers before launch so installed runtimes recover in place.
+/// Strips removed or deprecated settings from user `cordis.patch.yml` layers before launch.
+/// DSH 0.4.0-rc.1 accepts the former PTC defaults as no-ops and rejects all other values.
 enum ProfilePatchMigration {
   struct Result: Equatable {
     let text: String
@@ -373,6 +373,7 @@ enum ProfilePatchMigration {
   }
 
   private static let removedKeys: [String: Set<String>] = [
+    "ptc-runtime": ["executionMode", "scriptPersistence", "replScoped"],
     "agent-loop": ["agents"],
     "tools": ["mode", "maxParallelSubCalls"],
     "api-session-controller": ["nativeOpen"],

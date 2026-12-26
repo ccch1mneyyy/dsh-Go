@@ -412,7 +412,7 @@ class _FirstScreenVisit {
     addTearDown(() => server.close(force: true));
     server.listen((request) async {
       request.response.headers.contentType = ContentType.json;
-      if (request.uri.path == '/api/session/page') {
+      if (request.uri.path == '/api/session/events') {
         final envelope = jsonDecode(await utf8.decoder.bind(request).join()) as Map;
         final args = (envelope['payload']! as Map)['args']! as Map;
         final query = Map<String, Object?>.from(args['request']! as Map);

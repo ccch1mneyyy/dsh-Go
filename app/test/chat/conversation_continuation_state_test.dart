@@ -74,7 +74,7 @@ class _Peer {
       'ok': true,
       'value': peer.seeds[(args['request'] as Map)['sessionId']],
     };
-    host.handlers['session/page'] = (_) => {
+    host.handlers['session/events'] = (_) => {
       'ok': true, 'value': {'records': <Object?>[], 'hasMore': false},
     };
     host.handlers['session/prompt'] = (_) => {'ok': true, 'value': {'accepted': true}};

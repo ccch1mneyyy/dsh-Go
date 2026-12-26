@@ -244,7 +244,7 @@ void main() {
     });
 
     test('a prompt at the top of the loaded window reads what came before', () async {
-      carrier.handlers['session/page'] = (_) => RpcOk({
+      carrier.handlers['session/events'] = (_) => RpcOk({
         'records': [
           for (final e in _log.where((e) => (e['seq'] as int) <= 16)) {'event': e},
         ],
@@ -252,7 +252,7 @@ void main() {
       });
       await play(_log.where((e) => (e['seq'] as int) >= 14));
       await chat().forkBeforePrompt(prompt(17));
-      expect(carrier.last('session/page')['throughSeq'], 16);
+      expect(carrier.last('session/events')['throughSeq'], 16);
       expect(carrier.last('session/fork'), {'sessionId': 's1', 'atSeq': 12});
     });
 

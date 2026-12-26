@@ -1,8 +1,8 @@
 # OHOS: preserve prepare/dispatch/finalize/outcome/ordered-commit lifecycle barriers.
-# The 0.3 public pipeline facade shares this scheduler chunk with the native tool registry.
+# The public pipeline facade shares this scheduler chunk with the native tool registry.
 # Preserve Companion result validation before durable outcome snapshots and commit callbacks.
---- a/node_modules/@deepseek-ai/dsh-tools/lib/shared-DQyaYz78.js
-+++ b/node_modules/@deepseek-ai/dsh-tools/lib/shared-DQyaYz78.js
+--- a/node_modules/@deepseek-ai/dsh-tools/lib/shared-C64KO75P.js
++++ b/node_modules/@deepseek-ai/dsh-tools/lib/shared-C64KO75P.js
 @@ -5,4 +5,8 @@
  import { assertNever, deepFreeze, isJsonValue, snapshotJsonValue } from "@deepseek-ai/dsh-util-values";
  import { errorMessage } from "@deepseek-ai/dsh-error";

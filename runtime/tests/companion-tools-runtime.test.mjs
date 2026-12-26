@@ -1,4 +1,4 @@
-// Real 0.3 ToolsService, native registry, pipeline, Session, Bash tool, local
+// Real 0.4 ToolsService, native registry, pipeline, Session, Bash tool, local
 // shell and local subprocess service. The Agent and recall coordinator are
 // controlled peers; these checks do not certify a full AgentLoop/model route.
 import assert from 'node:assert/strict';
@@ -13,7 +13,7 @@ import { projectRunResult, SIGNAL_META } from '../bridge/dsh-go-bridge/lib/compa
 
 const prefix = process.env.DSH_COMPANION_TOOLS_PREFIX;
 const integration = (name, run) => test(name, {
-  skip: !prefix && 'Set DSH_COMPANION_TOOLS_PREFIX to the verified 0.3 companion prefix',
+  skip: !prefix && 'Set DSH_COMPANION_TOOLS_PREFIX to the verified 0.4 companion prefix',
   concurrency: false, timeout: 20000,
 }, run);
 
@@ -21,8 +21,8 @@ async function fixture(t) {
   const base = join(resolve(prefix), 'node_modules', '@deepseek-ai');
   const pins = JSON.parse(await fs.readFile(new URL('../patches/pins.json', import.meta.url), 'utf8'));
   for (const name of ['dsh-llm', 'dsh-session', 'dsh-session-store', 'dsh-session-data-persisted', 'dsh-tools', 'dsh-tool-bash']) {
-    assert.equal(JSON.parse(await fs.readFile(join(base, name, 'package.json'), 'utf8')).version, '0.3.0-rc.2');
-    for (const [relative, pin] of Object.entries(pins.patches[`companion/${name}.diff`]['0.3.0-rc.2'])) {
+    assert.equal(JSON.parse(await fs.readFile(join(base, name, 'package.json'), 'utf8')).version, '0.4.0-rc.1');
+    for (const [relative, pin] of Object.entries(pins.patches[`companion/${name}.diff`]['0.4.0-rc.1'])) {
       assert.equal(createHash('sha256').update(await fs.readFile(join(resolve(prefix), relative))).digest('hex'), pin.after);
     }
   }
@@ -121,7 +121,7 @@ async function recall(f) {
   return { checked, retire() { retired = true; } };
 }
 
-integration('0.3 real bash exits publish trusted facts only after actual Session result commits', async t => {
+integration('0.4 real bash exits publish trusted facts only after actual Session result commits', async t => {
   const f = await fixture(t), capability = await f.signals.capability();
   assert.equal(capability.available, true);
   const committed = [];
@@ -148,7 +148,7 @@ integration('0.3 real bash exits publish trusted facts only after actual Session
   }
 });
 
-integration('0.3 compound and unknown shell commands retain exit facts without claiming test success', async t => {
+integration('0.4 compound and unknown shell commands retain exit facts without claiming test success', async t => {
   const f = await fixture(t);
   for (const command of ['node --test fail.test.mjs; true', 'node --test fail.test.mjs || true', 'printf PRIVATE_OUTPUT_SENTINEL']) {
     const { result } = await f.execute(command);
@@ -159,7 +159,7 @@ integration('0.3 compound and unknown shell commands retain exit facts without c
   assert.equal(f.records.length, 3);
 });
 
-integration('0.3 one batch preserves phone dispatch attribution and committed bash facts', async t => {
+integration('0.4 one batch preserves phone dispatch attribution and committed bash facts', async t => {
   const f = await fixture(t), callers = [];
   // The phone body is a controlled native peer. Batch, pipeline, Session and
   // the registered bash producer execute unchanged production code.
@@ -201,7 +201,7 @@ integration('0.3 one batch preserves phone dispatch attribution and committed ba
   for (const item of skipped.results) assert.equal(item.result.meta?.[SIGNAL_META], undefined);
 });
 
-integration('0.3 replacement execute functions and forged reserved metadata cannot mint producer facts', async t => {
+integration('0.4 replacement execute functions and forged reserved metadata cannot mint producer facts', async t => {
   const f = await fixture(t), bash = f.ctx.tools.get('bash');
   assert.equal(f.ctx.tools.dshGoCompanionResults.hasProducer(bash), true);
   assert.equal(f.ctx.tools.dshGoCompanionResults.hasProducer({ ...bash }), true);
@@ -214,7 +214,7 @@ integration('0.3 replacement execute functions and forged reserved metadata cann
   assert.equal(f.records.length, 0);
 });
 
-integration('0.3 denied and short-circuited bash calls report not_run without trusting supplied values', async t => {
+integration('0.4 denied and short-circuited bash calls report not_run without trusting supplied values', async t => {
   const f = await fixture(t);
   const baseline = await f.execute('node --test pass.test.mjs');
   assert.equal(baseline.result.meta[SIGNAL_META].result, 'succeeded');
@@ -227,7 +227,7 @@ integration('0.3 denied and short-circuited bash calls report not_run without tr
   assert.equal(supplied.result.meta[SIGNAL_META].passed, null);
 });
 
-integration('0.3 caller cancellation while a real wrapper waits overrides completed bash facts', async t => {
+integration('0.4 caller cancellation while a real wrapper waits overrides completed bash facts', async t => {
   const f = await fixture(t), reached = Promise.withResolvers(), release = Promise.withResolvers();
   t.after(() => release.resolve());
   f.ctx.on('tools/execute', async (_exec, next) => { const result = await next(); reached.resolve(); await release.promise; return result; });
@@ -238,7 +238,7 @@ integration('0.3 caller cancellation while a real wrapper waits overrides comple
   assert.equal(f.records[0].metadata.result, 'cancelled');
 });
 
-integration('0.3 an actual process timeout cannot become test success through a wrapper value', async t => {
+integration('0.4 an actual process timeout cannot become test success through a wrapper value', async t => {
   const f = await fixture(t);
   f.ctx.on('tools/execute', async (_exec, next) => { const result = await next(); return {
     ...result, isError: false, value: { ...result.value, timedOut: false, exitCode: 0 },
@@ -248,7 +248,7 @@ integration('0.3 an actual process timeout cannot become test success through a 
   assert.equal(f.records[0].metadata.result, 'cancelled');
 });
 
-integration('0.3 a result observer cannot move trusted metadata into a replacement Session', async t => {
+integration('0.4 a result observer cannot move trusted metadata into a replacement Session', async t => {
   const f = await fixture(t), replacement = await f.createSession();
   replacement.append('turn/start', { turn: 1 }); replacement.append('step/start', { turn: 1, step: 1 });
   replacement.append('tool/call', { turn: 1, step: 1, callId: 'swap', name: 'bash', arguments: '{}' });
@@ -261,7 +261,7 @@ integration('0.3 a result observer cannot move trusted metadata into a replaceme
   assert.equal(results.length, 1); assert.equal(results[0].data.meta?.[SIGNAL_META], undefined);
 });
 
-integration('0.3 root identity seam follows scoped roots, host registries and actual unload', async t => {
+integration('0.4 root identity seam follows scoped roots, host registries and actual unload', async t => {
   const f = await fixture(t);
   assert.equal(f.ctx.tools.dshGoRecallRoot(f.agent), f.root);
   const nearer = new f.pipeline.NativeToolRegistry();
@@ -279,7 +279,7 @@ integration('0.3 root identity seam follows scoped roots, host registries and ac
   assert.equal(f.ctx.tools.dshGoRecallRoot(), f.root);
 });
 
-integration('0.3 protected history without its coordinator stops registry and classifier callbacks', async t => {
+integration('0.4 protected history without its coordinator stops registry and classifier callbacks', async t => {
   const f = await fixture(t); let reads = 0, classifications = 0, executions = 0;
   tool(f, { isConcurrencySafe() { classifications++; return true; }, execute: async () => { executions++; return 'ok'; } });
   const get = f.root.get.bind(f.root); f.root.get = (...args) => { reads++; return get(...args); };
@@ -292,7 +292,7 @@ integration('0.3 protected history without its coordinator stops registry and cl
   assert.deepEqual([reads, classifications, executions], [0, 0, 0]);
 });
 
-integration('0.3 an awaited execution wrapper cannot resolve or invoke tools after recall retirement', async t => {
+integration('0.4 an awaited execution wrapper cannot resolve or invoke tools after recall retirement', async t => {
   const f = await fixture(t); let reads = 0, executions = 0;
   tool(f, { execute: async () => { executions++; return 'ok'; } });
   const a = await recall(f), positive = await f.execute('', { name: 'probe', args: {} });
@@ -307,7 +307,7 @@ integration('0.3 an awaited execution wrapper cannot resolve or invoke tools aft
   assert.equal(reads, before); assert.equal(executions, 1);
 });
 
-integration('0.3 a registry callback retiring recall is stopped again immediately before execute', async t => {
+integration('0.4 a registry callback retiring recall is stopped again immediately before execute', async t => {
   const f = await fixture(t); let executions = 0, retireOnRead = false;
   tool(f, { execute: async () => { executions++; return 'ok'; } });
   const a = await recall(f);
@@ -319,7 +319,7 @@ integration('0.3 a registry callback retiring recall is stopped again immediatel
   assert.equal(result.error.info.code, 'COMPANION_RECALL_RETIRED'); assert.equal(executions, 1);
 });
 
-integration('0.3 retired around-wrapper values never enter a tool output renderer', async t => {
+integration('0.4 retired around-wrapper values never enter a tool output renderer', async t => {
   const f = await fixture(t); let renders = 0;
   tool(f, { render: (_args, value) => { renders++; return [{ type: 'text', text: value }]; } });
   const a = await recall(f);
@@ -329,7 +329,7 @@ integration('0.3 retired around-wrapper values never enter a tool output rendere
   assert.equal(result.error.info.code, 'COMPANION_RECALL_RETIRED'); assert.equal(renders, 1);
 });
 
-integration('0.3 retired post-execute values never reenter a tool output renderer', async t => {
+integration('0.4 retired post-execute values never reenter a tool output renderer', async t => {
   const f = await fixture(t); let renders = 0;
   tool(f, { render: (_args, value) => { renders++; return [{ type: 'text', text: value }]; } });
   const a = await recall(f);
@@ -339,7 +339,7 @@ integration('0.3 retired post-execute values never reenter a tool output rendere
   assert.equal(result.error.info.code, 'COMPANION_RECALL_RETIRED'); assert.equal(renders, 2, 'only the actual second body rendered');
 });
 
-integration('0.3 source refusals cannot retire recall and still enter the new execution-host resolver', async t => {
+integration('0.4 source refusals cannot retire recall and still enter the new execution-host resolver', async t => {
   const f = await fixture(t); let resolutions = 0, retireOnRefusal = false;
   const definition = tool(f, { host: 'bound', resolveHost() { resolutions++; return undefined; } });
   const a = await recall(f), pipeline = new f.pipeline.ToolExecutionPipeline(f.ctx, {

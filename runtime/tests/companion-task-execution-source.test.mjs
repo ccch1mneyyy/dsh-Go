@@ -300,7 +300,7 @@ integration('actual runner and store stop drain the pending task; JSONL reopen n
   assert.equal(stopped.notes['1'].approval.outcome, 'cancelled');
   assert.equal(stopped.notes['1'].approval.foregroundInterrupted, true);
   assert.equal(stopped.cancelRequested, false); assert.equal(f.ctx.agents.get(stopped.execution.agentId), undefined);
-  const data = await f.ctx.get('sessionData').open(stopped.execution.agentId, 'read');
+  const data = await f.ctx.get('sessionData').open(stopped.execution.agentId, { mode: 'read' });
   try { assert.equal((await data.readEvents()).at(-1).type, 'turn/end'); } finally { await data.close(); }
   await f.restartStore();
   const restored = f.store.snapshot('task-1');

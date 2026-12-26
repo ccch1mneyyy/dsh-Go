@@ -4,13 +4,13 @@
 @@ -1,7 +1,7 @@
  import { Service } from "@deepseek-ai/cordis";
  import z from "@deepseek-ai/schemastery";
- import { CompactionEngine, ManualCompactionError, compactCheckpointSource, toolPairingBalancedAfter, toolPairingBalancedBefore } from "@deepseek-ai/dsh-compaction";
--import { BlockAssembler, CONTEXT_WINDOW_EXCEEDED_CODE, LlmError, contentHasImage, createUserMessage, errorChain } from "@deepseek-ai/dsh-llm";
-+import { dshGoRecall, BlockAssembler, CONTEXT_WINDOW_EXCEEDED_CODE, LlmError, contentHasImage, createUserMessage, errorChain } from "@deepseek-ai/dsh-llm";
+ import { CompactionEngine, ManualCompactionError, compactCheckpointSource, isCompactCheckpointSource, toolPairingBalancedAfter, toolPairingBalancedBefore } from "@deepseek-ai/dsh-compaction";
+-import { BlockAssembler, CONTEXT_WINDOW_EXCEEDED_CODE, HarnessError, IMAGE_OFFLOAD_REQUIRED_CODE, LlmError, contentHasImage, createUserMessage, errorChain, freezeMessage } from "@deepseek-ai/dsh-llm";
++import { dshGoRecall, BlockAssembler, CONTEXT_WINDOW_EXCEEDED_CODE, HarnessError, IMAGE_OFFLOAD_REQUIRED_CODE, LlmError, contentHasImage, createUserMessage, errorChain, freezeMessage } from "@deepseek-ai/dsh-llm";
  import { assertNever, deepFreeze } from "@deepseek-ai/dsh-util-values";
  import { z as z$1 } from "zod";
  import { randomUUID } from "node:crypto";
-@@ -301,6 +301,7 @@
+@@ -648,6 +648,7 @@
  * @returns safe text-only summary blocks and the exact call envelope and output.
  */
  async function summarizeWithLlm(ctx, config, input, agent, conversation, signal) {
@@ -18,3 +18,8 @@
  	const target = (config.summarizationProvider.length === 0 ? void 0 : {
  		provider: config.summarizationProvider,
  		model: config.summarizationModel
+@@ -656,3 +657,4 @@
+ 	const info = await ctx.llm.resolveModelInfo(target.provider, target.model, signal);
++	dshGoRecall.denyAuxiliary(ctx, agent.session);
+ 	let maxTokens = config.maxTokens;
+ 	if (info.context !== void 0) {

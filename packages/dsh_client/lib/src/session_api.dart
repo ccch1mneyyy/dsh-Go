@@ -12,6 +12,7 @@ import 'background_session_read.dart';
 import 'carrier.dart';
 import 'companion_auxiliary_api.dart';
 import 'session_activation.dart';
+import 'session_search.dart';
 import 'connection.dart';
 import 'endpoint_compat.dart';
 import 'errors.dart';
@@ -65,7 +66,7 @@ class PromptImage {
   };
 }
 
-/// History window minima used by `session/follow` and `session/page`.
+/// History window minima used by `session/follow` and `session/events`.
 class TurnWindow {
   const TurnWindow(this.minMessages, this.minTurns);
   final int minMessages;
@@ -433,29 +434,9 @@ class DshClient {
   Future<List<({String sessionId, String snippet})>> searchSessions(String query) async =>
       (await searchSessionsPage(query)).items;
 
-  /// `session/search`: the Host's ranked search over current user and
-  /// assistant message text, one hit per session (best match first) with a
-  /// plain-text, whitespace-normalized snippet of at most 240 code points.
-  /// At most 20 hits; [hasMore] when the Host cut the list. Matching is FTS5
-  /// `unicode61` tokens/phrases, so a CJK query only hits a whole run between
-  /// punctuation. The index is opt-in on the Host: the stock `dsh web` profile
-  /// mounts it with `openAt: never` and the call fails with `gateway/internal`
-  /// ("session search is disabled ..."). An empty or >500-char query is
-  /// `gateway/bad-request`.
-  Future<({List<({String sessionId, String snippet})> items, bool hasMore})> searchSessionsPage(String query) async {
-    final value = asMapOrEmpty(
-      await rpc.call('session/search', {
-        'request': {'query': query},
-      }),
-    );
-    final items = asListOrEmpty(value['items'])
-        .map((i) {
-          final item = asMapOrEmpty(i);
-          return (sessionId: asString(item['sessionId']) ?? '', snippet: asString(item['snippet']) ?? '');
-        })
-        .toList(growable: false);
-    return (items: items, hasMore: value['hasMore'] == true);
-  }
+  /// One ranked page from `session/searchStream` or legacy `session/search`.
+  Future<({List<({String sessionId, String snippet})> items, bool hasMore})> searchSessionsPage(String query) =>
+      searchSessionPage(this, query);
 
   // ---------------------------------------------------------------------------
   // Prompting
@@ -692,7 +673,7 @@ class DshClient {
   // ---------------------------------------------------------------------------
   // History and live events
 
-  /// `session/page`: events strictly before [beforeSeq] (when given), or the
+  /// `session/events`: events strictly before [beforeSeq] (when given), or the
   /// tail page ending exactly at [throughSeq]. [throughSeq] is the newest seq
   /// you hold (the follow cursor); pass the oldest seq you hold as
   /// [beforeSeq] to load older history.
@@ -703,17 +684,28 @@ class DshClient {
     int? maxMessages,
     TurnWindow? turnWindow,
   }) async {
-    final value = asMapOrEmpty(
-      await rpc.call('session/page', {
-        'request': {
-          'address': sessionAddressOf(sessionId),
-          'throughSeq': throughSeq,
-          'beforeSeq': ?beforeSeq,
-          'maxMessages': ?maxMessages,
-          if (turnWindow != null) 'turnWindow': turnWindow.toJson(),
-        },
-      }),
-    );
+    const current = 'session/events';
+    const legacy = 'session/page';
+    final args = {
+      'request': {
+        'address': sessionAddressOf(sessionId),
+        'throughSeq': throughSeq,
+        'beforeSeq': ?beforeSeq,
+        'maxMessages': ?maxMessages,
+        if (turnWindow != null) 'turnWindow': turnWindow.toJson(),
+      },
+    };
+    Future<Object?> read() async {
+      if (!supportsEndpoint(current)) return rpc.call(legacy, args);
+      try {
+        return await rpc.call(current, args);
+      } catch (error) {
+        if (!isOptionalEndpointAbsent(error, current) || !supportsEndpoint(legacy)) rethrow;
+        return rpc.call(legacy, args);
+      }
+    }
+
+    final value = asMapOrEmpty(await read());
     return HistoryPage(
       asListOrEmpty(
         value['records'],
@@ -1094,7 +1086,7 @@ class _Resync implements Exception {
 /// Guarantees:
 /// 1. Every follow generation starts with a [SessionSnapshotEvent]. On a
 ///    resync its `events` cover everything after the last durable event this
-///    stream delivered (gaps are filled from `session/page`), so merging by
+///    stream delivered (gaps are filled from `session/events`), so merging by
 ///    `seq` never leaves holes.
 /// 2. Durable [SessionLogEvent]s after a snapshot are strictly contiguous
 ///    (`seq == previous + 1`); duplicates are dropped, holes are repaired

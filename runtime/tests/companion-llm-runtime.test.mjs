@@ -1,4 +1,4 @@
-// Real pinned 0.3 LlmRuntime, Cordis and AgentRegistry. The adapter, Agent
+// Real pinned 0.4 LlmRuntime, Cordis and AgentRegistry. The adapter, Agent
 // shape and recall coordinator are controlled peers: this is a package boundary
 // test, not a full AgentLoop or physical-provider admission claim.
 import assert from 'node:assert/strict';
@@ -10,7 +10,7 @@ import { pathToFileURL } from 'node:url';
 
 const prefix = process.env.DSH_COMPANION_LLM_PREFIX;
 const integration = (name, run) => test(name, {
-  skip: !prefix && 'Set DSH_COMPANION_LLM_PREFIX to the verified 0.3 companion prefix',
+  skip: !prefix && 'Set DSH_COMPANION_LLM_PREFIX to the verified 0.4 companion prefix',
   concurrency: false, timeout: 15000,
 }, run);
 const collect = stream => Array.fromAsync(stream);
@@ -25,9 +25,9 @@ async function fixture(t, options = {}) {
     readFile(new URL('../patches/pins.json', import.meta.url), 'utf8').then(JSON.parse),
     readFile(file),
   ]);
-  assert.equal(manifest.version, '0.3.0-rc.2');
+  assert.equal(manifest.version, '0.4.0-rc.1');
   assert.equal(createHash('sha256').update(source).digest('hex'),
-    pins.patches['companion/dsh-llm.diff']['0.3.0-rc.2']['node_modules/@deepseek-ai/dsh-llm/lib/index.js'].after);
+    pins.patches['companion/dsh-llm.diff']['0.4.0-rc.1']['node_modules/@deepseek-ai/dsh-llm/lib/index.js'].after);
   const load = name => import(pathToFileURL(join(base, name, 'lib/index.js')).href);
   const [cordis, engine, data, projections, agents] = await Promise.all([
     load('cordis'), load('dsh-llm'), load('dsh-session-data-persisted'),
@@ -89,7 +89,7 @@ async function admitted(f) {
     retire() { retired = true; } };
 }
 
-integration('0.3 LLM preserves exact recall origin through image projection and replay filtering', async t => {
+integration('0.4 LLM preserves exact recall origin through image projection and replay filtering', async t => {
   const f = await fixture(t), a = await admitted(f);
   const image = f.engine.createUserMessage({ source: { kind: 'user' }, content: [
     { type: 'image', attachment: { attachmentId: `sha256:${'a'.repeat(64)}`, mediaType: 'image/png', bytes: 8, width: 1, height: 1 } },
@@ -115,7 +115,7 @@ integration('0.3 LLM preserves exact recall origin through image projection and 
   { code: 'COMPANION_RECALL_AUXILIARY_BLOCKED' });
 });
 
-integration('0.3 LLM keeps assembly provenance and rejects complete-prompt loss', async t => {
+integration('0.4 LLM keeps assembly provenance and rejects complete-prompt loss', async t => {
   const f = await fixture(t), a = await admitted(f);
   const context = { agent: a.agent, scope: a.agent, signal: f.abort.signal };
   f.engine.dshGoRecall.assemblyContext(context, a.prepared);
@@ -128,7 +128,7 @@ integration('0.3 LLM keeps assembly provenance and rejects complete-prompt loss'
   assert.throws(() => f.engine.dshGoRecall.guardPreparation(f.ctx, f.config, a.origin), { code: 'COMPANION_RECALL_RETIRED' });
 });
 
-integration('0.3 LLM blocks auxiliary preparation by real initiator and tagged historical message identity', async t => {
+integration('0.4 LLM blocks auxiliary preparation by real initiator and tagged historical message identity', async t => {
   const f = await fixture(t), a = await admitted(f);
   await assert.rejects(f.registry.withInitiator(a.agent, () => f.llm.prepareCall(f.config, f.abort.signal)),
     { code: 'COMPANION_RECALL_AUXILIARY_BLOCKED' });
@@ -138,7 +138,7 @@ integration('0.3 LLM blocks auxiliary preparation by real initiator and tagged h
   assert.equal(f.calls.length, 0);
 });
 
-integration('0.3 LLM retirement while prepareCall awaits prevents later dispatch', async t => {
+integration('0.4 LLM retirement while prepareCall awaits prevents later dispatch', async t => {
   const gate = Promise.withResolvers();
   const f = await fixture(t, { prepareGate: gate.promise }), a = await admitted(f);
   const preparing = f.llm.prepareCall(f.config, f.abort.signal, undefined, a.origin);
@@ -149,7 +149,7 @@ integration('0.3 LLM retirement while prepareCall awaits prevents later dispatch
   assert.equal(f.calls.length, 0);
 });
 
-integration('0.3 LLM final phone-memory copy uses real initiator and preserves usage observer failures', async t => {
+integration('0.4 LLM final phone-memory copy uses real initiator and preserves usage observer failures', async t => {
   const f = await fixture(t), seen = [], guarded = [], failed = [];
   const agent = { id: randomUUID(), session: {} };
   const usage = { chunk() { throw new Error('accounting failed'); }, failed: () => failed.push(true), close() {} };
@@ -176,7 +176,7 @@ integration('0.3 LLM final phone-memory copy uses real initiator and preserves u
   assert.throws(() => f.engine.dshGoRecall.guardFetch(f.calls[0].request), { code: 'COMPANION_PHONE_MEMORY_STALE' });
 });
 
-integration('0.3 LLM physical admission guard rejects retirement queued after admission', async t => {
+integration('0.4 LLM physical admission guard rejects retirement queued after admission', async t => {
   const f = await fixture(t), a = await admitted(f);
   const request = f.engine.dshGoRecall.bindRequest(f.request({ sessionId: a.agent.id }), a.origin);
   await f.engine.dshGoRecall.beforeFetch(request);
@@ -186,7 +186,7 @@ integration('0.3 LLM physical admission guard rejects retirement queued after ad
   assert.throws(() => f.engine.dshGoRecall.guardFetch(request), { code: 'COMPANION_RECALL_RETIRED' });
 });
 
-integration('0.3 auxiliary handle keeps its full input and 4000-token bound without using llm middleware', async t => {
+integration('0.4 auxiliary handle keeps its full input and 4000-token bound without using llm middleware', async t => {
   const budget = [], f = await fixture(t, { observer: { checkRequest: (body, at) => { budget.push({ body, at }); return true; } } });
   let middleware = 0;
   f.ctx.on('llm/stream', () => { middleware++; throw new Error('unexpected ordinary waterfall'); });
@@ -205,7 +205,7 @@ integration('0.3 auxiliary handle keeps its full input and 4000-token bound with
   await assert.rejects(f.llm.prepareCompanionAuxiliaryCall({ ...f.config, maxTokens: 4001 }, f.abort.signal, f.observer), { code: 'INVALID_PREPARED_CALL' });
 });
 
-integration('0.3 auxiliary budget and synchronous owner guard reject before adapter handoff', async t => {
+integration('0.4 auxiliary budget and synchronous owner guard reject before adapter handoff', async t => {
   const f = await fixture(t, { observer: { checkRequest: () => false } });
   const handle = await f.llm.prepareCompanionAuxiliaryCall(f.config, f.abort.signal, f.observer);
   assert.throws(() => handle.stream({ system: 'rules', input: 'too big' }), { code: 'COMPANION_LOOKUP_INPUT_LIMIT' });
@@ -215,7 +215,7 @@ integration('0.3 auxiliary budget and synchronous owner guard reject before adap
   assert.equal(f.observations.length, 0);
 });
 
-integration('0.3 auxiliary preparation rejects same-adapter route replacement during await', async t => {
+integration('0.4 auxiliary preparation rejects same-adapter route replacement during await', async t => {
   const gate = Promise.withResolvers(), f = await fixture(t, { prepareGate: gate.promise });
   const prepared = f.llm.prepareCompanionAuxiliaryCall(f.config, f.abort.signal, f.observer);
   f.registration.replace([f.config.provider]); gate.resolve();
@@ -223,7 +223,7 @@ integration('0.3 auxiliary preparation rejects same-adapter route replacement du
   assert.equal(f.calls.length, 0);
 });
 
-integration('0.3 auxiliary Agent result exposes complete provider tool calls without executing them', async t => {
+integration('0.4 auxiliary Agent result exposes complete provider tool calls without executing them', async t => {
   const chunks = [{ type: 'tool-call-delta', index: 0, id: 'actual-call', name: 'return_only', argumentsDelta: '{"value":1}' },
     { type: 'finish', reason: { kind: 'tool-calls' } }];
   const f = await fixture(t, { chunks });
@@ -242,7 +242,7 @@ for (const [name, chunks, code] of [
   ['missing terminal', [{ type: 'text-delta', index: 0, text: 'unfinished' }], undefined],
   ['synthetic fallback tool id', [{ type: 'block-start', index: 0, blockType: 'tool-call' }, { type: 'finish', reason: { kind: 'tool-calls' } }], 'INVALID_AGENT_RESPONSE'],
   ['non-object tool arguments', [{ type: 'tool-call-delta', index: 0, id: 'call', name: 'tool', argumentsDelta: '[]' }, { type: 'finish', reason: { kind: 'tool-calls' } }], 'INVALID_AGENT_RESPONSE'],
-]) integration(`0.3 auxiliary Agent does not publish an executable message for ${name}`, async t => {
+]) integration(`0.4 auxiliary Agent does not publish an executable message for ${name}`, async t => {
   const f = await fixture(t, { chunks });
   const handle = await f.llm.prepareCompanionAuxiliaryCall(f.config, f.abort.signal, f.observer);
   const stream = handle.stream({ system: '', messages: [f.user('test')], tools: [] });
@@ -251,7 +251,7 @@ for (const [name, chunks, code] of [
   assert.equal(handle.agentMessage, undefined);
 });
 
-integration('0.3 auxiliary screen capability requires an image-capable dedicated adapter entry', async t => {
+integration('0.4 auxiliary screen capability requires an image-capable dedicated adapter entry', async t => {
   const seen = [], screenCall = {
     capability: { transientImage: 'jpeg-512-inline', physicalDispatch: 'unknown' },
     stream(request, image, observer) { seen.push({ request, image, observer }); return (async function* () { yield* textChunks; })(); },

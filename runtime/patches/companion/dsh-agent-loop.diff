@@ -42,13 +42,16 @@
  	}
  	get status() {
  		return this.phase.kind === "idle" || this.phase.kind === "maintenance" ? "idle" : "running";
-@@ -610,3 +617,4 @@
+@@ -609,6 +616,7 @@
+ 	send(message, target, wakeup) {
+ 		if (this.dshGoDeleting) throw new Error("session is being deleted");
+ 		this.loopCtx.get("sessionPersistence")?.dshGoDeletion?.assertAdmit(this.id);
 +		dshGoRecall.guardSession(this.loopCtx, { sessionId: this.id, agent: this, operation: "send" });
  		if (wakeup && this.phase.kind === "idle") this.inbox.restoreInterrupted();
  		const wakingAfterAbort = wakeup && this.phase.kind !== "idle" && this.phase.abort.signal.aborted;
  		const resolvedTarget = wakingAfterAbort ? "next-turn" : target;
-@@ -623,6 +631,10 @@
- 		this.send(input, "next-step", false);
+@@ -629,6 +637,10 @@
+ 		this.wakeDriver(this.phase.kind !== "idle" && this.phase.abort.signal.aborted);
  	}
  	cancel(cause, options = {}) {
 +		if (cause.kind === "disposed") {
@@ -58,7 +61,7 @@
  		try {
  			if (!options.keepInbox) this.inbox.clear();
  		} finally {
-@@ -631,5 +643,112 @@
+@@ -637,6 +649,113 @@
  				this.phase.abort.abort(cause);
  			}
  		}
@@ -171,7 +174,8 @@
 +		}, () => false);
  	}
  	runMaintenance(job) {
-@@ -647,12 +766,57 @@
+ 		if (this.dshGoDeleting) throw new Error("session is being deleted");
+@@ -655,12 +774,57 @@
  			try {
  				return await job(maintenance.abort.signal);
  			} finally {
@@ -229,7 +233,9 @@
  			}
  		})();
  	}
-@@ -668,6 +832,7 @@
+@@ -676,8 +840,9 @@
+ 		if (this.dshGoDeleting) throw new Error("session is being deleted");
+ 		this.loopCtx.get("sessionPersistence")?.dshGoDeletion?.assertAdmit(this.id);
  		if (this.lifetimeSignal.aborted) return;
 +		dshGoRecall.guardSession(this.loopCtx, { sessionId: this.id, agent: this, operation: "wake" });
  		if (this.phase.kind !== "idle") {
@@ -238,7 +244,7 @@
  			return;
  		}
  		const driver = Promise.withResolvers();
-@@ -704,10 +869,11 @@
+@@ -714,10 +879,11 @@
  		} catch (_error) {} finally {
  			/* v8 ignore next -- kick owns a running phase until this driver boundary */
  			if (this.phase.kind === "running") {
@@ -252,7 +258,7 @@
  				});
  				if (wakeRequested && this.inbox.hasPending) this.wakeDriver();
  			}
-@@ -719,14 +885,16 @@
+@@ -729,14 +895,16 @@
  		const signal = this.phase.abort.signal;
  		const claimed = this.inbox.claim(target, position.turn);
  		const claimedIds = claimed.map((message) => message.id);
@@ -271,7 +277,7 @@
  		signal.throwIfAborted();
  		const decision = await this.dispatch.waterfall("agent/pre-step", {
  			messages: claimed,
-@@ -747,6 +915,7 @@
+@@ -757,6 +925,7 @@
  		if (decision.kind === "reject") return decision;
  		return {
  			...decision,
@@ -279,7 +285,7 @@
  			assembly,
  			selection,
  			toolStep
-@@ -754,9 +923,11 @@
+@@ -764,9 +933,11 @@
  	}
  	/** Open one turn before claiming its first proposed step. */
  	async turn() {
@@ -291,7 +297,7 @@
  		signal.throwIfAborted();
  		const turn = phase.turn + 1;
  		try {
-@@ -850,6 +1021,7 @@
+@@ -860,6 +1031,7 @@
  					turn,
  					reason: turnEnds
  				});
@@ -299,7 +305,7 @@
  			} catch (error) {
  				this.throwError(error);
  			}
-@@ -868,7 +1040,8 @@
+@@ -878,7 +1050,8 @@
  		const { assembly } = decision;
  		let firstAttempt = true;
  		while (true) {
@@ -309,7 +315,7 @@
  			const sections = renderContextSections(this.loopCtx.systemPrompt.refreshContext(assembly, {
  				...assembleContextFor(this, signal),
  				modelSelection: decision.selection
-@@ -894,6 +1067,7 @@
+@@ -904,6 +1077,7 @@
  				turn,
  				step
  			}, startsRequestSeries, signal);
@@ -317,7 +323,7 @@
  			const live = new AssistantStreamAttempt(this.session.id, ++this.assistantAttemptCounter, () => ++this.assistantStreamRevision, turn, step, (frame) => {
  				this.dispatch.emit("agent/assistant-stream", { frame });
  			});
-@@ -1008,7 +1182,7 @@
+@@ -1034,7 +1208,7 @@
  		}
  	}
  	/** Resolve request config for the step's selection and bind its adapter before admitting model-visible input. */
@@ -326,7 +332,7 @@
  		const { session } = this;
  		const maxTokens = this.options.maxTokens;
  		const { provider: _provider, model: _model, reasoningEffort: _effort, ...controls } = this.requestHeaderLogged ? requestProposal(session.requestHeader()) : maxTokens === void 0 ? {} : { maxTokens };
-@@ -1027,7 +1201,7 @@
+@@ -1053,7 +1227,7 @@
  		let config;
  		let preparedCall;
  		try {
@@ -335,41 +341,27 @@
  			config = preparedCall.config;
  		} catch (error) {
  			if (!(error instanceof LlmError) || error.code !== "NO_ADAPTER") throw error;
-@@ -1386,4 +1560,5 @@
+@@ -1435,6 +1609,7 @@
+ 			ownerCtx.get("sessionPersistence")?.dshGoDeletion?.assertAdmit(id);
+ 			ownerCtx.get("sessionPersistence")?.dshGoDeletion?.assertParent(session.header);
  			assertAgentOptions(agentOptions);
 +			dshGoRecall.guardSession(loopCtx, { sessionId: id, operation: source === "resume" ? "resume" : "create", recallHistory: session.dshGoRecallHistory });
  			ownerCtx.fiber.assertActive();
- 			/* v8 ignore next -- unreachable backstop for factory ownership */
  			if (!this.ownership.isActive()) throw new Error("agent loop is not active");
-@@ -1492,6 +1667,7 @@
- 	* @returns the owned data.
- 	*/
- 	createStoredSession(id, meta, options = {}) {
-+		dshGoRecall.guardSession(this.runtime.ctx, { sessionId: id, operation: "create", recallHistory: dshGoRecall.hasHistory(options.seed) });
- 		return this.runtime.ctx.sessionData.create(id, meta, options);
- 	}
- 	/**
-@@ -1564,6 +1740,7 @@
- 				let session;
- 				try {
- 					session = this.runtime.ctx.sessions.prepare(data, { mode: options.mode });
-+					dshGoRecall.guardSession(this.runtime.ctx, { sessionId: session.id, operation: options.mode === "restore" ? "resume" : "create", recallHistory: session.dshGoRecallHistory });
- 					if (options.mode === "restore" && options.signal?.aborted !== true) await this.appendUnstoredSuffix(data);
- 				} catch (error) {
- 					await data.close().catch(() => {});
-@@ -1601,6 +1778,7 @@
- 	/** Resume through the SessionData service after the caller has found a mounted persistence backend. */
- 	resumeWith(ownerCtx, options) {
- 		const id = options.resumeSessionId;
-+		dshGoRecall.guardSession(this.runtime.ctx, { sessionId: id, operation: "resume" });
- 		const published = (async () => {
- 			const ownerAbort = new AbortController();
- 			const unfollowOwner = ownerCtx.effect(() => () => {
-@@ -1622,6 +1800,7 @@
- 						abandoned.close();
- 					});
- 					preparation = SessionPreparation.create(this.runtime.ctx.sessions.prepare(data, { mode: "restore" }));
-+					dshGoRecall.guardSession(this.runtime.ctx, { sessionId: id, operation: "resume", recallHistory: preparation.session.dshGoRecallHistory });
- 					await this.appendUnstoredSuffix(data);
- 				} finally {
- 					await unfollowOwner();
+ 			if (callerSignal?.aborted) throw creationAborted(id, callerSignal.reason);
+@@ -1513,6 +1688,7 @@
+ 	async acquireSessionData(ownerCtx, request) {
+ 		const { ctx } = this.runtime;
+ 		const { sessionId, signal } = request;
++		dshGoRecall.guardSession(ctx, { sessionId, operation: request.kind });
+ 		if (request.kind === "resume" && ctx.get("sessionPersistence") === void 0) throw new Error("cannot resume: session persistence is not configured (load a dsh-session-persistence backend)");
+ 		const ownerAbort = new AbortController();
+ 		const fused = AbortSignal.any([
+@@ -1554,6 +1730,7 @@
+ 			try {
+ 				if (signal?.aborted) throw creationAborted(data.header.id, signal.reason);
+ 				const preparation = __addDisposableResource(env_1, SessionPreparation.create(ctx.sessions.prepare(data, { mode: resume ? "restore" : "create" })), false);
++				dshGoRecall.guardSession(ctx, { sessionId: data.header.id, operation: resume ? "resume" : "create", recallHistory: preparation.session.dshGoRecallHistory });
+ 				if (resume) await data.flush();
+ 				const owned = data;
+ 				data = void 0;

@@ -1,9 +1,9 @@
 [
   {
-    "key": "connectors.actions",
-    "kind": "list",
+    "key": "app-cast.overlay",
+    "kind": "keyed",
     "scope": "root",
-    "replaceRisk": "none"
+    "replaceRisk": "shadows-shipped-ui"
   },
   {
     "key": "connectors.custom",
@@ -162,6 +162,12 @@
     "replaceRisk": "wraps-owner-content"
   },
   {
+    "key": "conversation.hero.headline",
+    "kind": "hoc",
+    "scope": "root",
+    "replaceRisk": "wraps-owner-content"
+  },
+  {
     "key": "conversation.hero.options",
     "kind": "list",
     "scope": "session",
@@ -178,6 +184,12 @@
     "kind": "single",
     "scope": "root",
     "replaceRisk": "shadows-shipped-ui"
+  },
+  {
+    "key": "conversation.hero.workspace.mark",
+    "kind": "list",
+    "scope": "session",
+    "replaceRisk": "none"
   },
   {
     "key": "conversation.input.activity",
@@ -228,6 +240,12 @@
     "replaceRisk": "shadows-shipped-ui"
   },
   {
+    "key": "conversation.input.model.teamIcon",
+    "kind": "single",
+    "scope": "session",
+    "replaceRisk": "shadows-shipped-ui"
+  },
+  {
     "key": "conversation.input.overlay",
     "kind": "list",
     "scope": "session",
@@ -250,6 +268,12 @@
     "kind": "single",
     "scope": "session",
     "replaceRisk": "shadows-shipped-ui"
+  },
+  {
+    "key": "conversation.input.reference.icon",
+    "kind": "keyed",
+    "scope": "session",
+    "replaceRisk": "none"
   },
   {
     "key": "conversation.input.right",
@@ -456,6 +480,12 @@
     "replaceRisk": "shadows-shipped-ui"
   },
   {
+    "key": "plugins.bundle.settings",
+    "kind": "list",
+    "scope": "root",
+    "replaceRisk": "none"
+  },
+  {
     "key": "plugins.detail.actions",
     "kind": "list",
     "scope": "root",
@@ -486,10 +516,22 @@
     "replaceRisk": "shadows-shipped-ui"
   },
   {
+    "key": "plugins.item.preview",
+    "kind": "keyed",
+    "scope": "root",
+    "replaceRisk": "shadows-shipped-ui"
+  },
+  {
     "key": "plugins.row.config",
     "kind": "keyed",
     "scope": "root",
     "replaceRisk": "shadows-shipped-ui"
+  },
+  {
+    "key": "plugins.section.detail",
+    "kind": "keyed",
+    "scope": "root",
+    "replaceRisk": "none"
   },
   {
     "key": "plugins.tab",
@@ -768,6 +810,12 @@
     "replaceRisk": "none"
   },
   {
+    "key": "sidebar.right.tab.document.office.pdf.action",
+    "kind": "keyed",
+    "scope": "session",
+    "replaceRisk": "none"
+  },
+  {
     "key": "sidebar.right.tab.document.office.spreadsheet",
     "kind": "keyed",
     "scope": "session",
@@ -858,6 +906,12 @@
     "replaceRisk": "shadows-shipped-ui"
   },
   {
+    "key": "sidebar.workspaces.header.action",
+    "kind": "list",
+    "scope": "root",
+    "replaceRisk": "none"
+  },
+  {
     "key": "sidebar.workspaces.session.menu.item",
     "kind": "list",
     "scope": "root",
@@ -892,6 +946,12 @@
     "kind": "keyed",
     "scope": "session",
     "replaceRisk": "none"
+  },
+  {
+    "key": "workspace.dialogs.directoryFlow",
+    "kind": "single",
+    "scope": "root",
+    "replaceRisk": "shadows-shipped-ui"
   },
   {
     "key": "workspace.picker.directoryFlow",

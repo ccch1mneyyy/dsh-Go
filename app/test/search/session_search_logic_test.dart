@@ -641,6 +641,7 @@ void main() {
 
   test('which errors mean "no content search here"', () {
     expect(isContentSearchUnsupported(searchDisabled), isTrue);
+    expect(isContentSearchUnsupported(const DshRemoteException('session/search-disabled', 'index off')), isTrue);
     expect(
       isContentSearchUnsupported(
         const DshRemoteException(

@@ -191,16 +191,17 @@ export async function createFixture({ prefix, home: existingHome, keepHome = fal
     ctx.systemPrompt.context({ name: 'fixture:real-runtime-context', order: 115, required: true,
       interpolate: false, text: 'SYNTHETIC_RUNTIME_CONTEXT' });
 
-    const createAgent = (id, { preset = FULL_PRESET, seed, meta, inheritedEventCount, setup, options = route } = {}) =>
-      ctx.agents.create({ sessionId: id, agentOptions: options,
-        meta: { cwd: home, agentPreset: preset, ...meta },
-        ...(seed === undefined ? {} : { seed }),
-        ...(inheritedEventCount === undefined ? {} : { inheritedEventCount }),
-        setup: async (agentCtx, agent) => {
-          await ctx.agentPresets.mount(agentCtx, preset);
-          return setup?.(agentCtx, agent);
-        },
-      });
+    const createAgent = async (id, { preset = FULL_PRESET, seed, meta, inheritedEventCount, setup, options = route } = {}) => {
+      const settings = { agentOptions: options, setup: async (agentCtx, agent) => {
+        await ctx.agentPresets.mount(agentCtx, preset);
+        return setup?.(agentCtx, agent);
+      } };
+      const header = { cwd: home, agentPreset: preset, ...meta };
+      if (seed === undefined) return ctx.agents.create({ sessionId: id, meta: header, ...settings });
+      if (!engine.modern) return ctx.agents.create({ sessionId: id, meta: header, seed, inheritedEventCount, ...settings });
+      const data = await ctx.sessionData.create(id, header, { seed, inheritedEventCount });
+      return ctx.agents.createFromData(data, settings);
+    };
     const detachedSession = (id, seed, meta = {}) => {
       if (!engine.modern) return engine.session.Session.create(id, seed, meta);
       const header = engine.session.buildSessionHeader(id, meta);

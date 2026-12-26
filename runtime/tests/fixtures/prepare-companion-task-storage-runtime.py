@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Expose verified whole 0.3 storage modules and unchanged bridge files to tests.
+"""Expose verified whole 0.4 storage modules and unchanged bridge files to tests.
 
 No source extraction, engine emulation, dependency installation, or downloads.
 The small fixture forwards package exports to a separately prepared prefix.
@@ -30,7 +30,7 @@ def prepare(prefix, out, *, companion=False, bridge_prefix=None):
     prefix, out = prefix.resolve(), out.resolve()
     here = Path(__file__).resolve().parent
     runtime = here.parents[1]
-    engine = json.loads((here / 'companion-task-source-pins.json').read_text())['engine030']
+    engine = json.loads((here / 'companion-task-source-pins.json').read_text())['engine040']
     storage = ['dsh-storage', 'dsh-storage-domain', 'dsh-storage-json', 'dsh-atomic-write']
     sources = engine['sources'] if companion else {
         path: expected for path, expected in engine['sources'].items()
@@ -84,8 +84,8 @@ def prepare(prefix, out, *, companion=False, bridge_prefix=None):
     bridge_hashes = {p.relative_to(out / 'companion').as_posix(): sha(p)
                      for p in sorted((out / 'companion').rglob('*')) if p.is_file()}
     evidence = {
-        'scope': 'whole real 0.3 storage modules; unchanged bridge; no source extraction' if not companion
-                 else 'whole real 0.3 modules; unchanged complete companion bridge; no Agent/Approval/model source extraction',
+        'scope': 'whole real 0.4 storage modules; unchanged bridge; no source extraction' if not companion
+                 else 'whole real 0.4 modules; unchanged complete companion bridge; no Agent/Approval/model source extraction',
         'prefix': str(prefix), 'sources': sources, 'dependencies': dependencies, 'bridge': bridge_hashes,
     }
     if companion:

@@ -31,7 +31,7 @@ class _Peer {
       muxOptions: const MuxOptions(readyTimeout: Duration(seconds: 2), retryCaps: [Duration(milliseconds: 20)]),
     );
     final peer = _Peer(label, host, client, hold);
-    host.handlers['session/page'] = (_) => peer.failPage
+    host.handlers['session/events'] = (_) => peer.failPage
         ? _failure('old-$label-page')
         : {
             'ok': true,
@@ -228,7 +228,7 @@ void main() {
     test(
       'a held prior-history page cannot continue a fork after $destination',
       () => scenario((p) async {
-        p.a.hold.arm('session/page');
+        p.a.hold.arm('session/events');
         final result = p.chat.forkBeforePrompt(p.prompt);
         await p.a.hold.received!.future;
         await p.select(destination == 'offline' ? null : p.b);
@@ -259,22 +259,22 @@ void main() {
     }, truncated: false),
   );
 
-  for (final endpoint in ['session/page', 'session/fork']) {
+  for (final endpoint in ['session/events', 'session/fork']) {
     test(
       'a current $endpoint failure remains visible',
       () => scenario((p) async {
-        p.a.failPage = endpoint == 'session/page';
+        p.a.failPage = endpoint == 'session/events';
         p.a.failFork = endpoint == 'session/fork';
         expect(await p.chat.forkBeforePrompt(p.prompt), isNull);
         expect(p.state.error, isNotNull);
         expect(p.b.forks, isEmpty);
-      }, truncated: endpoint == 'session/page'),
+      }, truncated: endpoint == 'session/events'),
     );
 
     test(
       'a failed old $endpoint cannot put its error into the new connection state',
       () => scenario((p) async {
-        p.a.failPage = endpoint == 'session/page';
+        p.a.failPage = endpoint == 'session/events';
         p.a.failFork = endpoint == 'session/fork';
         p.a.hold.arm(endpoint);
         final result = p.chat.forkBeforePrompt(p.prompt);
@@ -284,14 +284,14 @@ void main() {
         expect(await result, isNull);
         expect(p.state.error, isNull);
         expect(p.b.forks, isEmpty);
-      }, truncated: endpoint == 'session/page'),
+      }, truncated: endpoint == 'session/events'),
     );
   }
 
   test(
     'a new mux generation retires the held history even after a fresh snapshot',
     () => scenario((p) async {
-      p.a.hold.arm('session/page');
+      p.a.hold.arm('session/events');
       final result = p.chat.forkBeforePrompt(p.prompt);
       await p.a.hold.received!.future;
       final generation = p.a.client.mux.generation;

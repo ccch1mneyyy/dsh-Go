@@ -2471,6 +2471,35 @@ test('migrateLegacyProfilePatch strips DSH 0.2.x z.never config keys losslessly'
   ]);
 });
 
+test('migrateLegacyProfilePatch removes obsolete PTC settings without touching other plugins', () => {
+  const before = [
+    '- id: ptc-runtime',
+    '  config:',
+    '    executionMode: vm-script',
+    '    scriptPersistence: true',
+    '    replScoped: false',
+    '    timeoutMs: 5000',
+    '- id: another-plugin',
+    '  config: { executionMode: legacy }',
+    '',
+  ].join('\n');
+  const result = core.migrateLegacyProfilePatch(before);
+  assert.deepEqual(result.removed, [
+    'ptc-runtime.executionMode',
+    'ptc-runtime.scriptPersistence',
+    'ptc-runtime.replScoped',
+  ]);
+  assert.equal(result.text, [
+    '- id: ptc-runtime',
+    '  config:',
+    '    timeoutMs: 5000',
+    '- id: another-plugin',
+    '  config: { executionMode: legacy }',
+    '',
+  ].join('\n'));
+  assert.equal(core.migrateLegacyProfilePatch(result.text).changed, false);
+});
+
 test('normal engine start migrates legacy agent-loop.agents before capturing LKG', async () => {
   const c = await controllerCase('migrate-legacy-patch-on-start');
   c.context.bundleCodeDir = path.join(c.dir, 'hap');

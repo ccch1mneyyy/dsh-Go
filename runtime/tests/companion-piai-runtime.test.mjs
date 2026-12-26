@@ -1,4 +1,4 @@
-// Actual 0.3 Cordis/Loader/LlmRuntime/PiAiAdapter + pi-ai 1.9.1 + loopback HTTP.
+// Actual 0.4 Cordis/Loader/LlmRuntime/PiAiAdapter + pi-ai 1.12.0 + loopback HTTP.
 // Configured models, credentials, provider responses and explicit gates are fixtures.
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
@@ -16,7 +16,7 @@ import { piAiCoreSourcePins } from './fixtures/companion-piai-core-pins.mjs';
 
 const prefix = process.env.DSH_COMPANION_PIAI_PREFIX;
 const integration = (name, run) => test(name, {
-  skip: !prefix && 'Set DSH_COMPANION_PIAI_PREFIX to the verified core/companion 0.3 prefix',
+  skip: !prefix && 'Set DSH_COMPANION_PIAI_PREFIX to the verified core/companion 0.4 prefix',
   concurrency: false, timeout: 15000,
 }, run);
 const completed = Symbol.for('dsh-go.emptyResponseCompleted');
@@ -62,13 +62,13 @@ async function fixture(t, api = 'anthropic-messages', options = {}) {
     ['companion/dsh-llm.diff', 'node_modules/@deepseek-ai/dsh-llm/lib/index.js'],
     ['companion/dsh-llm-pi-ai.diff', 'node_modules/@deepseek-ai/dsh-llm-pi-ai/lib/index.js'],
   ]) assert.equal(createHash('sha256').update(await readFile(join(prefix, relative))).digest('hex'),
-    pins.patches[patch]['0.3.0-rc.2'][relative].after, relative);
+    pins.patches[patch]['0.4.0-rc.1'][relative].after, relative);
   for (const [relative, expected] of Object.entries(piAiCoreSourcePins)) {
     assert.equal(createHash('sha256').update(await readFile(join(prefix, 'node_modules/@earendil-works/pi-ai', relative))).digest('hex'),
       expected, 'fixed core SDK ' + relative);
   }
-  assert.equal(JSON.parse(await readFile(join(prefix, 'node_modules/@deepseek-ai/dsh-llm-pi-ai/package.json'), 'utf8')).version, '0.3.0-rc.2');
-  assert.equal(JSON.parse(await readFile(join(prefix, 'node_modules/@earendil-works/pi-ai/package.json'), 'utf8')).version, '1.9.1');
+  assert.equal(JSON.parse(await readFile(join(prefix, 'node_modules/@deepseek-ai/dsh-llm-pi-ai/package.json'), 'utf8')).version, '0.4.0-rc.1');
+  assert.equal(JSON.parse(await readFile(join(prefix, 'node_modules/@earendil-works/pi-ai/package.json'), 'utf8')).version, '1.12.0');
   const { Context } = await load('cordis'), ctx = new Context();
   const directory = await mkdtemp(join(tmpdir(), 'dsh-piai-runtime-'));
   const requests = [], fetches = [], receipts = [], credentialReads = [];
@@ -133,7 +133,7 @@ async function fixture(t, api = 'anthropic-messages', options = {}) {
 }
 
 for (const api of ['openai-completions', 'openai-responses', 'anthropic-messages']) {
-  integration('0.3 ' + api + ' sends a copied transient JPEG through exactly one SDK fetch', async t => {
+  integration('0.4 ' + api + ' sends a copied transient JPEG through exactly one SDK fetch', async t => {
     const f = await fixture(t, api), call = await f.prepare(), image = { ...jpeg };
     assert.deepEqual(await f.ctx.llm.companionScreenCapability(provider, model, f.abort.signal), {
       physicalDispatch: 'fetch-invoked', rawUsage: 'unavailable', maxPhysicalRequests: 1,
@@ -163,7 +163,7 @@ for (const api of ['openai-completions', 'openai-responses', 'anthropic-messages
     const content = users[0].content;
     assert.equal(content.length, 2);
     assert.equal(content[0].type, api === 'openai-responses' ? 'input_text' : 'text');
-    assert.equal(content[0].text, 'SCREEN_ONLY_INPUT', '0.3 text blocks must not be rewrapped as a nested text array');
+    assert.equal(content[0].text, 'SCREEN_ONLY_INPUT', '0.4 text blocks must not be rewrapped as a nested text array');
     if (api === 'anthropic-messages') {
       assert.equal(content[1].type, 'image');
       assert.deepEqual(content[1].source, { type: 'base64', media_type: jpeg.mediaType, data: jpeg.data });
@@ -181,7 +181,7 @@ for (const api of ['openai-completions', 'openai-responses', 'anthropic-messages
   });
 }
 
-integration('0.3 ordinary PiAI text keeps its public unknown-dispatch capability and no screen receipts', async t => {
+integration('0.4 ordinary PiAI text keeps its public unknown-dispatch capability and no screen receipts', async t => {
   const f = await fixture(t), call = await f.prepare();
   const chunks = await Array.fromAsync(call.stream({ system: 'Fixed text instructions', input: 'TEXT_ONLY_INPUT' }));
   assert.equal(chunks.at(-1).reason.kind, 'stop');
@@ -198,7 +198,7 @@ for (const [name, profile, image] of [
   ['encoded dimensions', {}, { ...jpeg, width: 2 }],
   ['noncanonical base64', {}, { ...jpeg, data: jpeg.data + '=' }],
 ]) {
-  integration('0.3 transient image rejects ' + name + ' before a physical request', async t => {
+  integration('0.4 transient image rejects ' + name + ' before a physical request', async t => {
     const f = await fixture(t, 'anthropic-messages', { profile }), call = await f.prepare();
     await assert.rejects(Array.fromAsync(call.stream({ system: 'Fixed', input: 'Screen', screenImage: image })), { code: 'UNSUPPORTED_CONTENT' });
     assert.equal(f.fetches.length, 0); assert.equal(f.receipts.length, 0);
@@ -206,7 +206,7 @@ for (const [name, profile, image] of [
 }
 
 for (const change of ['owner', 'profile', 'registration', 'unload', 'caller']) {
-  integration('0.3 screen rechecks ' + change + ' after the real credential await', async t => {
+  integration('0.4 screen rechecks ' + change + ' after the real credential await', async t => {
     const entered = Promise.withResolvers(), release = Promise.withResolvers(); t.after(release.resolve);
     let current = true;
     const f = await fixture(t, 'anthropic-messages', { authEntered: entered, authGate: release.promise,
@@ -227,7 +227,7 @@ for (const change of ['owner', 'profile', 'registration', 'unload', 'caller']) {
   });
 }
 
-integration('0.3 screen applies the input check at the real serialized SDK request boundary', async t => {
+integration('0.4 screen applies the input check at the real serialized SDK request boundary', async t => {
   const checks = [];
   const f = await fixture(t, 'anthropic-messages', { checkRequest(raw, boundary) {
     checks.push({ raw: JSON.parse(raw), boundary }); return false;
@@ -239,7 +239,7 @@ integration('0.3 screen applies the input check at the real serialized SDK reque
   assert.equal(f.fetches.length, 0); assert.equal(f.receipts.length, 0);
 });
 
-integration('0.3 request-header contribution is still before the guarded physical fetch', async t => {
+integration('0.4 request-header contribution is still before the guarded physical fetch', async t => {
   let current = true;
   const seen = [];
   const f = await fixture(t, 'anthropic-messages', { guard() {
@@ -254,7 +254,7 @@ integration('0.3 request-header contribution is still before the guarded physica
   assert.equal(f.fetches.length, 0); assert.equal(f.receipts.length, 0);
 });
 
-integration('0.3 screen rechecks owner after inspecting the serialized request body', async t => {
+integration('0.4 screen rechecks owner after inspecting the serialized request body', async t => {
   let current = true;
   const f = await fixture(t, 'anthropic-messages', {
     guard() { if (!current) throw Object.assign(new Error('owner changed during body inspection'), { code: 'FIXTURE_OWNER_CHANGED' }); },
@@ -265,7 +265,7 @@ integration('0.3 screen rechecks owner after inspecting the serialized request b
   assert.equal(f.fetches.length, 0); assert.equal(f.receipts.length, 0);
 });
 
-integration('0.3 screen retains real HTTP headers receipt while refusing an owner retired before body completion', async t => {
+integration('0.4 screen retains real HTTP headers receipt while refusing an owner retired before body completion', async t => {
   const headers = Promise.withResolvers(), release = Promise.withResolvers(); t.after(release.resolve);
   let current = true;
   const f = await fixture(t, 'anthropic-messages', {
@@ -284,7 +284,7 @@ integration('0.3 screen retains real HTTP headers receipt while refusing an owne
   assert.equal(f.receipts[1].status, 200);
 });
 
-integration('0.3 screen still checks owner acceptance after the last terminal chunk', async t => {
+integration('0.4 screen still checks owner acceptance after the last terminal chunk', async t => {
   let current = true;
   const f = await fixture(t, 'anthropic-messages', { guard() {
     if (!current) throw Object.assign(new Error('owner retired after the terminal chunk'), { code: 'FIXTURE_OWNER_CHANGED' });
@@ -299,7 +299,7 @@ integration('0.3 screen still checks owner acceptance after the last terminal ch
   assert.equal(f.fetches.length, 1); assert.equal(f.requests.length, 1);
 });
 
-integration('0.3 Anthropic receipt distinguishes the three wire streams the public SDK observer merged', async t => {
+integration('0.4 Anthropic receipt distinguishes the three wire streams the public SDK observer merged', async t => {
   const f = await fixture(t), opening = frame(start) + frame(delta);
   for (const [name, source, proved, code = 'EMPTY_RESPONSE'] of [
     ['clean', opening + frame(stop), true],
@@ -317,7 +317,7 @@ integration('0.3 Anthropic receipt distinguishes the three wire streams the publ
   }
 });
 
-integration('0.3 no-image auxiliary Agent retains only the verified empty completion receipt', async t => {
+integration('0.4 no-image auxiliary Agent retains only the verified empty completion receipt', async t => {
   const f = await fixture(t), opening = frame(start) + frame(delta);
   for (const [source, proved] of [
     [opening + frame(stop), true],
@@ -337,7 +337,7 @@ integration('0.3 no-image auxiliary Agent retains only the verified empty comple
 });
 
 for (const api of ['openai-completions', 'openai-responses', 'anthropic-messages']) {
-  integration('0.3 ' + api + ' rejects a redirect before a second physical screen request', async t => {
+  integration('0.4 ' + api + ' rejects a redirect before a second physical screen request', async t => {
     const f = await fixture(t, api, { respond(request, res) {
       if (request.path !== '/redirect-success') {
         res.writeHead(307, { location: '/redirect-success' }); res.end(); return;
@@ -351,7 +351,7 @@ for (const api of ['openai-completions', 'openai-responses', 'anthropic-messages
   });
 }
 
-integration('0.3 a synchronous fetch throw is still one physical invocation', async t => {
+integration('0.4 a synchronous fetch throw is still one physical invocation', async t => {
   const f = await fixture(t, 'anthropic-messages', { syncFetchError: true }), call = await f.prepare();
   const chunks = await Array.fromAsync(call.stream({ system: 'Fixed', input: 'Screen', screenImage: jpeg }));
   assert.equal(chunks.at(-1).reason.kind, 'error');
@@ -360,7 +360,7 @@ integration('0.3 a synchronous fetch throw is still one physical invocation', as
   assert.equal(f.receipts[0].boundary, 'fetch-invoked');
 });
 
-integration('0.3 Anthropic text arrives while the server still holds the stream open', async t => {
+integration('0.4 Anthropic text arrives while the server still holds the stream open', async t => {
   const release = Promise.withResolvers(); t.after(release.resolve);
   let ended = false;
   const f = await fixture(t, 'anthropic-messages', { async respond(_request, res) {
@@ -383,7 +383,7 @@ integration('0.3 Anthropic text arrives while the server still holds the stream 
   assert.equal(f.requests.length, 1);
 });
 
-integration('0.3 returning early from an Anthropic consumer closes the real HTTP body', async t => {
+integration('0.4 returning early from an Anthropic consumer closes the real HTTP body', async t => {
   const release = Promise.withResolvers(), closed = Promise.withResolvers(); t.after(release.resolve);
   const f = await fixture(t, 'anthropic-messages', { async respond(_request, res) {
     res.on('close', closed.resolve);
@@ -401,7 +401,7 @@ integration('0.3 returning early from an Anthropic consumer closes the real HTTP
   assert.equal(f.requests.length, 1); assert.equal(f.fetches.length, 1);
 });
 
-integration('0.3 aborting a screen request after HTTP headers closes the body and rejects acceptance', async t => {
+integration('0.4 aborting a screen request after HTTP headers closes the body and rejects acceptance', async t => {
   const release = Promise.withResolvers(), headers = Promise.withResolvers(), closed = Promise.withResolvers(); t.after(release.resolve);
   const f = await fixture(t, 'anthropic-messages', {
     async respond(_request, res) {
@@ -418,7 +418,7 @@ integration('0.3 aborting a screen request after HTTP headers closes the body an
   assert.deepEqual(f.receipts.map(event => event.type), ['dispatch', 'http']);
 });
 
-integration('0.3 Anthropic evidence preserves CRLF, UTF-8 writes, repaired JSON and EOF tail frames', async t => {
+integration('0.4 Anthropic evidence preserves CRLF, UTF-8 writes, repaired JSON and EOF tail frames', async t => {
   const opening = frame({ ...start, message: { ...start.message, id: 'fixture-帧' } }) + frame(delta);
   let responseWire;
   const f = await fixture(t, 'anthropic-messages', { async respond(_request, res) {
@@ -443,7 +443,7 @@ integration('0.3 Anthropic evidence preserves CRLF, UTF-8 writes, repaired JSON 
   assert.equal(f.requests.length, 3);
 });
 
-integration('0.3 the public PiAiAdapter honors model catalog resize bounds with the real SDK', async t => {
+integration('0.4 the public PiAiAdapter honors model catalog resize bounds with the real SDK', async t => {
   const f = await fixture(t), sdk = join(prefix, 'node_modules/@earendil-works/pi-ai');
   const { PiAiAdapter } = await f.load('dsh-llm-pi-ai');
   const { resolveRetryPolicy } = await f.load('dsh-llm');
@@ -489,7 +489,7 @@ integration('0.3 the public PiAiAdapter honors model catalog resize bounds with 
 });
 
 for (const api of ['openai-completions', 'openai-responses', 'google-generative-ai']) {
-  integration('0.3 ' + api + ' marks only an explicitly empty raw completion', async t => {
+  integration('0.4 ' + api + ' marks only an explicitly empty raw completion', async t => {
     const f = await fixture(t, api);
     let clean, unknown;
     if (api === 'openai-completions') {
@@ -517,7 +517,7 @@ for (const api of ['openai-completions', 'openai-responses', 'google-generative-
 
 for (const api of ['openai-completions', 'openai-responses', 'anthropic-messages']) {
   for (const status of [401, 429]) {
-    integration('0.3 ' + api + ' keeps HTTP ' + status + ' facts through the real response callback', async t => {
+    integration('0.4 ' + api + ' keeps HTTP ' + status + ' facts through the real response callback', async t => {
       const f = await fixture(t, api, { respond(_request, res) {
         res.writeHead(status, { 'content-type': 'application/json', 'request-id': 'fixture-http-id',
           'retry-after-ms': '1250', 'retry-after': '9' });
@@ -538,7 +538,7 @@ for (const api of ['openai-completions', 'openai-responses', 'anthropic-messages
   }
 }
 
-integration('0.3 HTTP 200 truncation keeps only the request identifier from response facts', async t => {
+integration('0.4 HTTP 200 truncation keeps only the request identifier from response facts', async t => {
   const f = await fixture(t, 'anthropic-messages', { respond(_request, res) {
     res.writeHead(200, { 'content-type': 'text/event-stream', 'request-id': 'fixture-cut-id', 'retry-after-ms': '1250' });
     res.end(frame(start) + frame(delta));
@@ -552,7 +552,7 @@ integration('0.3 HTTP 200 truncation keeps only the request identifier from resp
   assert.equal(f.requests.length, 1);
 });
 
-integration('0.3 ordinary Anthropic replay retains signed thinking only with the original prefix', async t => {
+integration('0.4 ordinary Anthropic replay retains signed thinking only with the original prefix', async t => {
   const f = await fixture(t, 'anthropic-messages', { profile: { cacheRetention: 'none', compat: { forceAdaptiveThinking: true } } });
   const { BlockAssembler, createUserMessage } = await f.load('dsh-llm');
   const human = text => createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] });
@@ -591,7 +591,7 @@ integration('0.3 ordinary Anthropic replay retains signed thinking only with the
 });
 
 for (const screenClean of [true, false]) {
-  integration('0.3 concurrent Anthropic calls isolate ' + (screenClean ? 'clean screen' : 'opaque screen') + ' evidence and dispatch', async t => {
+  integration('0.4 concurrent Anthropic calls isolate ' + (screenClean ? 'clean screen' : 'opaque screen') + ' evidence and dispatch', async t => {
     const both = Promise.withResolvers(), parked = new Map();
     const f = await fixture(t, 'anthropic-messages', { respond(request, res) {
       const tag = request.body.messages[0].content[0].text;
@@ -624,7 +624,7 @@ for (const screenClean of [true, false]) {
   });
 }
 
-integration('0.3 ordinary Anthropic calls retain one federation token exchange across two messages', async () => {
+integration('0.4 ordinary Anthropic calls retain one federation token exchange across two messages', async () => {
   const { stdout } = await promisify(execFile)(process.execPath, [
     '--max-old-space-size=128',
     fileURLToPath(new URL('./fixtures/companion-piai-federation.mjs', import.meta.url)),
@@ -639,7 +639,7 @@ integration('0.3 ordinary Anthropic calls retain one federation token exchange a
   assert.equal(result.nonLoopbackAttempts, 0);
   const pins = JSON.parse(await readFile(new URL('../patches/pins.json', import.meta.url), 'utf8'));
   const adapter = 'node_modules/@deepseek-ai/dsh-llm-pi-ai/lib/index.js';
-  assert.equal(result.sourceHashes[adapter], pins.patches['companion/dsh-llm-pi-ai.diff']['0.3.0-rc.2'][adapter].after);
+  assert.equal(result.sourceHashes[adapter], pins.patches['companion/dsh-llm-pi-ai.diff']['0.4.0-rc.1'][adapter].after);
   assert.equal(result.sourceHashes['node_modules/@earendil-works/pi-ai/dist/api/anthropic-messages.js'],
     piAiCoreSourcePins['dist/api/anthropic-messages.js']);
 });

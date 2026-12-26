@@ -1,4 +1,4 @@
-// Whole pinned 0.3 Cordis/Storage/Domain/JSON/atomic-write modules and unchanged
+// Whole pinned 0.4 Cordis/Storage/Domain/JSON/atomic-write modules and unchanged
 // bridge task store. Real local files and child processes; no model/network.
 // The physical runner below is an explicit controlled asynchronous boundary.
 import assert from 'node:assert/strict';
@@ -23,7 +23,7 @@ let loaded;
 async function modules() {
   if (loaded) return loaded;
   const evidence = JSON.parse(await readFile(join(harness, 'source-evidence.json'), 'utf8'));
-  assert.equal(evidence.scope, 'whole real 0.3 storage modules; unchanged bridge; no source extraction');
+  assert.equal(evidence.scope, 'whole real 0.4 storage modules; unchanged bridge; no source extraction');
   for (const [path, expected] of Object.entries(evidence.sources)) {
     assert.equal(hash(await readFile(join(evidence.prefix, 'node_modules', path))), expected, path);
   }
@@ -67,7 +67,7 @@ async function fixture(t) {
   return { ...f, root };
 }
 
-integration('actual 0.3 Cordis storage mounts use the real local medium and preserve task identity on reopen', async t => {
+integration('actual 0.4 Cordis storage mounts use the real local medium and preserve task identity on reopen', async t => {
   const f = await fixture(t), id = f.store.hostStoreId;
   assert.equal(f.backend.dshGoCompanionStatfs, undefined, 'this runtime suite does not fake the filesystem');
   assert.equal(JSON.parse(await readFile(join(f.root, 'companion_tasks.json'), 'utf8')).global.hostStoreId, id);

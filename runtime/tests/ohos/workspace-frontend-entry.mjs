@@ -92,7 +92,7 @@ if (isMainThread) {
       const notices = [];
       return { id: session.id, session, ctx: state.ctx, notices, inject(message) { notices.push(message); } };
     };
-    const makeContext = async (label, medium = { global: null, tables: { workspaces: {} } }, sessions = new Map()) => {
+    const makeContext = async (label, medium = { global: null, tables: { workspaces: {}, environments: {} } }, sessions = new Map()) => {
       const ctx = new Context();
       const state = { ctx, label, medium, sessions, writes: [], closed: false }; contexts.add(state);
       ctx.provide('sessions', { list: () => [...sessions.values()], get: id => sessions.get(id) });
@@ -122,6 +122,12 @@ if (isMainThread) {
       await ctx.plugin(WorkingDirectoryService, { defaultDirectory: config.physical }).await();
       await ctx.plugin(OhSubprocessRuntime, { workspaceRoots: [config.physical], temporaryRoot: config.temporary }).await();
       return state;
+    };
+    const checkEnvironment = async (state, workspace, expected, missing = false) => {
+      const { environments } = state.ctx.workspaceRegistry;
+      const env = environments.require(workspace.defaultEnvironmentId);
+      assert.equal(environments.mainDirectory(env.id), expected);
+      assert.deepEqual(await environments.unavailable(env.resources), missing ? [{ kind: 'dir', path: expected }] : []);
     };
     const streamCapture = stream => {
       const chunks = [];
@@ -157,11 +163,13 @@ if (isMainThread) {
       let resolutions = 0;
       const workspace = await physicalContext.ctx.workspaceRegistry.initializeDefault(async () => { resolutions++; return config.physical; });
       const same = await physicalContext.ctx.workspaceRegistry.create(config.physical, 'must not replace default title');
-      assert.equal(same.id, workspace.id); assert.equal(workspace.path, await fs.realpath(config.physical));
-      assert.equal(await workspace.status(), 'ok'); assert.equal(physicalContext.medium.global.defaultWorkspaceId, workspace.id);
+      assert.equal(same.id, workspace.id);
+      const path = await fs.realpath(config.physical);
+      await checkEnvironment(physicalContext, workspace, path);
+      assert.equal(physicalContext.medium.global.defaultWorkspaceId, workspace.id);
       assert.equal((await physicalContext.ctx.workspaceRegistry.initializeDefault(async () => { resolutions++; throw Error('default resolver unexpectedly repeated'); })).id, workspace.id);
       assert.equal(resolutions, 1); physicalContext.workspace = workspace;
-      return { id: workspace.id, path: workspace.path, status: 'ok', records: Object.keys(physicalContext.medium.tables.workspaces).length };
+      return { id: workspace.id, path, status: 'ok', records: Object.keys(physicalContext.medium.tables.workspaces).length };
     });
     await check('physical-working-directory-relative-recovery-and-public-shell', async () => {
       const session = createSession(physicalContext, config.physical), agent = makeAgent(physicalContext, session);
@@ -182,17 +190,18 @@ if (isMainThread) {
       // realpath implementation it rejects before default can attempt mkdir.
       const probe = await makeContext('logical-create-probe');
       const directlyCreated = await probe.ctx.workspaceRegistry.create(logicalRoot, '933 logical create probe');
-      assert.equal(directlyCreated.path, logicalRoot); assert.equal(await directlyCreated.status(), 'ok');
+      await checkEnvironment(probe, directlyCreated, logicalRoot);
       await closeContext(probe);
       let resolutions = 0;
       logicalWorkspace = await logicalContext.ctx.workspaceRegistry.initializeDefault(async () => { resolutions++; return logicalRoot; });
       const same = await logicalContext.ctx.workspaceRegistry.create(logicalRoot, 'must not replace default title');
-      assert.equal(same.id, logicalWorkspace.id); assert.equal(same.path, logicalRoot);
-      assert.equal(await same.status(), 'ok'); assert.equal(logicalContext.medium.global.defaultWorkspaceId, same.id);
+      assert.equal(same.id, logicalWorkspace.id);
+      await checkEnvironment(logicalContext, same, logicalRoot);
+      assert.equal(logicalContext.medium.global.defaultWorkspaceId, same.id);
       assert.equal((await logicalContext.ctx.workspaceRegistry.initializeDefault(async () => { resolutions++; return config.physical; })).id, same.id);
       assert.equal(resolutions, 1); await noHostDirectory(logicalRoot);
       assert.equal(nativeStatus().leases, 0);
-      return { id: same.id, path: same.path, status: 'ok', nativeLeases: 0, hostDirectoryAbsent: true };
+      return { id: same.id, path: logicalRoot, status: 'ok', nativeLeases: 0, hostDirectoryAbsent: true };
     });
     await check('logical-history-ensure-and-public-shell-marker', async () => {
       logicalSession = createSession(logicalContext, logicalRoot);
@@ -218,7 +227,7 @@ if (isMainThread) {
       assert.equal(logicalContext.ctx.workingDirectory.get(logicalSession), logicalRoot);
       assert.equal(logicalSession.header.cwd, logicalRoot); assert.notEqual(logicalRoot, config.physical);
       assert.equal(agent.notices.length, noticeCount + 1); assert.match(noticeText(agent), /unavailable/);
-      assert.deepEqual(logicalSession.events.at(-1), { type: 'working-directory/change', data: { cwd: logicalRoot } });
+      assert.deepEqual(logicalSession.events.at(-1), { type: 'workspace-root/change', data: { cwd: logicalRoot } });
       const shell = await shellAfterEnsure(logicalContext, agent, 'cat marker', '933-LOGICAL-ROOT\n');
       assert.deepEqual(logicalWorkspace.sessionIds, [logicalSession.id]); return { shell, recoveredNotice: true };
     }, ['logical-relative-subdirectory-preserves-original-root']);
@@ -227,10 +236,11 @@ if (isMainThread) {
       beforeRevocation = { medium: structuredClone(logicalContext.medium), cwd: logicalContext.ctx.workingDirectory.get(logicalSession),
         events: structuredClone(logicalSession.events), notices: agent.notices.length };
       f.background(); assert.equal(nativeStatus().active, false); assert.equal(nativeStatus().leases, 0);
-      assert.equal(await logicalWorkspace.status(), 'missing-dir');
+      await checkEnvironment(logicalContext, logicalWorkspace, logicalRoot, true);
       let error; try { await logicalContext.ctx.workingDirectory.ensure(agent); } catch (value) { error = value; }
       assert(error, 'revoked grant must not succeed through a private fallback');
-      assert.equal(error.code, 'ENOENT'); assert.equal(error.reason, 'ERR_WORKSPACE_REAUTHORIZATION_REQUIRED');
+      assert.equal(error.code, 'FS_IO_ERROR');
+      assert.equal(error.cause.code, 'ENOENT'); assert.equal(error.cause.reason, 'ERR_WORKSPACE_REAUTHORIZATION_REQUIRED');
       assert.match(error.message, /系统选择器.*重新选择|重新选择.*文件夹/);
       assert.equal(logicalContext.ctx.workingDirectory.get(logicalSession), beforeRevocation.cwd);
       assert.deepEqual(logicalSession.events, beforeRevocation.events); assert.equal(agent.notices.length, beforeRevocation.notices);
@@ -238,7 +248,7 @@ if (isMainThread) {
       assert.deepEqual(logicalWorkspace.sessionIds, [logicalSession.id]);
       assert.equal(await fs.readFile(join(config.physical, 'marker'), 'utf8'), '933-PHYSICAL-ROOT\n');
       assert.equal(nativeStatus().leases, 0);
-      return { error: { code: error.code, reason: error.reason, message: error.message },
+      return { error: { code: error.code, reason: error.cause.reason, message: error.message },
         unchangedCurrentCwd: beforeRevocation.cwd, unchangedHistory: true, nativeLeases: 0 };
     }, ['logical-history-ensure-and-public-shell-marker']);
     await check('registry-reopen-retains-unavailable-history-and-default-identity', async () => {
@@ -248,7 +258,7 @@ if (isMainThread) {
       const reopened = await makeContext('reopened-after-revocation', medium, sessions);
       logicalContext = reopened;
       const workspace = reopened.ctx.workspaceRegistry.get(workspaceId); assert(workspace);
-      assert.equal(workspace.path, logicalRoot); assert.equal(await workspace.status(), 'missing-dir');
+      await checkEnvironment(reopened, workspace, logicalRoot, true);
       assert.deepEqual(workspace.sessionIds, [logicalSession.id]);
       assert.deepEqual(medium.tables.workspaces[workspaceId].sessionIds, [logicalSession.id]);
       let resolved = false;
@@ -257,10 +267,10 @@ if (isMainThread) {
       assert.deepEqual(medium, beforeRevocation.medium);
       const agent = makeAgent(reopened, logicalSession);
       await assert.rejects(reopened.ctx.workingDirectory.ensure(agent), error =>
-        error.code === 'ENOENT' && error.reason === 'ERR_WORKSPACE_REAUTHORIZATION_REQUIRED' && /重新选择/.test(error.message));
+        error.code === 'FS_IO_ERROR' && error.cause.code === 'ENOENT' && error.cause.reason === 'ERR_WORKSPACE_REAUTHORIZATION_REQUIRED' && /重新选择/.test(error.message));
       assert.equal(reopened.ctx.workingDirectory.get(logicalSession), beforeRevocation.cwd);
       assert.deepEqual(logicalSession.events, beforeRevocation.events); assert.equal(nativeStatus().leases, 0);
-      return { workspaceId, path: workspace.path, sessionIds: workspace.sessionIds, status: 'missing-dir',
+      return { workspaceId, path: logicalRoot, sessionIds: workspace.sessionIds, status: 'missing-dir',
         defaultUnchanged: true, controlledStorageUnchanged: true, scope: 'Cordis/domain reopen, not App restart or durable storage proof' };
     }, ['revocation-requires-reselection-without-private-directory-fallback']);
     await check('ordinary-physical-public-shell-remains-available-after-grant-revocation', async () => {

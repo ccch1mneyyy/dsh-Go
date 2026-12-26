@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prepare companion tests from verified whole 0.3 runtime modules.
+"""Prepare companion tests from verified whole 0.4 runtime modules.
 
 Supply a separately patched runtime prefix and the bridge's locked, already
 installed PDF dependency prefix. No source slicing, fake engine classes,

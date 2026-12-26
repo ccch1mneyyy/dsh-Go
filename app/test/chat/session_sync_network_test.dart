@@ -156,10 +156,10 @@ void main() {
   }
 
   test('history repair must finish before snapshot unlock; retired late repair cannot overwrite recovery', () async {
-    final hold = ReplyHold()..arm('session/page');
+    final hold = ReplyHold()..arm('session/events');
     await scenario((h) async {
       await h.enter('new-mux-ready-snapshot-held');
-      h.host.handlers['session/page'] = (args) => {
+      h.host.handlers['session/events'] = (args) => {
         'ok': true,
         'value': {
           'records': [syncEvent('turn/end', 1, 1), syncEvent('turn/start', 2, 2)],
@@ -175,7 +175,7 @@ void main() {
       await hold.received!.future;
       expect(h.state.controlReady, isFalse);
       await h.chat.cancel();
-      expect(h.methods, ['session/page']);
+      expect(h.methods, ['session/events']);
       // A new explicit attempt supersedes the outstanding repaired snapshot.
       final recovery = h.chat.resync();
       await waitSync(() => h.follows.length == 3, 'replacement follow');

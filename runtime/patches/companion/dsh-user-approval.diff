@@ -1,7 +1,8 @@
 # Task approval audit: persist the original audit binding before dispatch and retain the winning signal cancellation; ordinary approval has no persistence observer (companion-task-approval-engine).
 --- a/node_modules/@deepseek-ai/dsh-user-approval/lib/index.js
 +++ b/node_modules/@deepseek-ai/dsh-user-approval/lib/index.js
-@@ -152,5 +152,14 @@
+@@ -152,7 +152,16 @@
+ 	* @throws when no turn is open or either audit event fails before the session
  	*   append commit point.
  	*/
 -	async request(req) {
@@ -17,7 +18,9 @@
 +	async requestCore(req, task) {
  		const session = req.agent.session;
  		if (!this.approvalStateOf(session).turnOpen) throw new Error("approval.request() outside an open turn: the approval/asked + approval/decided audit pair must be turn-enclosed (a bare event between turns is crash-tail garbage on reload). Ask from inside the turn that needs the decision.");
-@@ -162,5 +171,14 @@
+ 		const id = brandString(randomUUID());
+@@ -162,7 +171,16 @@
+ 			...req.callId !== void 0 ? { callId: req.callId } : {},
  			...req.reason !== void 0 ? { reason: req.reason } : {}
  		});
 -		const outcome = await this.decide(req, session);
@@ -33,7 +36,9 @@
 +		const outcome = await this.decide(req, session, task);
  		session.append("approval/decided", {
  			id,
-@@ -196,7 +214,10 @@
+ 			outcome
+@@ -196,19 +214,26 @@
+ 	* @param session - the request agent's session used for policy lookup.
  	* @returns the normalized closed outcome.
  	*/
 -	async decide(req, session) {
@@ -45,10 +50,20 @@
 +			return "cancelled";
 +		}
  		if (this.effectivePolicy(session) === "never") return "rejected";
- 		const answer = Promise.resolve().then(() => this.ctx.waterfall(scopeTarget(req.agent, req.agent), "approval/request", req, () => Promise.resolve("unavailable"))).then((outcome) => OUTCOMES.includes(outcome) ? outcome : "unavailable", () => "unavailable");
-@@ -205,4 +226,5 @@
- 			const onAbort = () => {
- 				signal.removeEventListener("abort", onAbort);
+ 		const pauseId = brandString(randomUUID());
+ 		emitAgentEvent(this.ctx, req.agent, "agent/paused", { id: pauseId });
+ 		try {
+-			if (signal?.aborted) return "cancelled";
++			if (signal?.aborted) {
 +				if (task !== void 0) task.signalCancellation = { reason: signal.reason };
- 				resolve("cancelled");
- 			};
++				return "cancelled";
++			}
+ 			const answer = Promise.resolve().then(() => this.ctx.waterfall(scopeTarget(req.agent, req.agent), "approval/request", req, () => Promise.resolve("unavailable"))).then((outcome) => OUTCOMES.includes(outcome) ? outcome : "unavailable", () => "unavailable");
+ 			if (signal === void 0) return await answer;
+ 			return await new Promise((resolve) => {
+ 				const onAbort = () => {
+ 					signal.removeEventListener("abort", onAbort);
++					if (task !== void 0) task.signalCancellation = { reason: signal.reason };
+ 					resolve("cancelled");
+ 				};
+ 				signal.addEventListener("abort", onAbort, { once: true });

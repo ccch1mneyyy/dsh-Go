@@ -1,4 +1,4 @@
-// Actual 0.3 SessionData, SessionStore and projection modules. The final case
+// Actual 0.4 SessionData, SessionStore and projection modules. The final case
 // also mounts the actual JSONL backend and closes/reopens its write handle.
 // No AgentLoop, model request, HTTP route or format migration is exercised.
 import assert from 'node:assert/strict';
@@ -12,7 +12,7 @@ import { createCompanionPhoneOwnership } from '../bridge/dsh-go-bridge/lib/compa
 
 const prefix = process.env.DSH_COMPANION_PHONE_OWNERSHIP_PREFIX;
 const integration = (name, run) => test(name, {
-  skip: !prefix && 'Set DSH_COMPANION_PHONE_OWNERSHIP_PREFIX to the verified 0.3 companion prefix',
+  skip: !prefix && 'Set DSH_COMPANION_PHONE_OWNERSHIP_PREFIX to the verified 0.4 companion prefix',
   concurrency: false, timeout: 15000,
 }, run);
 const recordType = 'plugin:dsh-go/companion-phone-ownership';
@@ -22,8 +22,8 @@ async function fixture(t) {
   const root = resolve(prefix), base = join(root, 'node_modules', '@deepseek-ai');
   const pins = JSON.parse(await readFile(new URL('../patches/pins.json', import.meta.url), 'utf8'));
   for (const name of ['dsh-llm', 'dsh-session-store', 'dsh-session-data-persisted']) {
-    assert.equal(JSON.parse(await readFile(join(base, name, 'package.json'), 'utf8')).version, '0.3.0-rc.2');
-    for (const [path, pin] of Object.entries(pins.patches['companion/' + name + '.diff']['0.3.0-rc.2'])) {
+    assert.equal(JSON.parse(await readFile(join(base, name, 'package.json'), 'utf8')).version, '0.4.0-rc.1');
+    for (const [path, pin] of Object.entries(pins.patches['companion/' + name + '.diff']['0.4.0-rc.1'])) {
       assert.equal(createHash('sha256').update(await readFile(join(root, path))).digest('hex'), pin.after);
     }
   }
@@ -83,7 +83,7 @@ async function fixture(t) {
   return { start, store };
 }
 
-integration('0.3 phone ownership records stay off the message surface and refold from copied history', async t => {
+integration('0.4 phone ownership records stay off the message surface and refold from copied history', async t => {
   const f = await fixture(t), mounted = await f.start(), session = await mounted.attach('phone-fold');
   mounted.ownership.bind(session, phone);
   assert.deepEqual(mounted.ownership.read(session), phone);
@@ -100,7 +100,7 @@ integration('0.3 phone ownership records stay off the message surface and refold
   } finally { await copied.close(); }
 });
 
-integration('0.3 phone ownership adopts monotonic controls once and rejects stale controls without appending', async t => {
+integration('0.4 phone ownership adopts monotonic controls once and rejects stale controls without appending', async t => {
   const f = await fixture(t), mounted = await f.start(), session = await mounted.attach('phone-adopt');
   mounted.ownership.bind(session, phone);
   const before = session.seq;
@@ -116,7 +116,7 @@ integration('0.3 phone ownership adopts monotonic controls once and rejects stal
   assert.equal(f.store.pluginRecordOf(session.snapshotEvents().at(-1)).data.v, 2);
 });
 
-integration('0.3 phone ownership preserves cleanliness and rejects malformed persisted ownership', async t => {
+integration('0.4 phone ownership preserves cleanliness and rejects malformed persisted ownership', async t => {
   const f = await fixture(t), mounted = await f.start(), session = await mounted.attach('phone-active');
   session.append('turn/start', { turn: 1 });
   session.append('turn/end', { turn: 1, reason: { kind: 'completed' } });
@@ -130,7 +130,7 @@ integration('0.3 phone ownership preserves cleanliness and rejects malformed per
   assert.throws(() => mounted.ownership.bind(invalid, phone, { adopt: true }), { code: 'companion/memory-context-stale' });
 });
 
-integration('0.3 phone ownership flush uses the live Session checkpoint and preserves its failure', async t => {
+integration('0.4 phone ownership flush uses the live Session checkpoint and preserves its failure', async t => {
   const f = await fixture(t), mounted = await f.start(), session = await mounted.attach('phone-flush');
   mounted.ownership.bind(session, phone);
   await assert.rejects(mounted.ownership.flush(session), { code: 'companion/phone-memory-unavailable' });
@@ -148,7 +148,7 @@ integration('0.3 phone ownership flush uses the live Session checkpoint and pres
   assert.equal(flushes, 2);
 });
 
-integration('0.3 phone ownership survives an actual JSONL close and reopen without duplicate ownership', async t => {
+integration('0.4 phone ownership survives an actual JSONL close and reopen without duplicate ownership', async t => {
   const f = await fixture(t), first = await f.start({ persistent: true }), session = await first.attach('phone-durable');
   first.ownership.bind(session, phone);
   await first.ownership.flush(session);

@@ -89,3 +89,34 @@ test('real shell gzip remains usable while the already unavailable tar entry sta
     assert.equal(runtime.live.size, 0);
   } finally { await runtime.dispose(); await rm(work, { recursive: true, force: true }); }
 });
+
+test('local @file resolves grants without crossing symlinks or reading for an execution host', async t => {
+  const root = '/workspaces/00000000-0000-0000-0000-000000000001';
+  const key = Symbol.for('dsh.go.ohos.workspace-paths');
+  globalThis[key] = { handles: path => path.startsWith(root) };
+  t.after(() => { delete globalThis[key]; });
+  const load = name => import(pathToFileURL(join(prefix, 'node_modules/@deepseek-ai', name, 'lib/index.js')));
+  const { Context } = await load('cordis');
+  const { LocalFileReferenceService } = await load('dsh-file-reference-local');
+  const ctx = new Context();
+  t.after(() => ctx.fiber.dispose());
+  let host;
+  const agent = { id: 'grant', session: { id: 'grant' }, ctx };
+  ctx.provide('agents', { list: () => [], get: () => agent });
+  ctx.provide('workingDirectory', { host: () => host, ensure() {}, get: () => root });
+  ctx.provide('fs', {
+    async resolve(path) { return path; },
+    async lstat(path) { return { type: path === root + '/docs' ? 'directory' : 'symlink' }; },
+    async listDir(path) {
+      if (path === root) return [{ name: 'docs', type: 'directory' }, { name: 'link', type: 'symlink' }];
+      return [{ name: 'note.txt', type: 'file' }];
+    },
+  });
+  await ctx.plugin(LocalFileReferenceService).await();
+  const list = async query => (await ctx.fileReferences.list(agent, query, new AbortController().signal)).map(row => row.path);
+  assert.deepEqual(await list('note'), ['docs/note.txt']);
+  assert.deepEqual(await list('docs/'), ['docs/note.txt']);
+  assert.deepEqual(await list('link/'), []);
+  host = { id: 'remote', cwd: root };
+  await assert.rejects(list('note'), { code: 'FILE_REFERENCE_HOST_UNAVAILABLE' });
+});

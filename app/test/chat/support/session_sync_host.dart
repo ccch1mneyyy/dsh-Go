@@ -131,7 +131,7 @@ class SyncHarness {
         'ok': true,
         'value': syncSnapshot(h.backendRun)['projections'],
       };
-      host.handlers['session/page'] = (args) => {
+      host.handlers['session/events'] = (args) => {
         'ok': true,
         'value': {'records': <Object?>[], 'hasMore': false},
       };

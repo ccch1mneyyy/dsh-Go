@@ -1,4 +1,4 @@
-// Actual 0.3 Agent, Session/JSONL, ApprovalService, Gateway and API Remotes.
+// Actual 0.4 Agent, Session/JSONL, ApprovalService, Gateway and API Remotes.
 // Only the remote peer identity, synthetic network endpoint and explicit task
 // owner/CAS observer are fixture boundaries; no extracted or replacement driver.
 import assert from 'node:assert/strict';
@@ -10,7 +10,7 @@ import test from 'node:test';
 import { createTaskEngine, tick, waitFor } from './fixtures/companion-task-engine.mjs';
 import { textResponse } from './fixtures/companion-recall-engine.mjs';
 
-assert.ok(process.env.DSH_PREFIX, 'Set DSH_PREFIX to the patched actual 0.3 runtime; never silently skip');
+assert.ok(process.env.DSH_PREFIX, 'Set DSH_PREFIX to the patched actual 0.4 runtime; never silently skip');
 const integration = (name, run) => test(name, { timeout: 15000, concurrency: false }, run);
 const deferred = () => Promise.withResolvers();
 const audit = async f => (await f.agent.session.readEvents())
@@ -65,7 +65,7 @@ integration('fixed notes work owns a real durable turn; audit A differs from tra
   assert.equal(effects, 1); assert.equal(f.agent.status, 'idle');
   const events = await audit(f);
   assert.deepEqual(events.map(e => e.type), ['turn/start', 'approval/asked', 'approval/decided', 'turn/end']);
-  const data = await f.ctx.get('sessionData').open(f.agent.id, 'read');
+  const data = await f.ctx.get('sessionData').open(f.agent.id, { mode: 'read' });
   try { assert.deepEqual((await data.readEvents()).filter(e => /^(turn|approval)\//.test(e.type)), events); }
   finally { await data.close(); }
   assert.deepEqual(states, ['running', 'idle']); assert.equal(f.requests.length, 0);
@@ -308,7 +308,7 @@ integration('actual public sandbox escalation delegates to original approval wit
   assert.deepEqual(policy.resolve({ session: f.agent.session }), standing);
 });
 
-integration('0.3 narrower escalation keeps effective policy and non-grants remain fail-closed', async t => {
+integration('0.4 narrower escalation keeps effective policy and non-grants remain fail-closed', async t => {
   const f = await fixture(t), { approveEscalation } = await f.engine.load('dsh-sandbox'); let asks = 0;
   await f.mount('dsh-sandbox-policy', { mode: 'workspace-write', workspaceRoot: f.home });
   const policy = f.agent.ctx.get('sandboxPolicy'), standing = policy.resolve({ session: f.agent.session });

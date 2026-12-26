@@ -328,10 +328,10 @@ export function attachPhoneSkills(ctx, bridge, renderSkillContent, guestNames = 
   ctx.on('system-prompt/assemble', async (assembly, context, next) => {
     const state = lookup(context.agent);
     if (state) {
-      // 0.3 scopes registrations before either the native or PTC root presents them.
+      // 0.4 renamed the scoped registration lookup. Older installed engines still use registered.
       // PTC declares only run_code at its root, so inspect its scoped bindings too.
       state.enabled = context.toolStep
-        ? ctx.tools.registered('mcp__phone__screen', context.agent) !== undefined
+        ? (ctx.tools.getRegistration ?? ctx.tools.registered).call(ctx.tools, 'mcp__phone__screen', context.agent) !== undefined
         : context.toolSet?.view(context.agent).has('mcp__phone__screen') === true;
       if (state.enabled) {
         try {

@@ -1,7 +1,7 @@
 # Inherited recall: upstream has no source-owner admission around manager-owned fork history reads, including empty forks (companion-history-runtime.test.mjs).
 --- a/node_modules/@deepseek-ai/dsh-subagent/lib/index.js
 +++ b/node_modules/@deepseek-ai/dsh-subagent/lib/index.js
-@@ -6,7 +6,7 @@
+@@ -5,7 +5,7 @@
  import { canonicalClientTimeZone } from "@deepseek-ai/dsh-util-time";
  import { Remote, RemoteError, TypertRemoteService, principalOf } from "@deepseek-ai/dsh-typert-protocol";
  import { AttachmentError } from "@deepseek-ai/dsh-attachment";
@@ -10,19 +10,46 @@
  import { z as z$1 } from "zod";
  import { randomUUID } from "node:crypto";
  import { isAbsolute, resolve } from "node:path";
-@@ -2202,8 +2202,15 @@
+@@ -1468,7 +1468,8 @@
+ 				label: spec.label
+ 			});
+ 			const delegatedPolicies = captureDelegatedPolicyOverrides(parent);
+-			const forkAt = currentProvider().inheritsParentContext ? this.forkPoint(parent.session) : null;
++			const inherit = currentProvider().inheritsParentContext;
++			const forkAt = inherit ? this.forkPoint(parent.session) : null;
+ 			if (spec.agentOptions?.provider !== void 0 || spec.agentOptions?.model !== void 0 || spec.agentOptions?.reasoningEffort !== void 0) await this.validateModelSelection(parent.ctx, initialModel, signal);
+ 			const cwd = await this.resolveDirectory(spec, signal);
+ 			const host = delegatedPolicies.execHosts?.host;
+@@ -1500,6 +1501,7 @@
+ 					create: {
+ 						parent,
+ 						cwd,
++						inherit,
+ 						forkAt,
+ 						meta: childSessionMeta(parent, childDepth, spec.agentPreset),
+ 						delegatedPolicies,
+@@ -2057,6 +2059,11 @@
  			}
  		} else {
  			const { create, childId } = inputs;
 +			const guardFork = () => {
-+				if (create?.forkAsOf !== void 0) {
-+					dshGoRecall.guardSession(create.parent.ctx, { sessionId: create.parent.id, agent: create.parent, operation: "fork", recallHistory: create.parent.session.dshGoRecallHistory });
-+				}
++				const parent = create.parent;
++				dshGoRecall.guardSession(parent.ctx, { sessionId: parent.id, agent: parent, operation: "fork", recallHistory: parent.session.dshGoRecallHistory });
 +			};
-+			guardFork();
- 			const forkEvents = create?.forkAsOf === void 0 ? void 0 : await create.parent.session.readEvents(SessionLogOffset(0), create.forkAsOf);
- 			const forkAt = forkEvents?.findLast((event) => event.type === "turn/end")?.seq;
-+			guardFork();
- 			inputs.signal.throwIfAborted();
- 			let structured;
++			if (create?.inherit) guardFork();
  			const setup = async (childCtx, child) => {
+ 				if (inputs.composition.agentPreset !== void 0) await applyChildComposition(childCtx, create?.parent, inputs.composition);
+ 				if (create !== void 0) {
+@@ -2094,6 +2101,12 @@
+ 					meta: create.meta,
+ 					signal: inputs.signal
+ 				});
++				try {
++					guardFork();
++				} catch (error) {
++					await data.close();
++					throw error;
++				}
+ 				handle = await agents.createFromData(data, options);
+ 			}
+ 			resource = {

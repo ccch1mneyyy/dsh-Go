@@ -1,4 +1,4 @@
-// Real 0.3 Session/ArraySessionData and HTTP. Agent identity, preset, clock,
+// Real 0.4 Session/ArraySessionData and HTTP. Agent identity, preset, clock,
 // memory query and detached Session commit delivery are controlled boundaries.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -10,12 +10,12 @@ import { pathToFileURL } from 'node:url';
 import { createCompanionRoutes } from '../bridge/dsh-go-bridge/lib/companion/routes.js';
 import { createCompanionPromptContext, FULL_PRESET } from '../bridge/dsh-go-bridge/lib/companion/prompt-context.js';
 
-assert.ok(process.env.DSH_PREFIX, 'Set DSH_PREFIX to the official 0.3 runtime');
+assert.ok(process.env.DSH_PREFIX, 'Set DSH_PREFIX to the official 0.4 runtime');
 const base = join(resolve(process.env.DSH_PREFIX), 'node_modules/@deepseek-ai');
 const load = name => import(pathToFileURL(join(base, name, 'lib/index.js')).href);
 const [types, store, data, llm] = await Promise.all(['dsh-session', 'dsh-session-store', 'dsh-session-data', 'dsh-llm'].map(load));
 for (const name of ['dsh-session', 'dsh-session-store', 'dsh-session-data', 'dsh-llm']) {
-  assert.equal(JSON.parse(await readFile(join(base, name, 'package.json'), 'utf8')).version, '0.3.0-rc.2');
+  assert.equal(JSON.parse(await readFile(join(base, name, 'package.json'), 'utf8')).version, '0.4.0-rc.1');
 }
 const hour = 3600000, originAt = Date.UTC(2026, 10, 8), path = '/dsh-go/v1/companion/prompt-context';
 const integration = (name, run) => test(name, { concurrency: false, timeout: 10000 }, run);

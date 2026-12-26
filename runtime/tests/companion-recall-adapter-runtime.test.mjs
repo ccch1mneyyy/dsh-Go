@@ -1,4 +1,4 @@
-// Actual 0.3 engine modules and SessionData-backed projection registration.
+// Actual 0.4 engine modules and SessionData-backed projection registration.
 // No loop is mounted: this checks adapter loading and its unavailable result,
 // not model admission, tool execution, or a complete recall composition.
 import assert from 'node:assert/strict';
@@ -12,16 +12,16 @@ import { createRecallContexts } from '../bridge/dsh-go-bridge/lib/companion/reca
 
 const prefix = process.env.DSH_COMPANION_RECALL_PREFIX;
 
-test('0.3 recall adapter loads before its loop is mounted and reports the missing capability', {
-  skip: !prefix && 'Set DSH_COMPANION_RECALL_PREFIX to the verified 0.3 companion prefix',
+test('0.4 recall adapter loads before its loop is mounted and reports the missing capability', {
+  skip: !prefix && 'Set DSH_COMPANION_RECALL_PREFIX to the verified 0.4 companion prefix',
   timeout: 15000,
 }, async t => {
   const root = resolve(prefix), base = join(root, 'node_modules', '@deepseek-ai');
   const pins = JSON.parse(await readFile(new URL('../patches/pins.json', import.meta.url), 'utf8'));
   for (const name of ['dsh-llm', 'dsh-llm-deepseek', 'dsh-session-store',
     'dsh-session-data-persisted', 'dsh-tools', 'dsh-subagent', 'dsh-session-title-llm', 'dsh-compaction-basic']) {
-    assert.equal(JSON.parse(await readFile(join(base, name, 'package.json'), 'utf8')).version, '0.3.0-rc.2');
-    for (const [path, pin] of Object.entries(pins.patches[`companion/${name}.diff`]['0.3.0-rc.2'])) {
+    assert.equal(JSON.parse(await readFile(join(base, name, 'package.json'), 'utf8')).version, '0.4.0-rc.1');
+    for (const [path, pin] of Object.entries(pins.patches[`companion/${name}.diff`]['0.4.0-rc.1'])) {
       assert.equal(createHash('sha256').update(await readFile(join(root, path))).digest('hex'), pin.after);
     }
   }

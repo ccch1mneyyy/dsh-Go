@@ -241,7 +241,7 @@
  //#region lib/types/error.js
  /**
  * LLM failure codes and helpers over the shared Harness error base. The base
-@@ -1851,6 +2078,8 @@
+@@ -1966,6 +2193,8 @@
  				value: _metadata
  			});
  		}
@@ -250,7 +250,7 @@
  		adapters = (__runInitializers(this, _instanceExtraInitializers), /* @__PURE__ */ new Map());
  		directory = /* @__PURE__ */ new Map();
  		discoveries = /* @__PURE__ */ new Map();
-@@ -2276,7 +2505,8 @@
+@@ -2409,7 +2638,8 @@
  		* @param configure - pure control selection, called once before defaults and validation.
  		* @returns a prepared config and its registration-bound stream entry point.
  		*/
@@ -260,13 +260,10 @@
  			signal?.throwIfAborted();
  			const { provider, model, ...controls } = config;
  			const registration = this.registration(provider);
-@@ -2315,6 +2545,130 @@
- 						modelInfo,
- 						dispatch: (options) => adapterCall.stream(options)
- 					});
-+				}
-+			});
-+		}
+@@ -2451,6 +2681,130 @@
+ 				}
+ 			});
+ 		}
 +		/** Keep every callable selected route; report observation limits honestly. */
 +		companionAuxiliaryCapability(provider) {
 +			const adapter = this.registration(provider).adapter;
@@ -388,15 +385,19 @@
 +						agentMessage = assembler.message({ provider: resolved.provider, model: resolved.model,
 +							...replayState === void 0 ? {} : { replayState } });
 +					})();
- 				}
- 			});
- 		}
-@@ -2366,10 +2720,11 @@
++				}
++			});
++		}
+ 		registration(provider) {
+ 			const registration = this.adapters.get(provider);
+ 			if (!registration) throw new LlmError(`no adapter registered for provider "${provider}"`, "NO_ADAPTER");
+@@ -2499,11 +2853,12 @@
  		* downstream consumer failures remain thrown plugin or consumer errors.
  		*/
  		async *adapterStream(options, prepared) {
 -			let iterator;
 +			let iterator, chatUsage;
+ 			let lowered;
  			try {
  				const registration = prepared?.registration ?? this.registration(options.provider);
  				const adapter = registration.adapter;
@@ -404,9 +405,9 @@
  				let modelInfo;
  				let resolvedConfig;
  				let dispatch;
-@@ -2405,8 +2760,25 @@
- 					};
- 					if (Object.isFrozen(resolvedOptions)) deepFreeze(projectedOptions);
+@@ -2548,8 +2903,25 @@
+ 					if (Object.isFrozen(resolvedOptions)) Object.freeze(projectedOptions);
+ 					lowered = maxTokens;
  				}
 -				iterator = dispatch(this.forAdapter(projectedOptions, adapter))[Symbol.asyncIterator]();
 +				let adapterOptions = this.forAdapter(projectedOptions, adapter);
@@ -431,7 +432,7 @@
  				yield adapterFailureChunk(error, options.signal);
  				return;
  			}
-@@ -2422,6 +2794,7 @@
+@@ -2565,6 +2937,7 @@
  						};
  					} catch (error) {
  						completed = true;
@@ -439,12 +440,16 @@
  						yield adapterFailureChunk(error, options.signal);
  						return;
  					}
-@@ -2429,12 +2802,17 @@
- 						completed = true;
+@@ -2573,6 +2946,7 @@
  						return;
  					}
-+					dshGoRecall.chatObserve(chatUsage, "chunk", item.value);
- 					yield item.value;
+ 					const chunk = item.value;
++					dshGoRecall.chatObserve(chatUsage, "chunk", chunk);
+ 					yield lowered !== void 0 && chunk.type === "finish" && chunk.reason.kind === "max-tokens" ? {
+ 						...chunk,
+ 						reason: {
+@@ -2582,9 +2956,13 @@
+ 					} : chunk;
  				}
  			} finally {
 -				if (!completed) {
@@ -460,7 +465,7 @@
  				}
  			}
  		}
-@@ -2453,6 +2831,7 @@
+@@ -2603,6 +2981,7 @@
  			return this.streamWithRegistration(options);
  		}
  		streamWithRegistration(options, prepared) {
@@ -468,7 +473,7 @@
  			return this.ctx.waterfall(this, "llm/stream", options, () => this.adapterStream(options, prepared));
  		}
  	};
-@@ -2485,4 +2864,4 @@
+@@ -2635,4 +3014,4 @@
  	};
  }
  //#endregion

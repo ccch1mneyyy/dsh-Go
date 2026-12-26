@@ -6,7 +6,7 @@ A web-only DSH plugin: one draggable, tap-to-count button and three common long-
 
 ## Package contract
 
-- The [manifest](package.json) uses the real `exports["./client"]`, `dsh.client.platform: "web"` and [bundle patch](cordis.patch.yml), not the native plugin SDK manifest. It retains its original 0.2.x range and also declares `>=0.3.0-alpha.1 <0.4.0-0`; admission does not mean every version was runtime-tested.
+- The [manifest](package.json) uses the real `exports["./client"]`, `dsh.client.platform: "web"` and [bundle patch](cordis.patch.yml), not the native plugin SDK manifest. It retains its original 0.2.x range and also declares `>=0.3.0-alpha.1 <0.4.0-0 || >=0.4.0-rc.1 <0.5.0-0`; admission does not mean every version was runtime-tested.
 - The [browser source](lib/client.js) loads through the host's `window.__ModuleLoader__.load`, obtains the host's existing React via `require("react")` and registers with `ctx.slots.inject/register`. No npm dependencies, JSX, bundler, download script or extra build chain; no `npm install` is needed.
 - It follows this repository's real [route probe](../../../runtime/tests/route-probe/client.js) and [bridge manifest](../../../runtime/bridge/dsh-go-bridge/package.json), not an invented loading protocol. The [engine half](lib/index.js) registers no services or actions.
 

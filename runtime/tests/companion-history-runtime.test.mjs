@@ -1,4 +1,4 @@
-// Actual 0.3 SessionData, SessionStore, Session, AgentRegistry and subagent
+// Actual 0.4 SessionData, SessionStore, Session, AgentRegistry and subagent
 // manager. There is no persistence backend or model. Child creation is stopped
 // at a controlled AgentFactory; the manager's admission/read path runs intact.
 import assert from 'node:assert/strict';
@@ -11,7 +11,7 @@ import test from 'node:test';
 
 const prefix = process.env.DSH_COMPANION_HISTORY_PREFIX;
 const integration = (name, run) => test(name, {
-  skip: !prefix && 'Set DSH_COMPANION_HISTORY_PREFIX to the verified 0.3 companion prefix',
+  skip: !prefix && 'Set DSH_COMPANION_HISTORY_PREFIX to the verified 0.4 companion prefix',
   concurrency: false, timeout: 15000,
 }, run);
 const recordType = 'plugin:dsh-go/companion-recall';
@@ -21,10 +21,10 @@ async function fixture(t) {
   const pins = JSON.parse(await fs.readFile(new URL('../patches/pins.json', import.meta.url), 'utf8'));
   for (const name of ['dsh-llm', 'dsh-session', 'dsh-session-store', 'dsh-session-data-persisted', 'dsh-subagent']) {
     const manifest = JSON.parse(await fs.readFile(join(base, name, 'package.json'), 'utf8'));
-    assert.equal(manifest.version, '0.3.0-rc.2');
+    assert.equal(manifest.version, '0.4.0-rc.1');
     const bytes = await fs.readFile(join(base, name, 'lib/index.js'));
     assert.equal(createHash('sha256').update(bytes).digest('hex'),
-      pins.patches[`companion/${name}.diff`]['0.3.0-rc.2'][`node_modules/@deepseek-ai/${name}/lib/index.js`].after);
+      pins.patches[`companion/${name}.diff`]['0.4.0-rc.1'][`node_modules/@deepseek-ai/${name}/lib/index.js`].after);
   }
   const load = name => import(pathToFileURL(join(base, name, 'lib/index.js')).href);
   const [cordis, llm, sessionTypes, store, data, projections, agents, subagent] = await Promise.all([
@@ -57,7 +57,7 @@ async function fixture(t) {
   return { ctx, llm, sessionTypes, store, sessions, sessionData, create, user, marker };
 }
 
-integration('0.3 Session records recall before observers and preserves historical message identity', async t => {
+integration('0.4 Session records recall before observers and preserves historical message identity', async t => {
   const f = await fixture(t), session = await f.create();
   const detach = f.sessions.enter(session);
   t.after(detach);
@@ -80,7 +80,7 @@ integration('0.3 Session records recall before observers and preserves historica
   assert.throws(() => { session.dshGoRecallHistory = false; }, TypeError);
 });
 
-integration('0.3 Session rejects invalid records without marking an ordinary session', async t => {
+integration('0.4 Session rejects invalid records without marking an ordinary session', async t => {
   const f = await fixture(t), session = await f.create();
   const seq = session.seq;
   assert.throws(() => f.store.appendPluginRecord(session, recordType, () => 'not JSON'), /non-JSON-serializable/);
@@ -88,7 +88,7 @@ integration('0.3 Session rejects invalid records without marking an ordinary ses
   assert.equal(session.dshGoRecallHistory, false);
 });
 
-integration('0.3 Session replay quarantines restored recall history before Store publication', async t => {
+integration('0.4 Session replay quarantines restored recall history before Store publication', async t => {
   const f = await fixture(t), source = await f.create();
   f.store.appendPluginRecord(source, recordType, { v: 1 });
   const seed = await source.readEvents();
@@ -104,21 +104,20 @@ integration('0.3 Session replay quarantines restored recall history before Store
   detach();
 });
 
-integration('0.3 batch publication cannot miss a recall event type accepted by the append API', async t => {
+integration('0.4 batch append refuses plugin records before publication', async t => {
   const f = await fixture(t), session = await f.create();
   const detach = f.sessions.enter(session); t.after(detach);
   f.sessions.announce(session);
   const flags = [];
   f.ctx.on('session/event', owner => { if (owner === session) flags.push(owner.dshGoRecallHistory); });
-  // The public JS append overload accepts these log-only event payloads. The
-  // history gate remains conservative even for a caller bypassing the dedicated
-  // plugin-record constructor; this is not a persistence-format compatibility claim.
-  session.append([[recordType, { v: 1 }], ['session/end-seed', {}]]);
-  assert.equal(session.dshGoRecallHistory, true);
-  assert.deepEqual(flags, [true, true]);
+  const seq = session.seq;
+  assert.throws(() => session.append([[recordType, { v: 1 }], ['session/end-seed', {}]]), /appendPluginRecord/);
+  assert.equal(session.seq, seq);
+  assert.equal(session.dshGoRecallHistory, false);
+  assert.deepEqual(flags, []);
 });
 
-integration('0.3 pure fork seed refuses recall even beyond the chosen inherited prefix', async t => {
+integration('0.4 pure fork seed refuses recall even beyond the chosen inherited prefix', async t => {
   const f = await fixture(t), session = await f.create();
   session.append('user/message', f.user('ordinary first'), { surfaceOp: 'append' });
   const ordinary = await session.readEvents();
@@ -130,7 +129,7 @@ integration('0.3 pure fork seed refuses recall even beyond the chosen inherited 
     { code: 'COMPANION_RECALL_HISTORY_PROTECTED' });
 });
 
-integration('0.3 persisted data fork checks marker-only quarantine before creating a child', async t => {
+integration('0.4 persisted data fork checks marker-only quarantine before creating a child', async t => {
   const f = await fixture(t), session = await f.create();
   session.append('user/message', f.user('ordinary'), { surfaceOp: 'append' });
   const childId = randomUUID();
@@ -146,18 +145,18 @@ integration('0.3 persisted data fork checks marker-only quarantine before creati
 
 async function childBoundary(f, session) {
   const calls = [], reached = Object.assign(new Error('controlled child factory reached'), { code: 'TEST_CHILD_FACTORY' });
-  f.ctx.get('agents').setFactory({ createAgent(_owner, options) { calls.push(options); throw reached; } });
+  f.ctx.get('agents').setFactory({ start(_owner, options) { calls.push(options); throw reached; } });
   const parent = { id: session.id, session, ctx: f.ctx };
   const manager = f.ctx.get('subagents').manager;
   assert(manager, 'the actual subagent service owns a manager');
   const run = () => manager.materializeTracked({ kind: 'local', root: parent, provider: 'fork',
-    create: { parent, forkAsOf: session.seq, meta: {} }, childId: randomUUID(),
+    create: { parent, inherit: true, forkAt: session.seq ? session.seq - 1 : null, meta: {} }, childId: randomUUID(),
     composition: {}, agentOptions: {}, signal: new AbortController().signal, ancestors: [], path: 'child',
   }, () => {});
   return { calls, run };
 }
 
-integration('0.3 subagent manager guards an empty inherited fork before its child factory', async t => {
+integration('0.4 subagent manager guards an empty inherited fork before its child factory', async t => {
   const f = await fixture(t), session = await f.create(), b = await childBoundary(f, session);
   await assert.rejects(b.run(), { code: 'TEST_CHILD_FACTORY' });
   assert.equal(b.calls.length, 1);
@@ -166,8 +165,9 @@ integration('0.3 subagent manager guards an empty inherited fork before its chil
   assert.equal(b.calls.length, 1, 'no second child factory call after marker-only quarantine');
 });
 
-integration('0.3 subagent manager rechecks recall after the real asynchronous history read', async t => {
+integration('0.4 subagent manager rechecks recall after the real asynchronous fork', async t => {
   const f = await fixture(t), session = await f.create(), b = await childBoundary(f, session);
+  session.append('user/message', f.user('ordinary'), { surfaceOp: 'append' });
   const pending = b.run();
   f.store.appendPluginRecord(session, recordType, { v: 1 });
   await assert.rejects(pending, { code: 'COMPANION_RECALL_RETIRED' });

@@ -67,7 +67,8 @@ integration('actual ReactLoop retry and tool continuation remain enabled and pro
     output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
     execute: async () => { executed++; return 'Synthetic tool result'; },
   });
-  f.ctx.on('agent/request-error', (_event, next) => retryDecisions++ === 0 ? { kind: 'retry' } : next());
+  f.ctx.on('agent/request-finish', ({ reason }, next) =>
+    reason.kind === 'error' && retryDecisions++ === 0 ? { kind: 'retry' } : next());
   f.prepare('retry-and-tool'); await f.send('retry-and-tool');
   const result = f.snapshot('retry-and-tool');
   assert.equal(executed, 1); assert.equal(retryDecisions, 1); assert.equal(f.requests.length, 3);

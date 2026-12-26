@@ -47,7 +47,7 @@ class _Peer {
     );
     final peer = _Peer(label, host, client, hold);
     host.handlers['session/projections'] = (_) => {'ok': true, 'value': null};
-    host.handlers['session/page'] = (args) {
+    host.handlers['session/events'] = (args) {
       peer.pages++;
       if (peer.failPage) {
         return {
@@ -141,7 +141,7 @@ void main() {
     'current history appends older rows and applies its hasMore',
     () => scenario((p) async {
       await p.chat.loadOlder();
-      final wire = p.a.host.rpcCalls.singleWhere((r) => r['method'] == 'session/page');
+      final wire = p.a.host.rpcCalls.singleWhere((r) => r['method'] == 'session/events');
       final request = ((wire['payload'] as Map)['args'] as Map)['request'] as Map;
       expect(request['address'], {'kind': 'session', 'sessionId': 'S'});
       expect(request['beforeSeq'], 9);
@@ -167,7 +167,7 @@ void main() {
   test(
     'current history remains single flight',
     () => scenario((p) async {
-      p.a.hold.arm('session/page');
+      p.a.hold.arm('session/events');
       final first = p.chat.loadOlder();
       await p.a.hold.received!.future;
       await p.chat.loadOlder();
@@ -183,7 +183,7 @@ void main() {
     test(
       'old history cannot merge into a replacement snapshot, ABA=$aba',
       () => scenario((p) async {
-        p.a.hold.arm('session/page');
+        p.a.hold.arm('session/events');
         final old = p.chat.loadOlder();
         await p.a.hold.received!.future;
         await p.select(p.b);
@@ -201,7 +201,7 @@ void main() {
     'old history error cannot publish into the new connection',
     () => scenario((p) async {
       p.a.failPage = true;
-      p.a.hold.arm('session/page');
+      p.a.hold.arm('session/events');
       final old = p.chat.loadOlder();
       await p.a.hold.received!.future;
       await p.select(p.b);
@@ -215,11 +215,11 @@ void main() {
   test(
     'old history cannot clear a newer connection page busy mark',
     () => scenario((p) async {
-      p.a.hold.arm('session/page');
+      p.a.hold.arm('session/events');
       final old = p.chat.loadOlder();
       await p.a.hold.received!.future;
       await p.select(p.b);
-      p.b.hold.arm('session/page');
+      p.b.hold.arm('session/events');
       final current = p.chat.loadOlder();
       await p.b.hold.received!.future;
       p.a.hold.finish();
@@ -236,7 +236,7 @@ void main() {
   test(
     'reconnect retires old page busy and permits a fresh page first',
     () => scenario((p) async {
-      p.a.hold.arm('session/page');
+      p.a.hold.arm('session/events');
       final old = p.chat.loadOlder();
       await p.a.hold.received!.future;
       final generation = p.a.client.mux.generation;

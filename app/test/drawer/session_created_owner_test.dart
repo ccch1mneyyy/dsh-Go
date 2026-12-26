@@ -47,7 +47,7 @@ class _Carrier extends DshCarrier {
   @override
   Future<RpcResult> call(String endpoint, Map<String, Object?> args, {Duration? timeout}) {
     if (closed) throw const DshClosedException('carrier closed');
-    expect(endpoint, 'session/page');
+    expect(endpoint, 'session/events');
     final request = args['request']! as Map;
     expect(request['throughSeq'], 0);
     expect(request['maxMessages'], 1);
@@ -164,7 +164,7 @@ class _HttpPage {
   }
 
   Future<void> respond(HttpRequest request) async {
-    expect(request.uri.path, '/api/session/page');
+    expect(request.uri.path, '/api/session/events');
     final envelope = jsonDecode(await utf8.decodeStream(request)) as Map;
     if (!entered.isCompleted) entered.complete();
     final result = automatic == null ? await answer.future : RpcOk(_page(automatic));
