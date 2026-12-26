@@ -9,6 +9,7 @@ import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
+import android.os.Bundle
 import android.text.Editable
 import android.text.InputFilter
 import android.text.InputType
@@ -21,6 +22,8 @@ import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
+import android.view.accessibility.AccessibilityNodeInfo
 import android.view.WindowInsets
 import android.view.WindowInsetsAnimation
 import android.view.animation.LinearInterpolator
@@ -62,6 +65,11 @@ internal data class TalkPlace(val left: Int, val width: Int, val bottom: Int, va
     }
 }
 
+/** A measured prefix is not permission to show it. Only an explicit pull opens history. */
+internal data class TalkHistory(val firstCurrent: Int = 0, val revealed: Boolean = false) {
+    fun hides(row: Int) = !revealed && row in 0 until firstCurrent
+}
+
 /**
  * Talking with her over another app. Her words are bubbles beside her, the person's come up out of
  * the line they write in, newest at the bottom, with nothing behind them but the app. It opens on
@@ -100,7 +108,8 @@ internal class TalkView(
     private val typingTimeout = Runnable { think(false) }
 
     /** The talk that is going on starts at this row of [log]; the rows before it are history. */
-    private var start = 0
+    private var history = TalkHistory()
+    private val start get() = history.firstCurrent
 
     /** Her line that was in the bubble, until her kept conversation has come. */
     private var anchor: TextView? = null
@@ -265,12 +274,18 @@ internal class TalkView(
             said(row.user, row.text, animate = false, note = note)
         }
         for (view in here) put(view, view.tag == MINE)
-        start = current
+        history = history.copy(firstCurrent = current)
+        syncHistory()
         point()
-        if (motion && current > 0) for (i in 0 until current) {
-            log.getChildAt(i).apply { alpha = 0f; animate().alpha(1f).setStartDelay(120L).setDuration(200L).start() }
-        }
         hint()
+    }
+
+    // INVISIBLE keeps heights and scrolling intact, but history cannot paint,
+    // receive accessibility focus or catch a tap while the entrance clip is open.
+    private fun syncHistory() {
+        for (i in 0 until minOf(start, log.childCount)) {
+            log.getChildAt(i).visibility = if (history.hides(i)) INVISIBLE else VISIBLE
+        }
     }
 
     /**
@@ -454,6 +469,8 @@ internal class TalkView(
         private var whole = true
         private var downX = 0f
         private var downY = 0f
+        private var downPointer = MotionEvent.INVALID_POINTER_ID
+        private val dragSlop = ViewConfiguration.get(context).scaledTouchSlop
 
         init {
             isFocusable = false
@@ -513,35 +530,87 @@ internal class TalkView(
 
         override fun onScrollChanged(l: Int, t: Int, oldl: Int, oldt: Int) {
             super.onScrollChanged(l, t, oldl, oldt)
-            if (!touching) return
-            followEnd = !canScrollVertically(1)
-            if (t < oldt && start > 0) pullDown()
+            // Settling at the bottom may happen after the finger lifts. A
+            // layout, keyboard change or fling is never a request for history.
+            val atEnd = !canScrollVertically(1)
+            if (touching || atEnd) followEnd = atEnd
         }
 
-        private fun pullDown() {
-            if (pull != null) return
+        private fun pullDown(): Boolean {
+            if (start == 0 || history.revealed) return false
+            history = history.copy(revealed = true)
+            syncHistory()
             pull = ValueAnimator.ofFloat(0f, 1f).apply {
                 duration = if (motion) 320L else 0L
                 interpolator = OverlayMotion.glide
                 addUpdateListener { pulled = it.animatedValue as Float; requestLayout() }
                 start()
             }
+            return true
         }
 
         override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
             when (ev.actionMasked) {
-                MotionEvent.ACTION_DOWN -> { touching = true; downX = ev.x; downY = ev.y }
+                MotionEvent.ACTION_DOWN -> {
+                    touching = true
+                    downPointer = ev.getPointerId(0)
+                    downX = ev.x
+                    downY = ev.y
+                }
+                MotionEvent.ACTION_POINTER_DOWN -> downPointer = MotionEvent.INVALID_POINTER_ID
+                MotionEvent.ACTION_MOVE -> {
+                    val dy = ev.y - downY
+                    if (touching && ev.pointerCount == 1 && ev.getPointerId(0) == downPointer &&
+                        dy > dragSlop && dy > abs(ev.x - downX)) pullDown()
+                }
                 MotionEvent.ACTION_UP -> {
                     val slop = context.dp(8f)
                     if (abs(ev.x - downX) < slop && abs(ev.y - downY) < slop && !onBubble(ev.x, ev.y)) listener.onClose()
                 }
             }
-            return super.dispatchTouchEvent(ev).also { if (ev.actionMasked == MotionEvent.ACTION_CANCEL) touching = false }
+            return try {
+                super.dispatchTouchEvent(ev)
+            } finally {
+                if (ev.actionMasked == MotionEvent.ACTION_UP || ev.actionMasked == MotionEvent.ACTION_CANCEL) {
+                    touching = false
+                    downPointer = MotionEvent.INVALID_POINTER_ID
+                }
+            }
+        }
+
+        override fun performAccessibilityAction(action: Int, arguments: Bundle?): Boolean {
+            val older = action == AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD ||
+                action == AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_UP.id
+            if (older) {
+                val canMove = canScrollVertically(-1)
+                if (canMove) followEnd = false
+                if (pullDown()) {
+                    // The platform's smooth page-scroll target is measured
+                    // against the compact viewport. While we expand, it can
+                    // become the new bottom. Apply that page step now; size
+                    // changes then keep the same bottom-relative position.
+                    if (canMove) scrollBy(0, -(height - paddingTop - paddingBottom).coerceAtLeast(1))
+                    return true
+                }
+            }
+            return super.performAccessibilityAction(action, arguments)
+        }
+
+        override fun onGenericMotionEvent(event: MotionEvent): Boolean {
+            val older = event.actionMasked == MotionEvent.ACTION_SCROLL &&
+                event.getAxisValue(MotionEvent.AXIS_VSCROLL) > 0f
+            val opened = older && pullDown()
+            val before = scrollY
+            val handled = super.onGenericMotionEvent(event)
+            // A wheel tick can round to zero. A real move uses the same end tolerance as a drag.
+            if (older && scrollY < before) followEnd = !canScrollVertically(1)
+            return handled || opened
         }
 
         private fun onBubble(x: Float, y: Float): Boolean = (0 until log.childCount).any {
             val v = log.getChildAt(it)
-            x >= v.left + shade && x < v.right - shade && y + scrollY >= v.top + shade && y + scrollY < v.bottom - shade
+            v.visibility == VISIBLE && x >= v.left + shade && x < v.right - shade &&
+                y + scrollY >= v.top + shade && y + scrollY < v.bottom - shade
         }
 
         /** Nothing shows above the talk; below, a bubble comes out from behind the line. */
