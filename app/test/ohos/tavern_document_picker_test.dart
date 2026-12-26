@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:dsh_app/l10n/l10n.dart';
 import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/attachment_files_ohos.dart';
 import 'package:dsh_app/tavern/tavern_file_kind.dart';
@@ -58,7 +59,17 @@ void main() {
     calls = [];
     messenger.setMockMethodCallHandler(OhosAttachmentFiles.channel, (call) async {
       calls.add(call);
-      if (call.method == 'pick') return entries;
+      if (call.method == 'pick') {
+        expect(call.arguments, {
+          'owner': isA<String>().having((s) => s.isNotEmpty, 'not empty', isTrue),
+          'limit': 9,
+          'maxFileBytes': 200 * 1024 * 1024,
+          'maxTotalBytes': 400 * 1024 * 1024,
+          'maxImageBytes': 0,
+          'allowEmpty': true,
+        });
+        return entries;
+      }
       expect(call.method, 'release');
       expect((call.arguments as Map)['owner'], (calls.first.arguments as Map)['owner']);
       return null;
@@ -97,6 +108,17 @@ void main() {
     calls.clear();
     entries.add({'name': 'card.json', 'size': 1, 'path': '${cache.path}/not-delivered'});
     await expectLater(pick(), throwsA(isA<FileSystemException>()));
+    expect(calls.map((c) => c.method), ['pick', 'release']);
+    expect(generic.calls, 0);
+  });
+
+  test('a rejected native document shows the localized reason and releases the batch', () async {
+    entries.add({'name': 'card.json', 'size': 0, 'problem': 'too_many'});
+    final pick = container('ohos').read(tavernChatPickerProvider);
+    await expectLater(
+      pick(),
+      throwsA(isA<FormatException>().having((e) => e.toString(), 'notice', appL10n.chatAttachmentLimit(9))),
+    );
     expect(calls.map((c) => c.method), ['pick', 'release']);
     expect(generic.calls, 0);
   });

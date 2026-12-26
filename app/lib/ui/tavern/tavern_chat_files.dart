@@ -42,12 +42,20 @@ Future<List<TavernChatFile>> _pickOhosTavernDocuments() => const OhosAttachmentF
     final files = <TavernChatFile>[];
     for (final entry in entries) {
       final path = entry.path;
-      if (path == null) throw FormatException(nativeAttachmentProblem(entry));
+      if (path == null) throw _PickerProblem(nativeAttachmentProblem(entry));
       files.add(TavernChatFile(fileName: entry.name, bytes: await File(path).readAsBytes()));
     }
     return files;
   },
 );
+
+// The native picker has already supplied the user-facing reason. Malformed
+// replies and I/O errors keep their usual diagnostics.
+final class _PickerProblem extends FormatException {
+  const _PickerProblem(super.message);
+  @override
+  String toString() => message;
+}
 
 /// Reports failures from the picker or from reading its selected files.
 Future<List<TavernChatFile>> pickTavernFiles(BuildContext context, WidgetRef ref) async {
