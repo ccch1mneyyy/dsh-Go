@@ -130,6 +130,12 @@ class IslandHandle extends ChangeNotifier {
   int? get webViewId => _webViewId;
   int? _webViewId;
 
+  bool _started = false;
+
+  /// Check only after pending startup has settled. An Android controller
+  /// whose identifier was never available cannot be explicitly retired.
+  bool get retirementIdentityKnown => !_platform.requiresRetirementAcknowledgement || !_started || _webViewId != null;
+
   /// When the load started, for the PoC's timings.
   final Stopwatch clock = Stopwatch();
 
@@ -191,7 +197,8 @@ class IslandHandle extends ChangeNotifier {
   static const rightPaneTabSlot = 'sidebar.right.pane.tab';
 
   /// Creates the WebView, takes it over on the platform side, loads.
-  Future<void> start() async {
+  Future<bool> start({bool Function()? mayLoad}) async {
+    _started = true;
     clock.start();
     controller = WebViewController(onPermissionRequest: (request) => unawaited(request.deny()));
     await Future.wait<void>(
@@ -222,27 +229,29 @@ class IslandHandle extends ChangeNotifier {
     );
     _webViewId = _identifierOf(controller);
     final id = _webViewId;
+    if (!retirementIdentityKnown) return false;
     // Closed (e.g. evicted by the budget) before the id existed: close() had
     // nothing to destroy then, so the WebView is ours to destroy now.
     if (_phase == IslandPhase.closed) {
       if (id != null) {
         if (views > 0) await SchedulerBinding.instance.endOfFrame;
-        await _platform.destroy(id);
+        await _platform.destroyForRetirement(id);
       }
-      return;
+      return false;
     }
     if (id != null) {
       await _platform.attach(id, dark: _theme.dark, textZoom: _theme.textZoom);
-      if (_phase == IslandPhase.closed) return;
+      if (_phase == IslandPhase.closed) return false;
       _attached = true;
       if (_wantPaused && !paused) {
         paused = true;
         await _platform.pause(id);
       }
     }
-    if (_phase != IslandPhase.loading) return;
+    if (_phase != IslandPhase.loading || !(mayLoad?.call() ?? true)) return false;
     _readyTimer = Timer(recipe?.ready ?? IslandTiming.ready, () => _fail(IslandFailure.timeout));
     await controller.loadRequest(_loadUrl).catchError((Object _) => _fail(IslandFailure.load));
+    return true;
   }
 
   /// The platform controller's `webViewIdentifier` (webview_flutter_android's
@@ -275,10 +284,18 @@ class IslandHandle extends ChangeNotifier {
   Future<void> _inject() async {
     if (_phase == IslandPhase.closed || _phase == IslandPhase.failed) return;
     try {
-      _load++;
+      final load = ++_load;
+      bool current() => _phase != IslandPhase.closed && _phase != IslandPhase.failed && _load == load;
       final config = await initConfig();
-      await controller.runJavaScript(await _assets.openBridge);
-      await controller.runJavaScript(await _assets.runtime);
+      if (!current()) return;
+      final bridge = await _assets.openBridge;
+      if (!current()) return;
+      await controller.runJavaScript(bridge);
+      if (!current()) return;
+      final runtime = await _assets.runtime;
+      if (!current()) return;
+      await controller.runJavaScript(runtime);
+      if (!current()) return;
       await controller.runJavaScript('window.__dshGoIsland && window.__dshGoIsland.init(${jsonEncode(config)});');
     } catch (_) {
       // A page without a DOM (an error page): the load error handles it.
@@ -455,11 +472,17 @@ class IslandHandle extends ChangeNotifier {
     if (because != null) _failure ??= because;
     _setPhase(IslandPhase.closed);
     final id = _webViewId;
-    if (id != null) {
-      if (views > 0) await SchedulerBinding.instance.endOfFrame;
-      await _platform.destroy(id);
+    try {
+      if (id != null) {
+        if (views > 0) await SchedulerBinding.instance.endOfFrame;
+        await _platform.destroyForRetirement(id);
+      }
+    } finally {
+      // Closing the request channel keeps old messages out immediately. A
+      // paused or slow subscriber's drain is not a WebView resource and must
+      // not hold the renderer retirement barrier.
+      if (!_requests.isClosed) unawaited(_requests.close());
     }
-    await _requests.close();
   }
 
   @override

@@ -12,7 +12,7 @@ class PluginOverlayLayer extends ConsumerWidget {
 
   final String? sessionId;
 
-  static const request = SeatRequest(slot: Slots.shellOverlay, placement: SeatPlacement.overlay);
+  static const request = shellOverlaySeatRequest;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -25,12 +25,7 @@ class PluginOverlayLayer extends ConsumerWidget {
     final plan = ref.watch(seatPlanProvider(request));
     final render = ref.watch(seatRenderersProvider).island;
     if (render == null) return const SizedBox.shrink();
-    final islands = <IslandSpec, List<SeatItem>>{};
-    for (final item in plan.items) {
-      if (item.mode == SeatMode.island && inventory.infoOf(item.occupant.package).enabled) {
-        (islands[item.island!] ??= []).add(item);
-      }
-    }
+    final islands = plannedEnabledOverlayIslands(inventory, plan);
     return Stack(
       fit: StackFit.expand,
       children: [

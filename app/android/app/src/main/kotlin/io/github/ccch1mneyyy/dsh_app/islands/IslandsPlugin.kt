@@ -86,8 +86,10 @@ class IslandsPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, ComponentC
                 result.success(null)
             }
             "destroy" -> {
-                webView(call)?.let { (_, view) -> runCatching { IslandWebViews.destroy(view) } }
-                result.success(null)
+                val (_, view) = webView(call) ?: return result.success(false)
+                // A successful channel roundtrip alone does not confirm that
+                // the old WebView was destroyed. Report native completion.
+                result.success(runCatching { IslandWebViews.destroy(view) }.isSuccess)
             }
             else -> result.notImplemented()
         }

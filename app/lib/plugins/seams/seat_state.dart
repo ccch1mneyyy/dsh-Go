@@ -173,6 +173,10 @@ class SeatRequest {
   int get hashCode => Object.hash(slot, placement, sessionId, package, cell);
 }
 
+/// The same overlay plan is used for painting and for validating a pending
+/// asynchronous WebView acquisition.
+const shellOverlaySeatRequest = SeatRequest(slot: Slots.shellOverlay, placement: SeatPlacement.overlay);
+
 /// A seat's context and planned items.
 @immutable
 class SeatPlan {
@@ -224,4 +228,24 @@ final seatPlanProvider = Provider.autoDispose.family<SeatPlan, SeatRequest>((ref
         inventory: inventory,
       );
   return SeatPlan(seat, items);
+});
+
+/// The planned, enabled overlays used by both the painter and pending
+/// acquisition. This is separate from how either caller handles stale data.
+Map<IslandSpec, List<SeatItem>> plannedEnabledOverlayIslands(SeatInventory inventory, SeatPlan plan) {
+  final islands = <IslandSpec, List<SeatItem>>{};
+  for (final item in plan.items) {
+    if (item.mode == SeatMode.island && inventory.infoOf(item.occupant.package).enabled) {
+      (islands[item.island!] ??= []).add(item);
+    }
+  }
+  return islands;
+}
+
+/// Pending startup has no permission from stale inventory. The painter owns
+/// the independent decision of what to draw while waiting for inventory.
+final shellOverlayIslandsProvider = Provider.autoDispose<Map<IslandSpec, List<SeatItem>>?>((ref) {
+  final inventory = ref.watch(seatInventoryProvider);
+  if (inventory == null || inventory.occupancyStale) return null;
+  return plannedEnabledOverlayIslands(inventory, ref.watch(seatPlanProvider(shellOverlaySeatRequest)));
 });

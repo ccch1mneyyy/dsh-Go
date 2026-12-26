@@ -9,8 +9,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../plugins/seams/seams.dart';
 import '../../../state/sessions_state.dart';
+import '../../../state/hosts_state.dart';
 import '../../features/feature_widgets.dart' show openSessionInChat;
 import '../islands/island_view.dart';
+import '../islands/island_gate.dart';
 
 class SeatIslandView extends ConsumerWidget {
   const SeatIslandView({super.key, required this.spec, required this.items, required this.fallback});
@@ -28,6 +30,11 @@ class SeatIslandView extends ConsumerWidget {
       spec: spec,
       fallback: fallback,
       labels: seatIslandLabels(items, bridge),
+      mayAcquire: () =>
+          context.mounted &&
+          ref.read(activeHostProvider) == spec.host &&
+          ref.read(islandHostGateProvider(spec.host)) &&
+          (spec.form != IslandForm.overlay || (ref.read(shellOverlayIslandsProvider)?.containsKey(spec) ?? false)),
       // A page island runs down to the screen's bottom edge: its last line
       // stays above the gesture bar.
       insets: switch (spec.form) {

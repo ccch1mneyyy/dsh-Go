@@ -40,12 +40,20 @@ sealed class IslandPlatformEvent {
   const IslandPlatformEvent();
 }
 
-/// A WebView's renderer is gone (crashed or killed for memory). Every WebView
-/// of the app shares that renderer: every island is gone with it.
+/// The native callback's knowledge of why the renderer exited. WKWebView
+/// does not say whether the system killed it or it crashed.
+enum IslandRendererCause { crash, nonCrash, unknown }
+
+/// A WebView's renderer is gone. The host conservatively retires every island.
 final class IslandRendererGone extends IslandPlatformEvent {
-  const IslandRendererGone({required this.webViewId, required this.crashed});
+  const IslandRendererGone({required this.webViewId, required bool crashed})
+    : cause = crashed ? IslandRendererCause.crash : IslandRendererCause.nonCrash;
+  const IslandRendererGone.unknown({required this.webViewId}) : cause = IslandRendererCause.unknown;
   final int webViewId;
-  final bool crashed;
+  final IslandRendererCause cause;
+
+  /// For diagnostics; recovery must use [cause], not infer non-crash from false.
+  bool get crashed => cause == IslandRendererCause.crash;
 }
 
 /// `ComponentCallbacks2.onTrimMemory`.
@@ -61,7 +69,7 @@ final class IslandTrimMemory extends IslandPlatformEvent {
 /// The platform side of the islands (Android `islands/IslandsPlugin.kt`,
 /// HarmonyOS `plugins/IslandsPlugin.ets`, iOS and macOS `Runner/IslandsChannel.swift`):
 /// what webview_flutter doesn't do.
-/// Every call is best effort and never throws.
+/// Calls are best effort except the Android island pool's confirmed retirement.
 abstract class IslandPlatform {
   static IslandPlatform instance = MethodChannelIslandPlatform();
 
@@ -86,6 +94,15 @@ abstract class IslandPlatform {
 
   /// `WebView.destroy()`; call only once no WebViewWidget shows it.
   Future<void> destroy(int webViewId);
+
+  /// Retirement of an island; Android's new native acknowledgement is
+  /// required before allowing automatic renderer recovery. Other callers
+  /// still use the best-effort [destroy]; other platforms retain legacy
+  /// behavior and do not auto-reopen on an unknown renderer cause.
+  Future<void> destroyForRetirement(int webViewId) => destroy(webViewId);
+
+  /// Whether native identity and acknowledgement are required for this pool.
+  bool get requiresRetirementAcknowledgement => false;
 
   /// The app process's PSS, kB (diagnostics and the PoC).
   Future<int?> appPss();
@@ -125,7 +142,19 @@ class MethodChannelIslandPlatform extends IslandPlatform {
     switch (call.method) {
       case 'rendererGone':
         if (args is Map && args['id'] is int) {
-          _events.add(IslandRendererGone(webViewId: args['id'] as int, crashed: args['crashed'] == true));
+          final id = args['id'] as int;
+          final crashed = args['crashed'];
+          // Android's didCrash() distinguishes a crash from a system kill.
+          // OHOS's fork collapses several native causes (including abnormal
+          // and unknown termination) into false, so only its true is known.
+          // WebKit sends false as a placeholder; it cannot distinguish causes.
+          final android = !_ohos && defaultTargetPlatform == TargetPlatform.android;
+          final reasonKnown = android && crashed is bool || _ohos && crashed == true;
+          _events.add(
+            reasonKnown
+                ? IslandRendererGone(webViewId: id, crashed: crashed == true)
+                : IslandRendererGone.unknown(webViewId: id),
+          );
         }
       case 'trimMemory':
         if (args is Map && args['level'] is int) _events.add(IslandTrimMemory(args['level'] as int));
@@ -172,8 +201,24 @@ class MethodChannelIslandPlatform extends IslandPlatform {
   @override
   Future<void> resume(int webViewId) => _call<void>(() => _channel.invokeMethod<void>('resume', {'id': webViewId}));
 
+  Future<Object?> _destroyReply(int webViewId) =>
+      _call<Object>(() => _channel.invokeMethod<Object>('destroy', {'id': webViewId}));
+
   @override
-  Future<void> destroy(int webViewId) => _call<void>(() => _channel.invokeMethod<void>('destroy', {'id': webViewId}));
+  Future<void> destroy(int webViewId) async {
+    await _destroyReply(webViewId);
+  }
+
+  @override
+  bool get requiresRetirementAcknowledgement => !_ohos && defaultTargetPlatform == TargetPlatform.android;
+
+  @override
+  Future<void> destroyForRetirement(int webViewId) async {
+    final confirmed = await _destroyReply(webViewId);
+    if (requiresRetirementAcknowledgement && confirmed != true) {
+      throw StateError('Island retirement was not confirmed');
+    }
+  }
 
   @override
   Future<int?> appPss() => _call<int>(() => _channel.invokeMethod<int>('appPss'));

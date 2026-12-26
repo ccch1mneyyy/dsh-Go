@@ -57,6 +57,7 @@ class IslandView extends ConsumerStatefulWidget {
     required this.spec,
     required this.fallback,
     this.labels = const [],
+    this.mayAcquire,
     this.panelMaxHeight = IslandPanelMetrics.maxHeight,
     this.insets = EdgeInsets.zero,
     this.onOpenSession,
@@ -69,6 +70,9 @@ class IslandView extends ConsumerStatefulWidget {
   /// The occupant's labels (zh / en): how island.js finds a third-party
   /// settings section, panel or tab, which have no ids on screen.
   final List<String> labels;
+
+  /// The seat/probe owner's current admission, rechecked across async startup.
+  final bool Function()? mayAcquire;
 
   final double panelMaxHeight;
 
@@ -102,6 +106,7 @@ class _IslandViewState extends ConsumerState<IslandView> {
 
   /// The renderer died under this view: 「插件界面已关闭」 until reopened.
   bool _closed = false;
+  IslandReopenRequest _reopenRequest = IslandReopenRequest.idle;
   Uri? _url;
   int _generation = 0;
   bool _readyReported = false;
@@ -121,6 +126,8 @@ class _IslandViewState extends ConsumerState<IslandView> {
   void initState() {
     super.initState();
     _host = ref.read(islandHostProvider)..addListener(_onHost);
+    _closed = _host.rendererLost;
+    _reopenRequest = _host.reopenRequest;
   }
 
   @override
@@ -147,17 +154,39 @@ class _IslandViewState extends ConsumerState<IslandView> {
   Future<void> _acquire(Uri url) async {
     if (_acquiring) return;
     _acquiring = true;
+    _url = url;
     final generation = ++_generation;
-    final handle = await _host.acquire(
-      widget.spec,
-      url: url,
-      theme: _theme(context),
-      labels: widget.labels,
-      visible: _visible(context),
-    );
-    _acquiring = false;
-    if (!mounted || generation != _generation) {
+    final spec = widget.spec;
+    bool current() =>
+        mounted &&
+        generation == _generation &&
+        widget.spec == spec &&
+        _visible(context) &&
+        ref.read(islandHostUrlProvider(spec.host)) == url &&
+        (widget.mayAcquire?.call() ?? true);
+    IslandHandle? handle;
+    try {
+      handle = await _host.acquire(
+        widget.spec,
+        url: url,
+        theme: _theme(context),
+        labels: widget.labels,
+        visible: _visible(context),
+        mayAcquire: current,
+      );
+    } catch (_) {
+      // A failed setup/late retirement has already been accounted for by
+      // the host. Treat acquisition failure like an unavailable island;
+      // the current generation must not stay stuck waiting for its result.
+    } finally {
+      _acquiring = false;
+    }
+    if (!current()) {
       if (handle != null) _host.detachView(handle);
+      if (mounted) {
+        if (generation == _generation) _url = null;
+        setState(() {}); // the current generation may now acquire
+      }
       return;
     }
     if (handle == null) {
@@ -197,10 +226,17 @@ class _IslandViewState extends ConsumerState<IslandView> {
   /// island detaching), so the rebuild waits for the next frame.
   void _onHost() {
     if (!mounted) return;
-    var changed = false;
+    var changed = _closed && _reopenRequest != _host.reopenRequest;
+    _reopenRequest = _host.reopenRequest;
     if (_host.rendererLost && !_closed) {
-      _release();
       _closed = true;
+      _release();
+      changed = true;
+    } else if (!_host.rendererLost && _closed) {
+      // The host owns renderer health and recovery across all of its views.
+      _closed = false;
+      _none = false;
+      _noRoom = false;
       changed = true;
     } else if (_noRoom && _host.hasRoomFor(widget.spec)) {
       _noRoom = false;
@@ -235,13 +271,7 @@ class _IslandViewState extends ConsumerState<IslandView> {
     setState(() {});
   }
 
-  void _reopen() {
-    _host.reopen();
-    setState(() {
-      _closed = false;
-      _none = false;
-    });
-  }
+  void _reopen() => _host.reopen();
 
   Future<void> _onRequest(IslandMessage message) async {
     if (!mounted) return;
@@ -267,14 +297,23 @@ class _IslandViewState extends ConsumerState<IslandView> {
   @override
   Widget build(BuildContext context) {
     final url = ref.watch(islandHostUrlProvider(widget.spec.host));
-    if (url == null) return widget.fallback(context);
     if (_url != null && url != _url) {
       // A restarted engine (new token) or a reconnected tunnel.
       _release();
       _none = false;
     }
+    if (url == null) return widget.fallback(context);
     if (_closed) {
-      return widget.spec.form == IslandForm.overlay ? widget.fallback(context) : _Closed(onReopen: _reopen);
+      return switch (widget.spec.form) {
+        // Overlays and 1×1 inventory probes have no usable manual control.
+        // The probe's fallback also finishes its one-attempt inventory read.
+        IslandForm.overlay || IslandForm.probe => widget.fallback(context),
+        IslandForm.page || IslandForm.panel => _Closed(request: _reopenRequest, onReopen: _reopen),
+      };
+    }
+    if (!(widget.mayAcquire?.call() ?? true)) {
+      if (_url != null) _release();
+      return widget.fallback(context);
     }
     if (_none || _noRoom) return widget.fallback(context);
     final handle = _handle;
@@ -365,10 +404,12 @@ class _IslandViewState extends ConsumerState<IslandView> {
 }
 
 /// 「插件界面已关闭」: the WebView renderer died and took every island
-/// with it. One tap brings them back.
+/// with it. Reopening waits for retirement; a refused request remains closed
+/// and requires another explicit tap.
 class _Closed extends StatelessWidget {
-  const _Closed({required this.onReopen});
+  const _Closed({required this.request, required this.onReopen});
 
+  final IslandReopenRequest request;
   final VoidCallback onReopen;
 
   @override
@@ -377,14 +418,25 @@ class _Closed extends StatelessWidget {
     final theme = Theme.of(context);
     final colors = DshColors.of(context);
     return Center(
-      child: Padding(
+      // A tall localized failure message at large text sizes must not push
+      // the fresh reopen action outside a short page or split-screen panel.
+      child: SingleChildScrollView(
+        primary: false,
         padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             Text(l10n.pluginsIslandClosed, style: theme.textTheme.bodyMedium?.copyWith(color: colors.textTertiary)),
             const SizedBox(height: 8),
-            TextButton(onPressed: onReopen, child: Text(l10n.pluginsReopen)),
+            if (request == IslandReopenRequest.refused)
+              Semantics(
+                liveRegion: true,
+                child: Text(l10n.commonFailedTryAgain, textAlign: TextAlign.center),
+              ),
+            TextButton(
+              onPressed: request == IslandReopenRequest.pending ? null : onReopen,
+              child: Text(request == IslandReopenRequest.pending ? l10n.pluginsLoading : l10n.pluginsReopen),
+            ),
           ],
         ),
       ),

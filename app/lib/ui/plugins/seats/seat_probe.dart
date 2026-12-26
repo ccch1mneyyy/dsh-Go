@@ -52,6 +52,7 @@ class _SeatProbeState extends ConsumerState<SeatProbe> {
         child: IslandView(
           key: ValueKey(key),
           spec: IslandSpec(host: host, form: IslandForm.probe, slot: 'probe'),
+          mayAcquire: () => mounted && ref.read(activeHostProvider) == host && ref.read(islandHostGateProvider(host)),
           fallback: (context) {
             _finish(key);
             return const SizedBox.shrink();

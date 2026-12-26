@@ -121,7 +121,7 @@ class IslandBudgetSnapshot implements IslandBudget {
   final int max;
   final List<LiveIsland> live;
 
-  /// The renderer died: islands stay closed until the user reopens one.
+  /// The renderer died: no island opens until its host permits a new generation.
   final bool rendererLost;
 
   /// Specs whose ready gate failed recently.
