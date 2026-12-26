@@ -150,6 +150,10 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
       for (final b in backends)
         if (dshRoute.shows(b.id)) b,
     ];
+    // The main list recommends one DSH route. The other advertised routes
+    // still have their own settings and exact-ID session histories: keep them
+    // reachable in management, even after the last-used engine changes.
+    final alternateDsh = [for (final b in backends) if (!dshRoute.shows(b.id)) b];
     // The host sheet's split: the native adapters and agy first, other ACP
     // agents with them once installed or detected on disk.
     final main = [
@@ -173,7 +177,7 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
       }
     }
 
-    Widget row(AgentBackendInfo backend) {
+    Widget row(AgentBackendInfo backend, {bool alternate = false}) {
       final progress = installs[backend.id];
       final installing = progress != null;
       final (tone, state) = agentBackendStatus(l10n, backend, installing: installing);
@@ -239,7 +243,7 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
 
       final tile = ListPageRow(
         leading: AgentMark(id: backend.id, label: backend.label),
-        title: backend.label,
+        title: alternate ? '${backend.label} (${backend.id})' : backend.label,
         subtitle: about,
         subtitleColor: showBroken ? colors.danger : null,
         subtitleMaxLines: about.contains('\n') || showBroken ? 2 : 1,
@@ -267,7 +271,8 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
                   ProviderDot(tone),
                   SizedBox(width: isDesktop ? 8 : 6),
                   actionPill(
-                    key: ValueKey('agent-use-${backend.id}'),
+                    // Raw 'dsh' and the native row must not share a key.
+                    key: ValueKey(alternate ? 'agent-use-alternate-${backend.id}' : 'agent-use-${backend.id}'),
                     label: l10n.agentsUse,
                     primary: true,
                     onPressed: () => unawaited(useEngine(backend.id)),
@@ -361,6 +366,7 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
           title: l10n.agentBackendMore,
           children: [
             for (final backend in more) row(backend),
+            for (final backend in alternateDsh) row(backend, alternate: true),
             ListPageRow(
               leading: const AgentMark.icon(AppIcons.configure),
               title: l10n.agentCustomTitle,
