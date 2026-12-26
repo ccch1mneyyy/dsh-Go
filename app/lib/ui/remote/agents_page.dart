@@ -144,12 +144,16 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
     final choice = ref.watch(agentBackendChoiceProvider);
     final installs = ref.watch(agentInstallsProvider);
     final hasNativeDsh = ref.watch(activeHostHasNativeDshProvider);
-    final acpDshInstalled = backends.any((b) => b.id == acpDshBackendId && b.installed);
-    final showNativeDsh = hasNativeDsh || !acpDshInstalled;
+    final dshRoute = DshEngineRoute.resolve(hasNativeDsh, backends.where((b) => b.installed).map((b) => b.id));
+    final showNativeDsh = dshRoute == DshEngineRoute.native;
     final visibleBackends = [
       for (final b in backends)
-        if (!showNativeDsh || b.id != acpDshBackendId) b,
+        if (dshRoute.shows(b.id)) b,
     ];
+    // The main list recommends one DSH route. The other advertised routes
+    // still have their own settings and exact-ID session histories: keep them
+    // reachable in management, even after the last-used engine changes.
+    final alternateDsh = [for (final b in backends) if (!dshRoute.shows(b.id)) b];
     // The host sheet's split: the native adapters and agy first, other ACP
     // agents with them once installed or detected on disk.
     final main = [
@@ -173,7 +177,7 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
       }
     }
 
-    Widget row(AgentBackendInfo backend) {
+    Widget row(AgentBackendInfo backend, {bool alternate = false}) {
       final progress = installs[backend.id];
       final installing = progress != null;
       final (tone, state) = agentBackendStatus(l10n, backend, installing: installing);
@@ -239,7 +243,7 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
 
       final tile = ListPageRow(
         leading: AgentMark(id: backend.id, label: backend.label),
-        title: backend.label,
+        title: alternate ? '${backend.label} (${backend.id})' : backend.label,
         subtitle: about,
         subtitleColor: showBroken ? colors.danger : null,
         subtitleMaxLines: about.contains('\n') || showBroken ? 2 : 1,
@@ -267,7 +271,8 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
                   ProviderDot(tone),
                   SizedBox(width: isDesktop ? 8 : 6),
                   actionPill(
-                    key: ValueKey('agent-use-${backend.id}'),
+                    // Raw 'dsh' and the native row must not share a key.
+                    key: ValueKey(alternate ? 'agent-use-alternate-${backend.id}' : 'agent-use-${backend.id}'),
                     label: l10n.agentsUse,
                     primary: true,
                     onPressed: () => unawaited(useEngine(backend.id)),
@@ -361,6 +366,7 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
           title: l10n.agentBackendMore,
           children: [
             for (final backend in more) row(backend),
+            for (final backend in alternateDsh) row(backend, alternate: true),
             ListPageRow(
               leading: const AgentMark.icon(AppIcons.configure),
               title: l10n.agentCustomTitle,
@@ -447,15 +453,20 @@ Future<void> showStartupAgentSheet(BuildContext context, WidgetRef ref) async {
   final host = ref.read(activeHostProvider);
   final isAgentsOnlySsh =
       host.kind == HostKind.ssh && ref.read(hostsProvider).sshById(host.id)?.dshMode == SshDshMode.none;
-  final acpDshInstalled =
-      liveBackends.any((b) => b.id == acpDshBackendId && b.installed) ||
-      known.any((a) => a.id == acpDshBackendId);
-  final showNativeDsh = (!isAgentsOnlySsh && (hasNativeDsh || !acpDshInstalled)) || current == dshStartupAgentId;
+  final dshRoute = DshEngineRoute.resolve(!isAgentsOnlySsh && hasNativeDsh, [
+    for (final b in liveBackends) if (b.installed) b.id,
+    for (final a in known) a.id,
+  ]);
+  final showNativeDsh = (!isAgentsOnlySsh && dshRoute == DshEngineRoute.native) || current == dshStartupAgentId;
+  // 'dsh' is already the persisted *native* startup sentinel. The separate
+  // last-used setting can store the raw remote ID, but pinning it would silently
+  // route to native DSH on restart. Never offer an option we cannot persist.
+  bool showStartupBackend(String id) => id != dshStartupAgentId && (id == current || dshRoute.shows(id));
 
   final byId = <String, ({String id, String label, String? subtitle, StatusTone? tone})>{};
   for (final b in liveBackends) {
     if (!b.installed) continue;
-    if (showNativeDsh && b.id == acpDshBackendId && current != b.id) continue;
+    if (!showStartupBackend(b.id)) continue;
     final (tone, state) = agentBackendStatus(l10n, b);
     final signIn = agentSignInSummary(l10n, b);
     final detail = [
@@ -466,7 +477,7 @@ Future<void> showStartupAgentSheet(BuildContext context, WidgetRef ref) async {
   }
   for (final a in known) {
     if (byId.containsKey(a.id)) continue;
-    if (showNativeDsh && a.id == acpDshBackendId && current != a.id) continue;
+    if (!showStartupBackend(a.id)) continue;
     byId[a.id] = (id: a.id, label: a.label, subtitle: null, tone: a.signInMissing ? StatusTone.warn : null);
   }
   if (current != null && current != dshStartupAgentId && !byId.containsKey(current)) {

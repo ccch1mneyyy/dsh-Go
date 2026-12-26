@@ -11,7 +11,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../l10n/l10n.dart';
 import '../../state/agent_backend_state.dart';
 import '../../state/agent_install_state.dart';
-import '../../state/agent_known_state.dart' show acpDshBackendId;
+import '../../state/dsh_engine_route.dart';
 import '../../state/connection_state.dart' show activeConnectionProvider, remoteConnectionProvider;
 import '../../state/hosts_state.dart' show HostKind, activeHostProvider, defaultHostProvider;
 import '../../ui/chat/agent/agent_mark.dart';
@@ -375,10 +375,12 @@ class _ScanState extends ConsumerState<_Scan> {
     final dsh = ref.watch(dshPresenceProvider).value;
     final computerPhase = ref.watch(thisComputerProvider.select((c) => c.phase));
     final starting = computerPhase == ThisComputerPhase.starting;
-    final hideAcpDsh = dsh != null && dsh.installed;
+    final hasNative = dsh?.installed == true;
+    final detected = snapshot.value?.backends ?? const <AgentBackendInfo>[];
+    final dshRoute = DshEngineRoute.resolve(hasNative, detected.where((b) => b.installed).map((b) => b.id));
     final backends = [
-      for (final backend in snapshot.value?.backends ?? const <AgentBackendInfo>[])
-        if ((!hideAcpDsh || backend.id != acpDshBackendId) &&
+      for (final backend in detected)
+        if (((!hasNative && dshRoute == DshEngineRoute.native) || dshRoute.shows(backend.id)) &&
             (!backend.acp || backend.installed || backend.cliFound || backend.isChecking || backend.id == 'acp:agy'))
           backend,
     ];

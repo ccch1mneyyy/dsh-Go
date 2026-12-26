@@ -427,14 +427,15 @@ class DesktopAgentSwitcher extends ConsumerWidget {
         ? known
         : knownAgentsFromBackends(backends ?? const <AgentBackendInfo>[]);
     final hasNativeDsh = ref.watch(activeHostHasNativeDshProvider);
+    final choice = ref.watch(agentBackendChoiceProvider);
     final options = resolveAgentEngineOptions(
       known: effectiveKnown,
       dshLabel: l10n.agentBackendDsh,
       hasNativeDsh: hasNativeDsh,
+      selectedBackend: choice,
     );
     if (options.isEmpty) return const SizedBox.shrink();
 
-    final choice = ref.watch(agentBackendChoiceProvider);
     final chosen = backends?.where((b) => b.id == choice).firstOrNull;
     final live = TickerMode.valuesOf(context).enabled
         ? ref.watch(agentLiveProvider).value ?? const <AgentLiveSession>[]
