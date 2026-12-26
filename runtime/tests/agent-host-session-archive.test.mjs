@@ -3,8 +3,9 @@
 // the host hides the id itself. A permanent delete must never stand in for it.
 import assert from 'node:assert/strict';
 import { homedir, tmpdir } from 'node:os';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { test } from 'node:test';
 
 const ok = reply => { assert.equal(reply.ok, true, JSON.stringify(reply.error)); return reply.result; };
@@ -47,14 +48,19 @@ for (const [name, path] of [['host', '../agent-host/'], ['bridge', '../bridge/ds
       delete: async (...args) => { dangerousDeletes.push(args); },
     });
     const bare = backend('bare', {});
+    const oldsdk = backend('acp:oldsdk', {
+      list: async () => [{ id: 'o-one', cwd: '/work/o' }],
+      archive: async () => { throw Object.assign(new Error('this Claude Agent SDK cannot archive sessions'), { code: 'unsupported' }); },
+    });
     const load = async () => ({
       claudeBackend: claude,
       codexBackend: codex,
       ACP_PRESETS: [
         { key: 'pi', label: 'Pi', command: 'pi-acp', args: [] },
         { key: 'bare', label: 'Bare', command: 'bare-acp', args: [] },
+        { key: 'oldsdk', label: 'Old SDK', command: 'old-sdk-acp', args: [] },
       ],
-      createAcpBackend: spec => (spec.key === 'bare' ? bare : acp),
+      createAcpBackend: spec => (spec.key === 'bare' ? bare : spec.key === 'oldsdk' ? oldsdk : acp),
     });
     const hub = new AgentHub({ dataRoot: root, maxLive: 8, load });
     const ops = createAgentCommands(hub, {});
@@ -114,9 +120,34 @@ for (const [name, path] of [['host', '../agent-host/'], ['bridge', '../bridge/ds
 
     assert.deepEqual(dangerousDeletes, [], 'a catalog delete without archive semantics must not run');
     failed(await call({ op: 'archive', backend: 'bare', sessionId: 'x' }), 'unsupported');
+    failed(await call({ op: 'archive', backend: 'acp:oldsdk', sessionId: 'o-one' }), 'unsupported');
+    assert.deepEqual((await hub.sessions('acp:oldsdk')).map(row => row.id), ['o-one'], 'a refused archive must not hide the session');
     failed(await call({ op: 'archive', backend: 'codex', sessionId: 'gone' }), 'not-found');
     failed(await call({ op: 'archive', backend: 'missing', sessionId: 'one' }), 'unknown-backend');
     failed(await call({ op: 'archive', backend: 'codex' }), 'bad-request');
     failed(await call({ op: 'archive' }), 'bad-request');
+  });
+
+  test(`${name}: Claude catalog archive needs archiveSession and passes dir`, async t => {
+    const sdkDir = mkdtempSync(join(tmpdir(), 'claude-sdk-'));
+    const vendor = await import(new URL(`${path}lib/vendor/agent-backends/agent-backends.mjs`, import.meta.url));
+    t.after(() => {
+      vendor.useClaudeSdkModule(undefined, undefined);
+      rmSync(sdkDir, { recursive: true, force: true });
+    });
+
+    const oldSdk = join(sdkDir, 'old-sdk.mjs');
+    writeFileSync(oldSdk, 'export const listSessions = async () => [];\n');
+    vendor.useClaudeSdkModule(pathToFileURL(oldSdk).href, '0.0.0');
+    await assert.rejects(
+      vendor.claudeBackend.catalog.archive('s-one', '/work/s'),
+      error => error.code === 'unsupported',
+    );
+
+    const newSdk = join(sdkDir, 'new-sdk.mjs');
+    writeFileSync(newSdk, 'export const calls = [];\nexport async function archiveSession(id, options) { calls.push([id, options]); }\n');
+    vendor.useClaudeSdkModule(pathToFileURL(newSdk).href, '1.0.0');
+    await vendor.claudeBackend.catalog.archive('s-one', '/work/s');
+    assert.deepEqual((await import(pathToFileURL(newSdk).href)).calls, [['s-one', { dir: '/work/s' }]]);
   });
 }

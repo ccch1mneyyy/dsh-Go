@@ -1194,8 +1194,14 @@ export class AgentHub {
     const rows = await catalog.list(cwd ? { cwd } : { allProjects: true });
     const row = rows.find(candidate => candidate?.id === sessionId);
     if (row === undefined) throw new AgentError('not-found', `no session ${sessionId} in ${backendId}`);
-    if (ownArchive) await catalog.archive(sessionId, cwd || row.cwd);
-    else if (archiveDelete) await catalog.delete(sessionId, cwd || row.cwd);
+    if (ownArchive) {
+      try {
+        await catalog.archive(sessionId, cwd || row.cwd);
+      } catch (error) {
+        if (error?.code === 'unsupported') throw new AgentError('unsupported', error.message);
+        throw error;
+      }
+    } else if (archiveDelete) await catalog.delete(sessionId, cwd || row.cwd);
     else await this.#archived.add(backendId, sessionId);
     // Cached pages still list the session; the next read refetches from the backend and filters host-side archives.
     this.#catalogs.delete(backendId);

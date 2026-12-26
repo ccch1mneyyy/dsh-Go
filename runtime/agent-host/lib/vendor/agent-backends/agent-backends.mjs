@@ -14282,7 +14282,11 @@ function createClaudeCatalog(deps) {
     },
     async archive(sessionId, cwd) {
       const sdk = await deps.loadSdk();
-      if (typeof sdk.archiveSession !== "function") throw new Error("this Claude Agent SDK cannot archive sessions");
+      if (typeof sdk.archiveSession !== "function") {
+        const error = new Error("this Claude Agent SDK cannot archive sessions");
+        error.code = "unsupported";
+        throw error;
+      }
       await sdk.archiveSession(sessionId, dirOption(cwd));
     },
     async delete(sessionId, cwd) {
