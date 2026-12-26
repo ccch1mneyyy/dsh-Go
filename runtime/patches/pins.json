@@ -907,7 +907,7 @@
     "dsh-schedule.diff": {
       "0.3.0-rc.2": {
         "node_modules/@deepseek-ai/dsh-schedule/lib/index.js": {
-          "after": "312a13fa64f0685aae3eab4536429a803c8e63f6c7f15d8845340cdd6ed94d95",
+          "after": "e634602c720239029a4729a92693304b70bd855e8595086591aad05026a564bf",
           "before": "0f088872a0f7295565b90c6eb7e93f6c5afd810b2904b41df795cecc0403c52f"
         }
       }
