@@ -438,6 +438,21 @@ export function createAgentCommands(hub, {
       if (limit !== undefined && !(Number.isInteger(limit) && limit > 0)) throw bad('limit must be a positive integer');
       return hub.preview(str(message.backend, 128) ?? '', sessionId, { cwd: folderOf(str(message.cwd)), limit });
     },
+    // Archives a saved session: catalog.archive (Claude), an archive-declared catalog.delete (Codex), or
+    // hidden on this host (ACP). Accepts `key` (a live session key, `backend/sessionId`) as an alternative
+    // to `backend` + `sessionId`.
+    async archive(message) {
+      let backend = str(message.backend, 128) ?? '';
+      let sessionId = str(message.sessionId, 512);
+      const key = str(message.key, 1024);
+      if (!sessionId && key) {
+        const cut = key.indexOf('/');
+        if (cut > 0) { backend ||= key.slice(0, cut); sessionId = key.slice(cut + 1); }
+      }
+      if (!backend) throw bad('backend is required');
+      if (!sessionId) throw bad('sessionId is required');
+      return hub.archive(backend, sessionId, { cwd: folderOf(str(message.cwd)) });
+    },
     async install(message) {
       const backend = str(message.backend, 128) ?? '';
       return hub.install(backend, progress => push({ op: 'install-progress', backend, requestId: message.id, ...progress }));

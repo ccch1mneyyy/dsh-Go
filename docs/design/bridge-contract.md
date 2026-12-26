@@ -487,6 +487,12 @@ Claude 和 Codex 自己排队：回合进行中收到的 `followup` / `steer` �
 
 能力里另有 `fork`、`rewind` 两个布尔值，只表示后端有此能力；主机还没有对应操作。
 
+## 外部 Agent 会话归档
+
+channel 的 `archive` 接受 `{backend,sessionId,cwd?}` 或 `{key}`（`backend/sessionId`），成功回 `{archived:true,backend,sessionId}`。主机用后端目录确认会话存在（没有 `catalog.list` 的后端回 `unsupported`；会话不在目录里回 `not-found`），再按后端能力归档：目录有 `archive(sessionId, cwd)` 时调它（Claude 的 SDK `archiveSession`）；否则目录声明了 `deleteAction:'archive'` 时调它的 `delete`（Codex 的 `thread/archive`）；两者都没有时只在主机记下已归档的会话 ID（`archived-sessions.json`，ACP 后端），后端自己的会话与存储原样不动，之后的 `sessions` 与缓存页都过滤掉它。任何路径都不把 `catalog.delete` 的永久删除当归档，也不以永久删除代替。归档后清除该后端的分页目录缓存，下一次 `sessions` 重新读取。
+
+App 的外部 Agent 会话长按菜单提供归档，当前对话和正在运行的会话禁用该操作；旧主机缺命令时提示更新主机。成功后移除该行并显示完成提示，失败保留该行。归档语义由后端决定，此操作不承诺撤销或恢复入口。
+
 ## 外部 Agent 会话费用
 
 `GET /dsh-go/v1/agent-backends` 的 `live` 列表、channel 的 `list.live`、`open` / `attach` 快照和 `events` 信封都携带 `cost`：没有收到费用报告时为 `null`，否则为公开 `CostReport` 的完整 `{amount,currency,source}`。`amount` 保留原值（含 0 和有限负值），`currency` 保留后端单位，不默认 USD；`source` 为 `backend` 或 `estimate`。客户端应整份替换报告，不把累计金额再次相加；旧主机省略该字段也表示未知。

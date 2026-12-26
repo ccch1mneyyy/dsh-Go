@@ -42,6 +42,7 @@ import { activeApiKey, agyApiKeyEnv, API_KEY_BACKENDS, listApiKeys, removeApiKey
 import { attachCustomAcpEnv, attachPresetAcpChannel, channelHomeSlug, cleanChannelHome, resolveAcpChannelEnv, resolveQwenArgs } from './acp-env.js';
 import { detectOAuth, nativeProtocolOf } from './oauth-detect.js';
 import { Asks, permissionOf } from './asks.js';
+import { ArchivedSessions } from './archived-sessions.js';
 import { AgentError } from './errors.js';
 import { createHandoff } from './handoff.js';
 import { decodeImages, imageLimits, StagedImages } from './image-input.js';
@@ -172,6 +173,7 @@ export class AgentHub {
   #cliEnv;
   #wslScanner;
   #sessionModes;
+  #archived;
   #detected = new Map();
   #detecting = new Set();
   #detectPending = new Map();
@@ -269,6 +271,7 @@ export class AgentHub {
     this.#idleMs = idleMs ?? (this.#phone ? 10 : 30) * 60_000;
     this.#settings = new SessionSettings(dataRoot, { idleMinutes: this.#idleMs / 60_000, maxLive: this.#maxLive });
     this.#sessionModes = new SessionModes(dataRoot);
+    this.#archived = new ArchivedSessions(dataRoot);
     this.#load = load ?? (() => import(VENDOR.href));
     this.#gatewayFactory = gatewayFactory ?? (() => import('./gateway.js'));
     this.#mcpServers = mcpServers;
@@ -1174,6 +1177,31 @@ export class AgentHub {
     };
   }
 
+  /**
+   * Archives a saved session: through the catalog's own archive when it has one, else by hiding the id on
+   * this host. A catalog's permanent delete is never used unless it declares itself an archive.
+   */
+  async archive(backendId, sessionId, { cwd } = {}) {
+    const backend = (await this.#backends()).backends.get(backendId);
+    if (this.#disposed) throw new AgentError('disposed', 'agent hub is closed');
+    if (backend === undefined) throw new AgentError('unknown-backend', `unknown backend ${backendId}`);
+    const catalog = backend.catalog;
+    if (typeof catalog?.list !== 'function') {
+      throw new AgentError('unsupported', `${backendId} cannot archive sessions`);
+    }
+    const ownArchive = typeof catalog.archive === 'function';
+    const archiveDelete = !ownArchive && catalog.deleteAction === 'archive' && typeof catalog.delete === 'function';
+    const rows = await catalog.list(cwd ? { cwd } : { allProjects: true });
+    const row = rows.find(candidate => candidate?.id === sessionId);
+    if (row === undefined) throw new AgentError('not-found', `no session ${sessionId} in ${backendId}`);
+    if (ownArchive) await catalog.archive(sessionId, cwd || row.cwd);
+    else if (archiveDelete) await catalog.delete(sessionId, cwd || row.cwd);
+    else await this.#archived.add(backendId, sessionId);
+    // Cached pages still list the session; the next read refetches from the backend and filters host-side archives.
+    this.#catalogs.delete(backendId);
+    return { archived: true, backend: backendId, sessionId };
+  }
+
   /** The backend's own session catalog (resume picker), when it has one. */
   async sessions(backendId, { cwd, locale, cached = false, onRefresh, signal } = {}) {
     const backend = (await this.#backends()).backends.get(backendId);
@@ -1197,7 +1225,12 @@ export class AgentHub {
         .then(raw => normalizeCatalogRows(raw, {
           backendId, cwd, dshCache: this.#dshCache,
           dshHome: backendId === 'acp:dsh' ? this.#cliEnvDelta().DSH_HOME : undefined,
-        }));
+        }))
+        // Host-side archives (backends without their own) stay out of every page, cached ones included.
+        .then(async rows => {
+          const archived = await this.#archived.ids(backendId);
+          return archived.size === 0 ? rows : rows.filter(row => !archived.has(row.id));
+        });
       const querying = query.catch(() => {}).finally(() => this.#querying.delete(querying));
       this.#querying.add(querying);
       const rows = await query;
@@ -2000,7 +2033,7 @@ export class AgentHub {
           new Promise(resolve => { probeTimer = setTimeout(resolve, 5_000); probeTimer.unref?.(); }),
         ]).finally(() => clearTimeout(probeTimer))
       : undefined;
-    await Promise.all([this.#opening, this.#channelOps, ...this.#prefsOps.values(), this.#settings.pending, this.#cliPaths.pending, this.#sessionModes.pending, this.#peerDefaults?.pending, probeGrace, ...[...this.#installing.values()].map(job => job.promise.catch(() => {})), this.#login.dispose(), ...[...this.#live.keys()].map(key => this.close(key))]);
+    await Promise.all([this.#opening, this.#channelOps, ...this.#prefsOps.values(), this.#settings.pending, this.#cliPaths.pending, this.#sessionModes.pending, this.#archived.pending, this.#peerDefaults?.pending, probeGrace, ...[...this.#installing.values()].map(job => job.promise.catch(() => {})), this.#login.dispose(), ...[...this.#live.keys()].map(key => this.close(key))]);
     await Promise.all(this.#closing);
     await this.#gateway?.close().catch(() => {});
     await this.#peerServer?.close();

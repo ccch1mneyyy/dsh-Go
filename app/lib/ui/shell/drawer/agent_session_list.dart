@@ -14,6 +14,7 @@ import '../../../state/agent_backend_state.dart';
 import '../../../state/hosts_state.dart';
 import '../../../state/session_search.dart' show folderLabel;
 import '../../../state/workspaces_state.dart';
+import '../../common/app_sheet.dart';
 import '../../common/empty_view.dart';
 import '../../common/pressable.dart';
 import '../../common/status_dot.dart';
@@ -106,12 +107,23 @@ class AgentSessionsController extends Notifier<AgentSessionsState> {
   /// The list kept from the last launch.
   Future<void> _recall(String id) async {
     try {
-      final stored = (await SharedPreferences.getInstance()).getString(_prefName);
-      final rows = stored == null ? null : (jsonDecode(stored) as Map)[cwd ?? ''];
+      final stored = (await SharedPreferences.getInstance()).getString(
+        _prefName,
+      );
+      final rows = stored == null
+          ? null
+          : (jsonDecode(stored) as Map)[cwd ?? ''];
       if (!ref.mounted || id != _id || state.loaded || rows is! Map) return;
-      final sessions = [for (final row in rows['rows'] as List) AgentSessionSummary.fromJson(row)];
+      final sessions = [
+        for (final row in rows['rows'] as List)
+          AgentSessionSummary.fromJson(row),
+      ];
       _memory[id] = sessions;
-      state = AgentSessionsState(sessions: sessions, loaded: true, refreshing: state.refreshing);
+      state = AgentSessionsState(
+        sessions: sessions,
+        loaded: true,
+        refreshing: state.refreshing,
+      );
     } catch (_) {
       // No preferences here, or an unreadable value: the Host's list will do.
     }
@@ -128,12 +140,54 @@ class AgentSessionsController extends Notifier<AgentSessionsState> {
     return _asking = mine;
   }
 
+  /// Archives [session] in its own backend, then removes the confirmed row.
+  Future<void> archive(AgentSessionSummary session) async {
+    final id = _id;
+    final client = _client;
+    final backend = _backend;
+    if (id == null || client == null) {
+      throw const DshTransportException(
+        'agent session archive is not connected',
+      );
+    }
+    final asking = _asking;
+    if (asking != null) await asking;
+    final channel = client.openAgentChannel();
+    try {
+      await channel.archive(
+        backend,
+        session.id,
+        cwd: session.cwd.isEmpty ? null : session.cwd,
+      );
+    } finally {
+      unawaited(channel.dispose());
+    }
+    _forgetArchived(session.id);
+    if (!ref.mounted || id != _id) return;
+    final sessions = [...state.sessions]
+      ..removeWhere((candidate) => candidate.id == session.id);
+    _memory[id] = sessions;
+    state = AgentSessionsState(sessions: sessions, loaded: true);
+    unawaited(_keep(sessions, archivedId: session.id));
+  }
+
+  void _forgetArchived(String sessionId) {
+    final prefix = '$_prefName\n';
+    for (final entry in _memory.entries.toList()) {
+      if (!entry.key.startsWith(prefix)) continue;
+      _memory[entry.key] = [...entry.value]
+        ..removeWhere((candidate) => candidate.id == sessionId);
+    }
+    _askedAt.removeWhere((key, _) => key.startsWith(prefix));
+  }
+
   /// [refresh], unless the Host was asked a moment ago and nothing has
   /// happened since: the list coming into view. Always fetches when nothing is loaded yet.
   void refreshIfStale() {
     if (_id == null || _client == null) return;
     final at = _askedAt[_id];
-    if (!state.loaded || at == null || DateTime.now().difference(at) > _fresh) unawaited(refresh());
+    if (!state.loaded || at == null || DateTime.now().difference(at) > _fresh)
+      unawaited(refresh());
   }
 
   /// [refresh] in a second (what just happened has reached the agent's
@@ -153,14 +207,25 @@ class AgentSessionsController extends Notifier<AgentSessionsState> {
     final client = _client;
     final backend = _backend;
     if (id == null || client == null) return;
-    if (!state.refreshing) state = AgentSessionsState(sessions: state.sessions, loaded: state.loaded, refreshing: true);
+    if (!state.refreshing)
+      state = AgentSessionsState(
+        sessions: state.sessions,
+        loaded: state.loaded,
+        refreshing: true,
+      );
     final lang = appL10n.localeName.startsWith('zh') ? 'zh' : 'en';
     try {
-      final listed = await client.agentBackendSessions(backend, cwd: cwd, lang: lang);
+      final listed = await client.agentBackendSessions(
+        backend,
+        cwd: cwd,
+        lang: lang,
+      );
       if (!ref.mounted || id != _id) return;
       final sessions = [...listed]
         ..sort(
-          (a, b) => (_validUpdatedAt(b.updatedAt) ?? DateTime(0)).compareTo(_validUpdatedAt(a.updatedAt) ?? DateTime(0)),
+          (a, b) => (_validUpdatedAt(b.updatedAt) ?? DateTime(0)).compareTo(
+            _validUpdatedAt(a.updatedAt) ?? DateTime(0),
+          ),
         );
       _memory[id] = sessions;
       // Stamp freshness only after a completed fetch so a cancelled or disposed request never
@@ -171,18 +236,45 @@ class AgentSessionsController extends Notifier<AgentSessionsState> {
     } catch (_) {
       _askedAt.remove(id);
       if (!ref.mounted || id != _id) return;
-      state = AgentSessionsState(sessions: state.sessions, loaded: state.loaded, failed: true);
+      state = AgentSessionsState(
+        sessions: state.sessions,
+        loaded: state.loaded,
+        failed: true,
+      );
     }
   }
 
   /// Into the preferences, beside this agent's other folders' lists.
-  Future<void> _keep(List<AgentSessionSummary> sessions) async {
+  Future<void> _keep(
+    List<AgentSessionSummary> sessions, {
+    String? archivedId,
+  }) async {
     final name = _prefName;
     try {
       final prefs = await SharedPreferences.getInstance();
       final stored = prefs.getString(name);
-      final lists = <String, Object?>{...?(stored == null ? null : jsonDecode(stored) as Map<String, Object?>?)};
-      lists[cwd ?? ''] = {
+      final previous = stored == null
+          ? null
+          : jsonDecode(stored) as Map<String, Object?>;
+      final currentKey = cwd ?? '';
+      final lists = <String, Object?>{};
+      for (final entry in (previous ?? const <String, Object?>{}).entries) {
+        final value = entry.value;
+        if (archivedId == null || value is! Map || entry.key == currentKey) {
+          lists[entry.key] = value;
+          continue;
+        }
+        final rows = value['rows'];
+        lists[entry.key] = {
+          ...value,
+          if (rows is List)
+            'rows': [
+              for (final row in rows)
+                if (row is! Map || row['id'] != archivedId) row,
+            ],
+        };
+      }
+      lists[currentKey] = {
         'at': DateTime.now().millisecondsSinceEpoch,
         'rows': [
           for (final session in sessions.take(_keptRows))
@@ -190,91 +282,110 @@ class AgentSessionsController extends Notifier<AgentSessionsState> {
               'id': session.id,
               'title': session.title,
               'cwd': session.cwd,
-              'updatedAt': ?_validUpdatedAt(session.updatedAt)?.millisecondsSinceEpoch,
+              'updatedAt': ?_validUpdatedAt(session.updatedAt)
+                  ?.millisecondsSinceEpoch,
               'model': ?session.model,
             },
         ],
       };
       // The folders looked at longest ago go.
       final byAge = lists.keys.toList()
-        ..sort((a, b) => ((lists[b] as Map)['at'] as int).compareTo((lists[a] as Map)['at'] as int));
+        ..sort(
+          (a, b) => ((lists[b] as Map)['at'] as int).compareTo(
+            (lists[a] as Map)['at'] as int,
+          ),
+        );
       byAge.skip(_keptLists).forEach(lists.remove);
       await prefs.setString(name, jsonEncode(lists));
     } catch (_) {}
   }
 }
 
-final agentSessionsProvider = NotifierProvider.autoDispose.family<AgentSessionsController, AgentSessionsState, String?>(
-  AgentSessionsController.new,
-);
+final agentSessionsProvider = NotifierProvider.autoDispose
+    .family<AgentSessionsController, AgentSessionsState, String?>(
+      AgentSessionsController.new,
+    );
 
 /// A row of an agent's session list.
-typedef AgentSessionRow = ({AgentSessionSummary session, bool running, bool current});
+typedef AgentSessionRow = ({
+  AgentSessionSummary session,
+  bool running,
+  bool current,
+});
 
 String _folder(String? path) => (path ?? '').replaceAll(RegExp(r'[/\\]+$'), '');
 
-DateTime? _validUpdatedAt(DateTime? at) => at != null && at.millisecondsSinceEpoch > 0 ? at : null;
+DateTime? _validUpdatedAt(DateTime? at) =>
+    at != null && at.millisecondsSinceEpoch > 0 ? at : null;
 
 /// [agentSessionsProvider]'s list as it reads now: with the conversation on
 /// screen as the chat has it (its title, its last turn, whether it runs; a
 /// new one is there as soon as it has a session), newest first.
-final agentSessionRowsProvider = Provider.autoDispose.family<List<AgentSessionRow>, String?>((ref, cwd) {
-  final list = ref.watch(agentSessionsProvider(cwd));
-  final backend = ref.watch(activeAgentBackendProvider);
-  final view = ref.watch(
-    agentChatProvider.select(
-      (v) => (
-        id: v.sessionId,
-        title: v.title ?? '',
-        cwd: v.cwd,
-        running: v.running,
-        at: v.turns.lastOrNull?.end ?? v.turns.lastOrNull?.start,
-      ),
-    ),
-  );
-  // The other sessions running on the Host, as it said when it was last
-  // asked which agents it has (asking again would detect them all again).
-  final live = ref.watch(
-    agentBackendsProvider.select(
-      (s) => {
-        for (final session in s.value?.live ?? const <AgentLiveSession>[])
-          if (session.backendId == backend) session.sessionId: session.status,
-      },
-    ),
-  );
-  final sessions = [...list.sessions];
-  final current = view.id;
-  if (current != null) {
-    final at = sessions.indexWhere((s) => s.id == current);
-    final listed = at < 0 ? null : sessions[at];
-    if (listed != null || cwd == null || _folder(view.cwd) == _folder(cwd)) {
-      final seen = _validUpdatedAt(listed?.updatedAt);
-      final turnAt = _validUpdatedAt(view.at);
-      final now = AgentSessionSummary(
-        id: current,
-        title: view.title.isNotEmpty ? view.title : listed?.title ?? '',
-        cwd: listed?.cwd ?? view.cwd ?? '',
-        updatedAt: turnAt != null && (seen == null || turnAt.isAfter(seen)) ? turnAt : seen,
-        model: listed?.model,
+final agentSessionRowsProvider = Provider.autoDispose
+    .family<List<AgentSessionRow>, String?>((ref, cwd) {
+      final list = ref.watch(agentSessionsProvider(cwd));
+      final backend = ref.watch(activeAgentBackendProvider);
+      final view = ref.watch(
+        agentChatProvider.select(
+          (v) => (
+            id: v.sessionId,
+            title: v.title ?? '',
+            cwd: v.cwd,
+            running: v.running,
+            at: v.turns.lastOrNull?.end ?? v.turns.lastOrNull?.start,
+          ),
+        ),
       );
-      listed == null ? sessions.add(now) : sessions[at] = now;
-      // One that has not had a turn yet is the newest there is.
-      DateTime when(AgentSessionSummary s) =>
-          _validUpdatedAt(s.updatedAt) ?? (s.id == current ? DateTime(9999) : DateTime(0));
-      sessions.sort((a, b) => when(b).compareTo(when(a)));
-    }
-  }
-  return [
-    for (final session in sessions)
-      (
-        session: session,
-        current: session.id == current,
-        running: session.id == current
-            ? view.running
-            : live[session.id] == 'running' || live[session.id] == 'requires-action',
-      ),
-  ];
-});
+      // The other sessions running on the Host, as it said when it was last
+      // asked which agents it has (asking again would detect them all again).
+      final live = ref.watch(
+        agentBackendsProvider.select(
+          (s) => {
+            for (final session in s.value?.live ?? const <AgentLiveSession>[])
+              if (session.backendId == backend)
+                session.sessionId: session.status,
+          },
+        ),
+      );
+      final sessions = [...list.sessions];
+      final current = view.id;
+      if (current != null) {
+        final at = sessions.indexWhere((s) => s.id == current);
+        final listed = at < 0 ? null : sessions[at];
+        if (listed != null ||
+            cwd == null ||
+            _folder(view.cwd) == _folder(cwd)) {
+          final seen = _validUpdatedAt(listed?.updatedAt);
+          final turnAt = _validUpdatedAt(view.at);
+          final now = AgentSessionSummary(
+            id: current,
+            title: view.title.isNotEmpty ? view.title : listed?.title ?? '',
+            cwd: listed?.cwd ?? view.cwd ?? '',
+            updatedAt: turnAt != null && (seen == null || turnAt.isAfter(seen))
+                ? turnAt
+                : seen,
+            model: listed?.model,
+          );
+          listed == null ? sessions.add(now) : sessions[at] = now;
+          // One that has not had a turn yet is the newest there is.
+          DateTime when(AgentSessionSummary s) =>
+              _validUpdatedAt(s.updatedAt) ??
+              (s.id == current ? DateTime(9999) : DateTime(0));
+          sessions.sort((a, b) => when(b).compareTo(when(a)));
+        }
+      }
+      return [
+        for (final session in sessions)
+          (
+            session: session,
+            current: session.id == current,
+            running: session.id == current
+                ? view.running
+                : live[session.id] == 'running' ||
+                      live[session.id] == 'requires-action',
+          ),
+      ];
+    });
 
 /// The drawer's conversation list while an external agent engine is in use.
 class AgentSessionDrawerList extends ConsumerStatefulWidget {
@@ -283,14 +394,71 @@ class AgentSessionDrawerList extends ConsumerStatefulWidget {
   final VoidCallback onClose;
 
   @override
-  ConsumerState<AgentSessionDrawerList> createState() => _AgentSessionDrawerListState();
+  ConsumerState<AgentSessionDrawerList> createState() =>
+      _AgentSessionDrawerListState();
 }
 
-class _AgentSessionDrawerListState extends ConsumerState<AgentSessionDrawerList> {
+class _AgentSessionDrawerListState
+    extends ConsumerState<AgentSessionDrawerList> {
   /// The drawer is open (it stays mounted while closed), and the list it
   /// was last open on.
   bool _shown = false;
   Object? _list;
+
+  Future<void> _showActions(AgentSessionRow row, String? cwd) async {
+    final l10n = context.l10n;
+    final canArchive = !row.current && !row.running;
+    final archive = await showAppSheet<bool>(
+      context,
+      builder: (sheet) => SafeArea(
+        top: false,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SheetHeader(
+              agentSessionTitle(row.session, empty: l10n.commonNewChat),
+            ),
+            SheetGroup(
+              children: [
+                ListTile(
+                  key: const ValueKey('agent-session-archive'),
+                  enabled: canArchive,
+                  leading: const Icon(AppIcons.archive),
+                  title: Text(l10n.shellArchive),
+                  subtitle: row.running
+                      ? Text(l10n.commonRunning)
+                      : row.current
+                      ? Text(l10n.catalogCurrentChat)
+                      : null,
+                  onTap: canArchive ? () => Navigator.pop(sheet, true) : null,
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || archive != true) return;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    try {
+      await ref.read(agentSessionsProvider(cwd).notifier).archive(row.session);
+    } catch (error) {
+      if (!mounted) return;
+      messenger?.showSnackBar(
+        SnackBar(content: Text(_agentArchiveFailureText(context, error))),
+      );
+      return;
+    }
+    if (!mounted) return;
+    messenger?.showSnackBar(
+      SnackBar(
+        content: Text(
+          context.l10n.shellChatArchived(agentSessionTitle(row.session)),
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -298,7 +466,10 @@ class _AgentSessionDrawerListState extends ConsumerState<AgentSessionDrawerList>
     final backend = ref.watch(activeAgentBackendProvider)!;
     final cwd = ref.watch(selectedWorkspaceProvider)?.path;
     final label = ref.watch(
-      agentBackendsProvider.select((s) => s.value?.backends.where((b) => b.id == backend).firstOrNull?.label),
+      agentBackendsProvider.select(
+        (s) =>
+            s.value?.backends.where((b) => b.id == backend).firstOrNull?.label,
+      ),
     );
     final list = ref.watch(agentSessionsProvider(cwd));
     final rows = ref.watch(agentSessionRowsProvider(cwd));
@@ -306,13 +477,19 @@ class _AgentSessionDrawerListState extends ConsumerState<AgentSessionDrawerList>
 
     // Opened, reconnected, or on another list while open: what changed on the Host
     // meanwhile is asked for behind the rows. Closed, nothing is asked.
-    final shown = TickerMode.valuesOf(context).enabled && ModalRoute.isCurrentOf(context) != false;
-    final client = ref.watch(agentBackendsConnectionProvider.select((c) => c?.client));
+    final shown =
+        TickerMode.valuesOf(context).enabled &&
+        ModalRoute.isCurrentOf(context) != false;
+    final client = ref.watch(
+      agentBackendsConnectionProvider.select((c) => c?.client),
+    );
     final which = (ref.watch(activeHostProvider), client, backend, cwd);
-    final needsInitialLoad = client != null && !list.loaded && !list.refreshing && !list.failed;
+    final needsInitialLoad =
+        client != null && !list.loaded && !list.refreshing && !list.failed;
     if (shown && (!_shown || which != _list || needsInitialLoad)) {
       scheduleMicrotask(() {
-        if (mounted) ref.read(agentSessionsProvider(cwd).notifier).refreshIfStale();
+        if (mounted)
+          ref.read(agentSessionsProvider(cwd).notifier).refreshIfStale();
       });
     }
     _shown = shown;
@@ -324,7 +501,8 @@ class _AgentSessionDrawerListState extends ConsumerState<AgentSessionDrawerList>
       _shown ? sessions.refreshSoon() : sessions.markStale();
     });
 
-    if (rows.isEmpty && !list.loaded && !list.failed) return const AgentSessionSkeleton();
+    if (rows.isEmpty && !list.loaded && !list.failed)
+      return const AgentSessionSkeleton();
     return RefreshIndicator(
       onRefresh: sessions.refresh,
       child: ListView(
@@ -345,7 +523,8 @@ class _AgentSessionDrawerListState extends ConsumerState<AgentSessionDrawerList>
               padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
               child: Text(
                 l10n.agentBackendHistoryEmpty,
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(color: DshColors.of(context).textTertiary),
+                style: Theme.of(context).textTheme.bodySmall
+                    ?.copyWith(color: DshColors.of(context).textTertiary),
               ),
             ),
           for (final row in rows)
@@ -354,8 +533,12 @@ class _AgentSessionDrawerListState extends ConsumerState<AgentSessionDrawerList>
               row: row,
               // Inside one folder every row would say the same.
               folder: cwd == null,
+              onLongPress: () => unawaited(_showActions(row, cwd)),
               onTap: () {
-                if (!row.current) unawaited(ref.read(agentChatProvider.notifier).resume(row.session));
+                if (!row.current)
+                  unawaited(
+                    ref.read(agentChatProvider.notifier).resume(row.session),
+                  );
                 widget.onClose();
               },
             ),
@@ -365,7 +548,23 @@ class _AgentSessionDrawerListState extends ConsumerState<AgentSessionDrawerList>
   }
 }
 
-String _localizeWorkspaceName(String name) => name == 'default-workspace' ? defaultWorkspaceTitle : name;
+String _agentArchiveFailureText(BuildContext context, Object error) {
+  final l10n = context.l10n;
+  return switch (error) {
+    DshRemoteException(
+      code: 'agent-backends/unsupported' || 'agent-backends/unknown-op',
+    ) =>
+      l10n.agentInventoryUpdateHostHint,
+    DshRemoteException(code: 'agent-backends/not-found') =>
+      l10n.shellDeleteNotFound,
+    DshRemoteException(:final code) when code.endsWith('/writer-held') =>
+      l10n.shellDeleteWriterHeld,
+    _ => l10n.shellArchiveFailed,
+  };
+}
+
+String _localizeWorkspaceName(String name) =>
+    name == 'default-workspace' ? defaultWorkspaceTitle : name;
 
 String? _sessionFolderLabel(String cwd) => switch (folderLabel(cwd)) {
   final label? => _localizeWorkspaceName(label),
@@ -381,22 +580,37 @@ String agentSessionTitle(AgentSessionSummary session, {String? empty}) {
 }
 
 /// [AgentSessionSummary]'s second line: when it last moved, and where it runs.
-String agentSessionDetail(AgentSessionSummary session, {bool folder = true, bool path = false}) {
+String agentSessionDetail(
+  AgentSessionSummary session, {
+  bool folder = true,
+  bool path = false,
+}) {
   final updatedAt = _validUpdatedAt(session.updatedAt);
-  final rawLocation = folder && session.cwd.isNotEmpty ? (path ? session.cwd : _sessionFolderLabel(session.cwd)) : null;
+  final rawLocation = folder && session.cwd.isNotEmpty
+      ? (path ? session.cwd : _sessionFolderLabel(session.cwd))
+      : null;
   final title = session.title.trim();
   final displayTitle = title.isEmpty ? null : _localizeWorkspaceName(title);
-  final location = rawLocation != null && rawLocation != displayTitle ? rawLocation : null;
+  final location = rawLocation != null && rawLocation != displayTitle
+      ? rawLocation
+      : null;
   return [if (updatedAt != null) formatWhen(updatedAt), ?location].join(' · ');
 }
 
 /// One of an agent's sessions in the drawer: [SessionTile]'s row with a quiet
 /// line under the title (时间 · 文件夹).
 class AgentSessionTile extends StatelessWidget {
-  const AgentSessionTile({super.key, required this.row, required this.onTap, this.folder = true});
+  const AgentSessionTile({
+    super.key,
+    required this.row,
+    required this.onTap,
+    this.onLongPress,
+    this.folder = true,
+  });
 
   final AgentSessionRow row;
   final VoidCallback onTap;
+  final VoidCallback? onLongPress;
 
   /// Whether the second line names the folder.
   final bool folder;
@@ -412,6 +626,7 @@ class AgentSessionTile extends StatelessWidget {
     final title = agentSessionTitle(row.session, empty: l10n.commonNewChat);
     final detail = agentSessionDetail(row.session, folder: folder);
     final tap = feelTap(onTap);
+    final press = feelPress(onLongPress);
     final desktop = isDesktop;
     final dark = theme.brightness == Brightness.dark;
     return Semantics(
@@ -423,6 +638,7 @@ class AgentSessionTile extends StatelessWidget {
       ].join(l10n.shellSemanticsSeparator),
       button: true,
       onTap: tap,
+      onLongPress: press,
       excludeSemantics: true,
       child: Pressable(
         scale: 0.985,
@@ -431,10 +647,14 @@ class AgentSessionTile extends StatelessWidget {
           type: MaterialType.transparency,
           child: InkWell(
             onTap: tap,
+            onLongPress: press,
+            enableFeedback: press == null,
             customBorder: shape,
             mouseCursor: desktop ? SystemMouseCursors.click : null,
             hoverColor: desktop ? desktopHoverFill(context) : null,
-            highlightColor: desktop ? desktopHoverFill(context, pressed: true) : null,
+            highlightColor: desktop
+                ? desktopHoverFill(context, pressed: true)
+                : null,
             // Ink, so the splash draws over the fill; the fill fades in and out.
             child: TweenAnimationBuilder<double>(
               tween: Tween(end: row.current ? 1 : 0),
@@ -446,7 +666,9 @@ class AgentSessionTile extends StatelessWidget {
                     ? RoundedSuperellipseBorder(
                         borderRadius: AppShape.radiusMd,
                         side: BorderSide(
-                          color: scheme.primary.withValues(alpha: (dark ? 0.22 : 0.14) * t),
+                          color: scheme.primary.withValues(
+                            alpha: (dark ? 0.22 : 0.14) * t,
+                          ),
                           width: 0.5,
                         ),
                       )
@@ -475,9 +697,15 @@ class AgentSessionTile extends StatelessWidget {
                             fontSize: 15,
                             height: 1.4,
                             color: scheme.onSurface,
-                            fontWeight: row.current ? FontWeight.w600 : FontWeight.w400,
+                            fontWeight: row.current
+                                ? FontWeight.w600
+                                : FontWeight.w400,
                           ),
-                          child: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
+                          child: Text(
+                            title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
                         ),
                         if (detail.isNotEmpty)
                           Text(
@@ -499,7 +727,10 @@ class AgentSessionTile extends StatelessWidget {
                         ? const Padding(
                             key: ValueKey('running'),
                             padding: EdgeInsets.only(left: 10),
-                            child: StatusDot(tone: StatusTone.busy, size: SessionTile.dot),
+                            child: StatusDot(
+                              tone: StatusTone.busy,
+                              size: SessionTile.dot,
+                            ),
                           )
                         : const SizedBox.shrink(key: ValueKey('none')),
                   ),
@@ -526,8 +757,12 @@ class AgentSessionSkeleton extends StatefulWidget {
   State<AgentSessionSkeleton> createState() => _AgentSessionSkeletonState();
 }
 
-class _AgentSessionSkeletonState extends State<AgentSessionSkeleton> with SingleTickerProviderStateMixin {
-  late final AnimationController _breath = AnimationController(vsync: this, duration: AppMotion.breath);
+class _AgentSessionSkeletonState extends State<AgentSessionSkeleton>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _breath = AnimationController(
+    vsync: this,
+    duration: AppMotion.breath,
+  );
   late final Animation<double> _opacity = _breath.drive(
     Tween(begin: 0.55, end: 1.0).chain(CurveTween(curve: AppMotion.std)),
   );
@@ -553,7 +788,9 @@ class _AgentSessionSkeletonState extends State<AgentSessionSkeleton> with Single
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final fill = scheme.onSurface.withValues(alpha: scheme.brightness == Brightness.dark ? 0.09 : 0.07);
+    final fill = scheme.onSurface.withValues(
+      alpha: scheme.brightness == Brightness.dark ? 0.09 : 0.07,
+    );
     Widget bar(double width, double height) => Container(
       width: width,
       height: height,
@@ -574,7 +811,10 @@ class _AgentSessionSkeletonState extends State<AgentSessionSkeleton> with Single
               children: [
                 Padding(
                   padding: const EdgeInsets.only(top: 19, bottom: 9),
-                  child: Align(alignment: Alignment.centerLeft, child: bar(28, 8)),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: bar(28, 8),
+                  ),
                 ),
                 for (final w in widths)
                   SizedBox(
@@ -582,7 +822,11 @@ class _AgentSessionSkeletonState extends State<AgentSessionSkeleton> with Single
                     child: Column(
                       mainAxisAlignment: MainAxisAlignment.center,
                       crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [bar(row * w, 10), const SizedBox(height: 10), bar(row * w * 0.45, 8)],
+                      children: [
+                        bar(row * w, 10),
+                        const SizedBox(height: 10),
+                        bar(row * w * 0.45, 8),
+                      ],
                     ),
                   ),
               ],

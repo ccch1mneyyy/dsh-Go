@@ -14259,7 +14259,7 @@ function createClaudeCatalog(deps) {
       const sdk = await deps.loadSdk();
       const options = { includeProgrammatic: true, ...scope.allProjects === true ? {} : { dir: scope.cwd ?? deps.cwd() } };
       const used = lastUsed();
-      const summaries = (infos) => infos.map((info) => claudeSessionSummary(info, used)).sort((a, b) => b.updatedAt - a.updatedAt);
+      const summaries = (infos) => infos.filter((info) => info.archived !== true).map((info) => claudeSessionSummary(info, used)).sort((a, b) => b.updatedAt - a.updatedAt);
       if (onPartial !== void 0) {
         const first = await sdk.listSessions({ ...options, limit: FIRST_PAGE });
         const rows = summaries(first);
@@ -14270,7 +14270,8 @@ function createClaudeCatalog(deps) {
     async info(sessionId, cwd) {
       const sdk = await deps.loadSdk();
       const info = (cwd === void 0 ? void 0 : await sdk.getSessionInfo(sessionId, { dir: cwd })) ?? await sdk.getSessionInfo(sessionId);
-      return info === void 0 ? void 0 : claudeSessionSummary(info, lastUsed());
+      if (info === void 0 || info.archived === true) return void 0;
+      return claudeSessionSummary(info, lastUsed());
     },
     async preview(sessionId, options = {}) {
       return previewClaudeSession(sessionId, options.cwd ?? deps.cwd(), previewLimit(options.limit));
@@ -14278,6 +14279,10 @@ function createClaudeCatalog(deps) {
     async rename(sessionId, title2, cwd) {
       const sdk = await deps.loadSdk();
       await sdk.renameSession(sessionId, title2, dirOption(cwd));
+    },
+    async archive(sessionId, cwd) {
+      const sdk = await deps.loadSdk();
+      await sdk.archiveSession(sessionId, dirOption(cwd));
     },
     async delete(sessionId, cwd) {
       const sdk = await deps.loadSdk();
