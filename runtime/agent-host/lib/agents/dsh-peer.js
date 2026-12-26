@@ -1,6 +1,7 @@
 // DSH sessions as peers (peers.js): other agents can ask them, and they get the same
 // tools, registered in each session as it is created. A session that is a subagent's,
 // or the companion's, is left out.
+import { isAbsolute, parse } from 'node:path';
 import { aboutOf, Asks } from './asks.js';
 import { PEER_TOOLS } from './peer-tools.js';
 import { isBypassMode } from './session-modes.js';
@@ -232,6 +233,21 @@ export function mountDshPeer(ctx, { getPeers, wanted, skips = () => false, peerD
       if (entry.key === key && entry.kind === 'permission') entry.settle('allowed-once');
     }
   };
+  // Creating with only cwd never attaches the session. Let the host resolve
+  // its own canonical path; a nested folder is not the enclosing workspace.
+  const createSeat = async cwd => {
+    let workspace;
+    // On Windows a leading slash can still refer to the current drive.
+    const fixedPath = cwd && isAbsolute(cwd) && (process.platform !== 'win32' || !['/', '\\'].includes(parse(cwd).root));
+    if (fixedPath) {
+      try { workspace = await ctx.get('workspaceRegistry')?.resolveByPath?.(cwd); }
+      catch (error) {
+        // The controller still owns the existing behavior for missing paths.
+        if (error?.code !== 'ENOENT' && error?.code !== 'ENOTDIR') throw error;
+      }
+    }
+    return (await controller().create(workspace ? { workspaceId: workspace.id } : { cwd })).sessionId;
+  };
   const driver = {
     owns: key => key.startsWith(PREFIX),
     agents: async () => (controller() ? [{ id: agentId, label: label + ', the DeepSeek agent of this host' }] : []),
@@ -245,7 +261,7 @@ export function mountDshPeer(ctx, { getPeers, wanted, skips = () => false, peerD
         }
         resolvedAgent = found?.agent;
       }
-      const key = PREFIX + (sessionId ?? (await controller().create({ cwd })).sessionId);
+      const key = PREFIX + (sessionId ?? await createSeat(cwd));
       const defaults = !sessionId ? ((await defaultsOf()?.of?.(agentId)) ?? {}) : {};
       const targetMode = mode ?? defaults.mode;
       if (targetMode) {
