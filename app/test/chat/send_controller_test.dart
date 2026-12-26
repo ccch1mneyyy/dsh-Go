@@ -6,6 +6,8 @@ import 'package:dsh_app/state/attachments.dart';
 import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/chat_state.dart';
 import 'package:dsh_app/state/connection_state.dart';
+import 'package:dsh_app/state/hosts_state.dart';
+import 'package:dsh_app/state/run_pulse.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -561,6 +563,282 @@ void main() {
     client.promptError = null;
     expect(await chat().send('看看这张照片', attachments: [image]), isTrue);
     expect(client.prompts.last.requestId, firstId);
+  });
+
+  group('uncertain retry preparation and ownership', () {
+    Future<String> uncertain(String text, {List<DraftAttachment> attachments = const []}) async {
+      client.promptError = const DshCarrierLostException('reply lost');
+      expect(await chat().send(text, attachments: attachments), isFalse);
+      final id = client.prompts.last.requestId!;
+      expect(chat().awaitingPromptOutcome(id), isTrue);
+      client.promptError = null;
+      return id;
+    }
+
+    for (final kind in ['veto', 'preparation exception', 'delivery veto', 'upload failure']) {
+      test('an uncertain request retains its id after local retry $kind', () async {
+        final id = await uncertain('same draft', attachments: [file]);
+        String? prepared;
+        if (kind == 'upload failure') client.receiptError = const DshRemoteException('UPLOAD_LIMIT', 'refused upload');
+        final result = await chat().send(
+          'same draft',
+          attachments: [file],
+          beforeDeliver: (req) async {
+            prepared = req;
+            if (kind == 'preparation exception') throw StateError('preparation failed');
+            return kind != 'veto';
+          },
+          deliveryAllowed: () => kind != 'delivery veto',
+        );
+        expect(result, isFalse);
+        expect(prepared, id);
+        expect(client.prompts.map((p) => p.requestId), [id]);
+        expect(state().pending, isEmpty);
+        expect(chat().awaitingPromptOutcome(id), isTrue);
+        client.receiptError = null;
+        expect(await chat().send('same draft', attachments: [file]), isTrue);
+        expect(client.prompts.last.requestId, id);
+        expect(chat().awaitingPromptOutcome(id), isFalse);
+        expect(await chat().send('same draft', attachments: [file]), isTrue);
+        expect(client.prompts.last.requestId, isNot(id));
+      });
+    }
+
+    test('fresh veto does not invent an uncertain request', () async {
+      String? refused;
+      expect(await chat().send('Never delivered', beforeDeliver: (req) async {
+        refused = req;
+        return false;
+      }), isFalse);
+      expect(refused, isNotNull);
+      expect(chat().awaitingPromptOutcome(refused!), isFalse);
+      expect(client.prompts, isEmpty);
+      expect(await chat().send('Never delivered'), isTrue);
+      expect(client.prompts.single.requestId, isNot(refused));
+    });
+
+    test('explicit id without an uncertain local record does not invent one on veto', () async {
+      const id = 'caller-id';
+      expect(await chat().send('Never delivered', originalRequestId: id, beforeDeliver: (_) async => false), isFalse);
+      expect(chat().awaitingPromptOutcome(id), isFalse);
+      expect(client.prompts, isEmpty);
+    });
+
+    test('late echo and veto still return false, and the next retry is idempotent', () async {
+      final id = await uncertain('maybe accepted');
+      expect(await chat().send('maybe accepted', beforeDeliver: (_) async {
+        client.events.add(SessionLogEvent.fromJson({
+          'seq': 1,
+          'time': 1792700000000,
+          'type': 'user/message',
+          'data': {
+            'id': 'u-accepted',
+            'role': 'user',
+            'content': [{'type': 'text', 'text': 'maybe accepted'}],
+            'source': {'kind': 'user', 'rpcId': id},
+          },
+        }));
+        await settle();
+        return false;
+      }), isFalse);
+      expect(client.prompts, hasLength(1));
+      expect(chat().awaitingPromptOutcome(id), isTrue);
+      expect(await chat().send('maybe accepted'), isTrue);
+      expect(client.prompts.map((p) => p.requestId), [id, id]);
+      expect(chat().awaitingPromptOutcome(id), isFalse);
+    });
+
+    test('definitive response to an actual same-id prompt keeps the previous failure semantics', () async {
+      final id = await uncertain('try again');
+      client.promptError = const DshRemoteException('gateway/bad-request', 'denied');
+      expect(await chat().send('try again'), isFalse);
+      expect(client.prompts.map((p) => p.requestId), [id, id]);
+      expect(chat().awaitingPromptOutcome(id), isFalse);
+      client.promptError = null;
+      expect(await chat().send('try again'), isTrue);
+      expect(client.prompts.last.requestId, isNot(id));
+    });
+
+    test('an image admission refusal followed by a local file failure retains the old retry id', () async {
+      final id = await uncertain('image retry', attachments: [image]);
+      client.textOnlyModel = true;
+      client.receiptError = const DshRemoteException('UPLOAD_LIMIT', 'refused upload');
+      expect(await chat().send('image retry', attachments: [image]), isFalse);
+      expect(client.prompts.map((p) => p.requestId), [id, id]);
+      expect(chat().awaitingPromptOutcome(id), isTrue);
+      client.receiptError = null;
+      client.textOnlyModel = false;
+      expect(await chat().send('image retry', attachments: [image]), isTrue);
+      expect(client.prompts.last.requestId, id);
+    });
+
+    test('a competing retry cannot get a fresh id while the original retry is preparing', () async {
+      final id = await uncertain('same logical request');
+      final ready = Completer<void>();
+      final release = Completer<void>();
+      final first = chat().send('same logical request', beforeDeliver: (req) async {
+        expect(req, id);
+        ready.complete();
+        await release.future;
+        return false;
+      });
+      await ready.future;
+      final second = await chat().send('same logical request');
+      release.complete();
+      final firstResult = await first;
+      expect(second, isFalse);
+      expect(firstResult, isFalse);
+      expect(client.prompts.map((p) => p.requestId), [id]);
+      expect(chat().awaitingPromptOutcome(id), isTrue);
+      expect(await chat().send('same logical request'), isTrue);
+      expect(client.prompts.map((p) => p.requestId), [id, id]);
+    });
+
+    for (final acceptNewer in [false, true]) {
+      test('late veto cannot restore an old id over a newer ${acceptNewer ? 'accepted' : 'uncertain'} send', () async {
+        final old = await uncertain('A');
+        final started = Completer<void>();
+        final release = Completer<void>();
+        final retry = chat().send('A', beforeDeliver: (req) async {
+          expect(req, old);
+          started.complete();
+          await release.future;
+          return false;
+        });
+        await started.future;
+        if (!acceptNewer) client.promptError = const DshCarrierLostException('newer reply lost');
+        expect(await chat().send('B'), acceptNewer);
+        final next = client.prompts.last.requestId!;
+        release.complete();
+        expect(await retry, isFalse);
+        expect(chat().awaitingPromptOutcome(old), isFalse);
+        expect(chat().awaitingPromptOutcome(next), !acceptNewer);
+        client.promptError = null;
+        expect(await chat().send('B'), isTrue);
+        expect(client.prompts.last.requestId == next, !acceptNewer);
+      });
+    }
+
+    for (final accepted in [false, true]) {
+      test('same-host rebuild retries replace the old row; late old outcome cannot steal it ($accepted)', () async {
+        final id = await uncertain('same Host retry');
+        final oldController = chat();
+        final entered = Completer<void>();
+        final release = Completer<void>();
+        final original = client;
+        final first = chat().send('same Host retry', beforeDeliver: (_) async {
+          entered.complete();
+          await release.future;
+          return true;
+        });
+        await entered.future;
+        client = _FakeClient();
+        addTearDown(() async => original.events.close());
+        container.updateOverrides([
+          operatingSystemProvider.overrideWithValue('ios'),
+          activeConnectionProvider.overrideWithValue(
+            AsyncData<HostConnection?>(HostConnection(client: client, label: '本机', isLocal: true)),
+          ),
+        ]);
+        await container.pump();
+        expect(chat(), same(oldController));
+        client.events.add(SessionSnapshotEvent.fromJson('s1', {
+          'header': {'id': 's1'},
+          'cursor': -1,
+          'records': <Object?>[],
+          'projections': {
+            'asOfSeq': -1,
+            'values': {'inbox': {'next-turn': <Object?>[], 'next-step': <Object?>[]}},
+          },
+        }));
+        await container.pump();
+        expect(state().controlReady, isTrue);
+        expect(state().pending.single.requestId, id);
+        expect(state().pending.single.failed, isTrue, reason: 'A fresh baseline can mark the old tentative row failed.');
+        if (!accepted) client.promptError = const DshCarrierLostException('replacement reply lost');
+        final replacementResult = await chat().send('same Host retry');
+        release.complete();
+        final oldResult = await first;
+        expect(replacementResult, accepted);
+        expect(oldResult, isFalse);
+        expect(client.prompts.single.requestId, id);
+        expect(chat().awaitingPromptOutcome(id), !accepted);
+        if (accepted) {
+          expect(state().pending.single.requestId, id);
+          expect(state().pending.single.failed, isFalse);
+        } else {
+          expect(state().pending, isEmpty);
+        }
+      });
+    }
+
+    for (final echoed in [false, true]) {
+      test('a detached prompt failure needs independent Host evidence after a newer same-id failure ($echoed)', () async {
+        final id = await uncertain('same actual prompt');
+        final controller = chat();
+        final held = Completer<String>();
+        client.promptResult = held;
+        final older = chat().send('same actual prompt');
+        await settle();
+        expect(client.prompts.map((p) => p.requestId), [id, id]);
+        // Dependency rebuild with the very same SDK client.
+        container.invalidate(runPulseProvider('s1'));
+        await container.pump();
+        expect(chat(), same(controller));
+        client.events.add(SessionSnapshotEvent.fromJson('s1', {
+          'header': {'id': 's1'},
+          'cursor': -1,
+          'records': <Object?>[],
+          'projections': {
+            'asOfSeq': -1,
+            'values': {'inbox': {'next-turn': <Object?>[], 'next-step': <Object?>[]}},
+          },
+        }));
+        await container.pump();
+        expect(state().controlReady, isTrue);
+        client.promptResult = null;
+        client.promptError = const DshRemoteException('gateway/bad-request', 'replacement refused');
+        final newResult = await chat().send('same actual prompt');
+        expect(client.prompts.last.requestId, id);
+        expect(newResult, isFalse);
+        expect(state().pending, isEmpty);
+        if (echoed) {
+          client.events.add(SessionLogEvent.fromJson({
+            'seq': 1,
+            'time': 1792700000000,
+            'type': 'user/message',
+            'data': {
+              'id': 'observed',
+              'role': 'user',
+              'content': [{'type': 'text', 'text': 'same actual prompt'}],
+              'source': {'kind': 'user', 'rpcId': id},
+            },
+          }));
+          await settle();
+        }
+        held.completeError(const DshCarrierLostException('old reply lost'));
+        expect(await older, echoed);
+      });
+    }
+
+    test('an id from a different HostRef is not used by an identically named session', () async {
+      final old = await uncertain('same session name');
+      container.read(activeHostProvider.notifier).select(const HostRef.relay('other-fixture-host'));
+      await container.pump();
+      // Reuse the scripted transport itself: identity must be scoped by the
+      // selected Host, not by incidental client-object equality.
+      client.events.add(SessionSnapshotEvent.fromJson('s1', {
+        'header': {'id': 's1'},
+        'cursor': -1,
+        'records': <Object?>[],
+        'projections': {'asOfSeq': -1, 'values': <String, Object?>{}},
+      }));
+      await container.pump();
+      expect(state().controlReady, isTrue);
+      expect(chat().awaitingPromptOutcome(old), isFalse);
+      expect(await chat().send('same session name'), isTrue);
+      expect(client.prompts.last.requestId, isNot(old));
+    });
   });
 
   group('unknown outcome', () {
@@ -1716,6 +1994,31 @@ void main() {
       client.promptError = null;
       await chat().send('用中文');
       expect(client.prompts.last.requestId, reissued);
+    });
+
+    test('a late queue resend failure does not replace a newer uncertain direct send', () async {
+      final ids = await waiting(['old queued']);
+      final held = Completer<String>();
+      client.promptResult = held;
+      final moving = sendNowAfterStop(bubble('old queued'));
+      // Wait for the reissued request to have reached its (held) prompt call.
+      for (var i = 0; i < 20 && client.prompts.length < 2; i++) {
+        await settle();
+      }
+      expect(client.prompts, hasLength(2));
+      final reissued = client.prompts.last.requestId!;
+      expect(reissued, isNot(ids.single));
+      client.promptResult = null;
+      client.promptError = const DshCarrierLostException('newer reply lost');
+      expect(await chat().send('new direct'), isFalse);
+      final newer = client.prompts.last.requestId!;
+      held.completeError(const DshCarrierLostException('older queue reply lost'));
+      expect((await moving).map((p) => p.requestId), [reissued]);
+      expect(chat().awaitingPromptOutcome(reissued), isFalse);
+      expect(chat().awaitingPromptOutcome(newer), isTrue);
+      client.promptError = null;
+      expect(await chat().send('new direct'), isTrue);
+      expect(client.prompts.last.requestId, newer);
     });
 
     testWidgets('plain text from elsewhere can go now; attachments cannot', (tester) async {

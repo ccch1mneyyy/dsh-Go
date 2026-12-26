@@ -541,7 +541,7 @@ class ChatController extends Notifier<ChatState> {
   /// Sends still waiting for the Host to answer the prompt RPC. A prompt
   /// here may well have landed; anything else with no inbox slot after a
   /// fresh baseline did not.
-  final _delivering = <String>{};
+  final _delivering = <String, _ChatOperation>{};
 
   /// Our prompts taken out of the inbox to be sent again ([_takeOut]): their
   /// bubbles stay, as 「发送中」, until they are back.
@@ -572,6 +572,7 @@ class ChatController extends Notifier<ChatState> {
   // invocation. A null token means it is already consumed or there is no
   // known interaction for this retry.
   ({String content, String requestId, Object? commandInteraction})? _unsettled;
+  Object _unsettledLease = Object();
 
   /// Device minus Host clock; null until a live event was seen (and always
   /// null on the on-device engine, which shares the clock).
@@ -643,6 +644,8 @@ class ChatController extends Notifier<ChatState> {
       _approvalHost = host;
       _defaultModelSaveFailed = false;
       _approvalScope = Object();
+      _unsettled = null;
+      _unsettledLease = Object();
       _autoApprove = false;
       _autoAnswered = const {};
     }
@@ -1484,6 +1487,8 @@ class ChatController extends Notifier<ChatState> {
     final unsettled = _unsettled;
     final retrying = originalRequestId != null || unsettled?.content == content;
     final requestId = originalRequestId ?? (retrying ? unsettled!.requestId : _requestId());
+    // A competing retry must not create a second pending copy of this id.
+    if (_delivering.containsKey(requestId)) return false;
     // An older logical request must not retire a later command, even after
     // a retry. An explicit id without our unsettled record may already have
     // been delivered; do not invent a new command interaction for it.
@@ -1496,20 +1501,50 @@ class ChatController extends Notifier<ChatState> {
               identical(originalUnsettled?.commandInteraction, unsettled?.commandInteraction)
         ? unsettled?.commandInteraction
         : null;
-    _unsettled = null;
+    final hadUnsettled = unsettled?.requestId == requestId && unsettled?.content == content;
+    final lease = _unsettledLease = Object();
+    final hostScope = _approvalScope;
+    // Keep only the already-uncertain matching request during preparation.
+    // Clearing it here loses the old id on veto, and a concurrent retry
+    // would otherwise pick a fresh id while the first still prepares.
+    if (!hadUnsettled) _unsettled = null;
+    bool ownsLease() =>
+        ref.mounted &&
+        identical(hostScope, _approvalScope) &&
+        identical(lease, _unsettledLease) &&
+        identical(_client, operation.client);
+    bool promptInvoked = false;
+    void remember() {
+      if (ownsLease() && (!hadUnsettled || promptInvoked)) {
+        _unsettled = (content: content, requestId: requestId, commandInteraction: commandInteraction);
+      }
+    }
+
+    void forget() {
+      if (ownsLease()) _unsettled = null;
+    }
+
     // Retired on the same Host: the text comes back. A send that may have landed (or a retry of
     // one) keeps its request id for the next try, so the Host takes it once.
     bool retire({bool uncertain = false}) {
-      if ((uncertain || retrying) && ref.mounted && identical(_client, operation.client)) {
-        _unsettled = (content: content, requestId: requestId, commandInteraction: commandInteraction);
+      if (uncertain || retrying) remember();
+      // A rebuilt controller may already have admitted another retry (and
+      // received its response). An old attempt must not remove its bubble.
+      if (!identical(_delivering[requestId], operation) &&
+          !identical(lease, _unsettledLease)) {
+        return false;
       }
       return _retireSend(requestId);
     }
 
     final running = state.running;
     final effective = running ? (mode == SendMode.now ? SendMode.steer : mode) : SendMode.now;
+    // A fresh follow may have retained (or marked failed) the previous
+    // optimistic row. Only this attempt's row may evidence its outcome;
+    // durable inbox, echo and claim evidence is reconciled as before.
     _pending = List.unmodifiable([
-      ..._pending,
+      for (final old in _pending)
+        if (old.requestId != requestId) old,
       PendingPrompt(
         requestId: requestId,
         text: body,
@@ -1518,7 +1553,7 @@ class ChatController extends Notifier<ChatState> {
         attachments: List.unmodifiable(attachments),
       ),
     ]);
-    _delivering.add(requestId);
+    _delivering[requestId] = operation;
     // A retried request can already be in the log; the Host will not echo it twice.
     if (retrying) _dropEchoed(_transcript.events);
     state = state.copyWith(
@@ -1545,6 +1580,7 @@ class ChatController extends Notifier<ChatState> {
         if (!retrying || attachments.isEmpty) return false;
         if (_inboxIds().contains(requestId)) _retireSend(requestId);
         if (_pending.any((p) => p.requestId == requestId)) return false;
+        forget();
         _sent();
         return true;
       }
@@ -1588,15 +1624,23 @@ class ChatController extends Notifier<ChatState> {
         mode: promptMode,
         deliveryAllowed: deliveryAllowed,
         onPromptInvoked: () {
+          promptInvoked = true;
           // Only the first actual prompt call retires this interaction.
           // Image fallback and a retry reuse the consumed token.
           final previous = commandInteraction;
           commandInteraction = null;
+          if (hadUnsettled && ownsLease()) {
+            _unsettled = (content: content, requestId: requestId, commandInteraction: null);
+          }
           if (previous != null && _currentOperation(operation) && _commands._retireInteraction(previous)) {
             state = state.copyWith(commands: _commandList());
           }
         },
+        // The first invocation was definitively rejected, and the next
+        // may fail locally before it actually invokes the file retry.
+        onImageRefused: () => promptInvoked = false,
       );
+      forget();
       _sent();
       if (ref.exists(chatAlertsProvider)) {
         ref.read(chatAlertsProvider.notifier).markPromptActivity(ref.read(activeHostProvider), sessionId);
@@ -1608,13 +1652,22 @@ class ChatController extends Notifier<ChatState> {
     } catch (e) {
       // The echo or durable inbox/claim/end feedback proves acceptance (also when a preparation
       // failure never writes a user/message echo, and across a reconnect of the same Host).
+      final ownsPending = identical(_delivering[requestId], operation);
       if (ref.mounted &&
+          identical(hostScope, _approvalScope) &&
           identical(_client, operation.client) &&
-          (!_pending.any((p) => p.requestId == requestId) ||
-              _pending.any((p) => p.requestId == requestId && p.failed) ||
+          ((ownsPending
+                  ? !_pending.any((p) => p.requestId == requestId) ||
+                      _pending.any((p) => p.requestId == requestId && p.failed)
+                  // Another attempt can have replaced or removed this row.
+                  // Only independent Host evidence is meaningful for an old owner.
+                  : _transcript.events.whereType<UserMessageEvent>().any(
+                      (event) => event.isHumanPrompt && event.requestId == requestId,
+                    )) ||
               _claimedAt.containsKey(requestId) ||
               _withdrawn.contains(requestId) ||
               _inboxIds().contains(requestId))) {
+        forget();
         _sent();
         return true;
       }
@@ -1622,7 +1675,12 @@ class ChatController extends Notifier<ChatState> {
       if (!_currentOperation(operation)) return retire(uncertain: unknown);
       _recordSendFailure(operation, e, unknown: unknown);
       if (unknown) {
-        _unsettled = (content: content, requestId: requestId, commandInteraction: commandInteraction);
+        remember();
+      } else if (promptInvoked) {
+        // Retain the existing outcome classifier for an invoked prompt.
+        // A local preparation failure does not tell us what happened to
+        // the earlier, uncertain request.
+        forget();
       }
       _pending = List.unmodifiable(_pending.where((p) => p.requestId != requestId));
       final failure = _sendFailure(e);
@@ -1640,7 +1698,9 @@ class ChatController extends Notifier<ChatState> {
       }
       return false;
     } finally {
-      _delivering.remove(requestId);
+      // build() clears these owners. An obsolete attempt cannot retire a
+      // replacement using the same logical id.
+      if (identical(_delivering[requestId], operation)) _delivering.remove(requestId);
     }
   }
 
@@ -1869,6 +1929,7 @@ class ChatController extends Notifier<ChatState> {
     required PromptMode mode,
     bool Function()? deliveryAllowed,
     void Function()? onPromptInvoked,
+    void Function()? onImageRefused,
   }) async {
     final client = operation.client;
     final images = [
@@ -1909,6 +1970,7 @@ class ChatController extends Notifier<ChatState> {
       if (images.isEmpty || !_imagesRefused(e) || !client.supportsFileUpload) {
         rethrow;
       }
+      onImageRefused?.call();
       _requireCurrent(operation);
       final uploaded = await _stageFiles(operation, attachments, images: true);
       await prompt(const [], (
@@ -2242,6 +2304,7 @@ class ChatController extends Notifier<ChatState> {
       if (!_currentOperation(operation)) return _retireTaken([...lost, taken]);
       // A retry after an unclear answer keeps this id ([_unsettled]).
       final prompt = _reissue(taken);
+      final lease = _unsettledLease;
       try {
         await _deliver(
           operation,
@@ -2260,7 +2323,8 @@ class ChatController extends Notifier<ChatState> {
         if (!_pending.any((p) => p.requestId == prompt.requestId)) continue;
         lost.add(prompt);
         failure = e;
-        if (_outcomeUnknown(e, prompt.attachments)) {
+        if (_outcomeUnknown(e, prompt.attachments) && identical(lease, _unsettledLease)) {
+          _unsettledLease = Object();
           _unsettled = (
             content: _contentKey(prompt.text, prompt.attachments),
             requestId: prompt.requestId,
