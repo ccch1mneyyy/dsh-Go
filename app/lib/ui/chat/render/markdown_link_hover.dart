@@ -48,7 +48,10 @@ class _MarkdownLinkHoverState extends State<_LinkPreview> {
   String? _target;
   bool _framePending = false;
   int _generation = 0;
-  Offset _anchor = Offset.zero;
+  // Position the preview in the overlay, not in the moving Markdown box.
+  // The global pointer is the source of truth; only a different overlay
+  // coordinate needs to relayout the tooltip.
+  final _anchor = ValueNotifier<Offset>(Offset.zero);
   Offset _pointer = Offset.zero;
   ScrollPosition? _scroll;
 
@@ -80,15 +83,26 @@ class _MarkdownLinkHoverState extends State<_LinkPreview> {
     return null;
   }
 
+  bool _refreshAnchor() {
+    final box = Overlay.maybeOf(context)?.context.findRenderObject();
+    if (box is! RenderBox || !box.attached || !box.hasSize) return false;
+    final anchor = box.globalToLocal(_pointer);
+    if (!anchor.isFinite) return false;
+    _anchor.value = anchor;
+    return true;
+  }
+
   void _hover(PointerEvent event) {
     if (event.kind != PointerDeviceKind.mouse || event.buttons != 0) return;
     _pointer = event.position;
     final target = _at(_pointer);
-    if (target == _target) return;
+    if (target == _target) {
+      if (target != null && !_refreshAnchor()) _clear();
+      return;
+    }
     _clear();
-    if (target == null || target.isEmpty) return;
+    if (target == null || target.isEmpty || !_refreshAnchor()) return;
     _target = target;
-    _anchor = (context.findRenderObject() as RenderBox).globalToLocal(_pointer);
     _scroll = Scrollable.maybeOf(context)?.position;
     _scroll?.addListener(_clear);
     final generation = _generation;
@@ -117,7 +131,7 @@ class _MarkdownLinkHoverState extends State<_LinkPreview> {
 
   bool _stillOverTarget() {
     if (_target == null) return false;
-    if (_at(_pointer) == _target) return true;
+    if (_at(_pointer) == _target && _refreshAnchor()) return true;
     _clear();
     return false;
   }
@@ -139,17 +153,18 @@ class _MarkdownLinkHoverState extends State<_LinkPreview> {
   void dispose() {
     _scroll?.removeListener(_clear);
     _delay?.cancel();
+    _anchor.dispose();
     super.dispose();
   }
 
   @override
-  Widget build(BuildContext context) => OverlayPortal.overlayChildLayoutBuilder(
+  Widget build(BuildContext context) => OverlayPortal(
     controller: _portal,
-    overlayChildBuilder: (context, info) {
+    overlayChildBuilder: (context) {
       final colors = Theme.of(context).colorScheme;
       return IgnorePointer(
         child: CustomSingleChildLayout(
-          delegate: _NearPointer(MatrixUtils.transformPoint(info.childPaintTransform, _anchor)),
+          delegate: _NearPointer(_anchor),
           child: Material(
             color: colors.inverseSurface,
             borderRadius: BorderRadius.circular(6),
@@ -189,8 +204,8 @@ class _MarkdownLinkHoverState extends State<_LinkPreview> {
 }
 
 class _NearPointer extends SingleChildLayoutDelegate {
-  const _NearPointer(this.anchor);
-  final Offset anchor;
+  _NearPointer(this.anchor) : super(relayout: anchor);
+  final ValueNotifier<Offset> anchor;
 
   @override
   BoxConstraints getConstraintsForChild(BoxConstraints constraints) => BoxConstraints(
@@ -200,7 +215,7 @@ class _NearPointer extends SingleChildLayoutDelegate {
 
   @override
   Offset getPositionForChild(Size size, Size childSize) =>
-      positionDependentBox(size: size, childSize: childSize, target: anchor, preferBelow: true, verticalOffset: 16);
+      positionDependentBox(size: size, childSize: childSize, target: anchor.value, preferBelow: true, verticalOffset: 16);
 
   @override
   bool shouldRelayout(_NearPointer oldDelegate) => anchor != oldDelegate.anchor;
