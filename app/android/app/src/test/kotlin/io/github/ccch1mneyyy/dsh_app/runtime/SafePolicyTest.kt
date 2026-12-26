@@ -138,4 +138,13 @@ class SafePolicyTest {
             root.deleteRecursively()
         }
     }
+
+    @Test fun safeOverlayDisablesPluginManagerDependentPresetsAndDefaultsToMinimal() {
+        val overlay = SafeMode.OVERLAY_YAML
+        assertTrue(overlay.contains("- id: plugin-manager\n  disabled: true"))
+        assertTrue(overlay.contains("- id: preset-standard\n  disabled: true"))
+        assertTrue(overlay.contains("- id: preset-cordis\n  disabled: true"))
+        assertTrue(overlay.contains("- id: preset-ptc\n  disabled: true"))
+        assertTrue(overlay.contains("- id: agent-preset-registry\n  config:\n    default: minimal"))
+    }
 }
