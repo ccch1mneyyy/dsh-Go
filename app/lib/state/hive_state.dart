@@ -739,7 +739,9 @@ class HiveRoom {
   /// Every task is done and a closing review has been asked for all of them.
   bool get finished => view.allFinished;
 
-  int get last => view.lastTimelineTime;
+  /// The author timestamp of the canonical tail, not the replay/sort key.
+  /// Keep the original wall-clock estimate for activity and follow deadlines.
+  int get last => view.records.lastOrNull?.time ?? 0;
   int get done => view.tasks.values.where((task) => task.state == RoomTaskState.done).length;
 
   /// The first decision that waits for the person.
@@ -993,7 +995,7 @@ class HiveModel {
         );
       });
     }
-    rooms.sort((a, b) => b.last - a.last);
+    rooms.sort((a, b) => b.view.lastTimelineTime.compareTo(a.view.lastTimelineTime));
     events
       ..removeWhere(
         (event) =>

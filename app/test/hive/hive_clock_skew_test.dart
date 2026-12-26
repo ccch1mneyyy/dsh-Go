@@ -89,11 +89,41 @@ void main() {
       expect(model.events.map((e) => e.text), ['Other room', 'Question', 'Reply']);
       expect(model.events.map((e) => e.time), [4500, 5000, 4000], reason: 'Raw timestamps must not be overwritten.');
       final room = model.room('a')!;
-      expect(room.last, 5000);
+      expect(room.last, 4000, reason: 'Activity uses the raw timestamp of the canonical tail.');
+      expect(room.view.lastTimelineTime, 5000, reason: 'Room ordering keeps the coherent display key.');
+      expect(model.rooms.map((room) => room.id), ['a', 'b']);
       final talk = roomEntries(room, model.events).whereType<RoomSaid>().toList();
       expect(talk.map((e) => e.event.text), ['Question', 'Reply']);
       expect(talk.last.quote?.id, talk.first.event.id);
     }
+  });
+
+  test('activity follows the shown canonical tail, not arrivals or old high timestamps', () {
+    final tail = r('a', 5, 'phone', 4000, {'by': 'phone', 'say': 'Reply'});
+    final log = logOf([
+      ...opening('a'),
+      r('a', 4, 'pc', 5000, {'by': 'pc', 'say': 'Question'}),
+      tail,
+    ]);
+    final input = [
+      source('pc', {'a': log, 'empty': RoomLog()}),
+    ];
+    HiveRoom shown({int? until}) => HiveModel.of(input, until: until).room('a')!;
+
+    expect(shown().last, 4000);
+    expect(shown(until: 4500).last, 2000, reason: 'A history view cannot read the unshown live tail.');
+    expect(HiveModel.of(input).room('empty'), isNull);
+    expect(log.know(tail), isFalse);
+    expect(shown().last, 4000);
+
+    // Old records can arrive late with a high wall clock; they do not become
+    // the tail. A new canonical record may also have an even lower raw time.
+    expect(log.know(r('a', 4, 'late', 9000, {'by': 'pc', 'say': 'Backfill'})), isTrue);
+    expect(shown().last, 4000);
+    expect(shown().view.lastTimelineTime, 9000);
+    log.know(r('a', 6, 'phone', 3500, {'by': 'phone', 'say': 'New tail'}));
+    expect(shown().last, 3500);
+    expect(shown().view.lastTimelineTime, 9000);
   });
 
   test('seeking history cannot expose a reply before its question', () {

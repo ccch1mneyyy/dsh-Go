@@ -3,6 +3,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:dsh_app/companion/companion_hive.dart' show CompanionHiveRoom;
 import 'package:dsh_app/companion/companion_hive_tools.dart';
 import 'package:dsh_app/companion/companion_initiative_owner.dart';
 import 'package:dsh_app/companion/companion_light.dart';
@@ -227,6 +228,61 @@ void main() {
     await held(true);
     expect(her.ui.told, hasLength(2));
   });
+
+  for (final finished in [false, true]) {
+    test('follow stores the corrected raw tail and keeps the ${finished ? 'one' : 'thirty'}-day deadline', () async {
+      final her = await watching();
+      final ahead = testMorning.add(const Duration(minutes: 10));
+      TestCompanion.now = ahead;
+      if (finished) {
+        room
+          ..add('t1', '补测试')
+          ..take('claude', 't1')
+          ..finish('claude', 't1', '测试过了');
+      } else {
+        room.say('claude', '正在做');
+      }
+      her.devices(devices());
+      await her.look();
+      expect(her.state.rooms.single.last, ahead.millisecondsSinceEpoch);
+
+      // The clock has been corrected; this watch is still eligible. The
+      // canonical log now ends with an earlier-stamped activity.
+      final corrected = testMorning.add(const Duration(minutes: 1));
+      TestCompanion.now = corrected;
+      room.say('claude', finished ? '都好了' : '还在做', to: finished ? ['you'] : []);
+      if (finished) sessions = [testSession('claude/1', room: 'r1')];
+      her.devices(devices());
+      await her.look();
+
+      final raw = corrected.millisecondsSinceEpoch;
+      final kept = her.state.rooms.single;
+      final window = (finished ? 1 : 30) * Duration.millisecondsPerDay;
+      expect(kept.last, raw);
+      expect(kept.finished, finished);
+      expect(kept.watched, isTrue);
+      expect(kept.followed(raw + window - 1), isTrue);
+      expect(kept.followed(raw + window), isFalse);
+      final prefs = await SharedPreferences.getInstance();
+      final saved = (jsonDecode(prefs.getString('companion_hive_rooms')!) as List).single as Map;
+      expect(saved['last'], raw);
+      expect(saved['finished'], finished);
+      final restored = CompanionHiveRoom.fromJson(saved.cast<String, Object?>());
+      expect(restored.last, raw);
+      expect(restored.watched, isTrue);
+      expect(restored.followed(raw + window - 1), isTrue);
+      expect(restored.followed(raw + window), isFalse);
+
+      await her.close();
+      final reloaded = await TestCompanion.open();
+      reloaded.devices(devices());
+      await reloaded.look();
+      expect(reloaded.state.rooms.single.last, raw);
+      expect(reloaded.state.rooms.single.finished, finished);
+      expect(reloaded.state.rooms.single.watched, isTrue);
+      expect(reloaded.state.rooms.single.followed(raw + window), isFalse);
+    });
+  }
 
   test('a room still being read is not judged by its first pages', () async {
     final her = await watching();
