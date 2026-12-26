@@ -156,20 +156,29 @@ export function mountDshPeer(ctx, { getPeers, wanted, skips = () => false, peerD
 
   // `approval/request` and `user-questions/request` go down a chain of answerers (the clients of the
   // app, then a fallback). This one stands first and passes the request on, so the person's answer
-  // here races theirs and either settles it; the chain is not told who won.
+  // here races theirs. Retire the exact gateway delivery when the hive wins, never the whole turn.
   const hold = (name, kind, tell) => ctx.on(name, (request, next) => {
     const { agent, signal } = request;
     if (!agent || !belongs(agent) || signal?.aborted || !(peers || wanted())) return next();
     const key = keyOf(agent.session);
     if (kind === 'permission' && isBypassMode(modeOf(key))) return 'allowed-once';
     const asks = asksOf(key), id = `r${++numbered}`;
+    const delivery = new AbortController();
+    const unbind = ctx.get('typertGateway')?.bindDshGoRequest?.(request, delivery.signal);
     return new Promise((resolve, reject) => {
       const release = () => { held.delete(id); asks.settle(id); signal?.removeEventListener('abort', release); };
       const settle = (done, value) => { release(); done(value); };
-      held.set(id, { key, kind, settle: outcome => settle(resolve, outcome) });
+      held.set(id, { key, kind, settle(outcome) {
+        settle(resolve, outcome);
+        delivery.abort(); // the normal Host cancel frame reaches every outstanding client
+      } });
       signal?.addEventListener('abort', release, { once: true });
       tell(asks, id, request, key);
-      next().then(outcome => settle(resolve, outcome), error => settle(reject, error));
+      // Keep the binding through a late async next(): even if the hive already won,
+      // a gateway opened afterwards must see the aborted delivery lifetime.
+      const finish = (done, value) => { unbind?.(); settle(done, value); };
+      try { Promise.resolve(next()).then(value => finish(resolve, value), error => finish(reject, error)); }
+      catch (error) { finish(reject, error); }
     });
   }, true);
   hold('approval/request', 'permission', (asks, id, { toolName, callId, reason }, key) => asks.permission({

@@ -72,6 +72,7 @@ test('shared agent modules match byte for byte between agent-host and bridge', (
   const shared = [
     'agents/agent-install.js',
     'agents/commands.js',
+    'agents/dsh-peer.js',
     'agents/file-upload.js',
     'agents/hub.js',
     'agents/instruction-files.js',

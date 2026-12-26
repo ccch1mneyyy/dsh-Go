@@ -182,11 +182,11 @@ test('the host puts asks in its hive feed, and takes them out again; a host with
 // ── DSH's own sessions, on a phone ──────────────────────────────────────────
 
 /** A context with the two things dsh-peer.js uses of the engine: handlers in a chain, and agents. */
-function engine() {
+function engine(gateway) {
   const chains = new Map(), agents = new Map(), spoken = [];
   const ctx = {
     on(name, handler, first) { const chain = chains.get(name) ?? chains.set(name, []).get(name); chain[first ? 'unshift' : 'push'](handler); return () => chain.splice(chain.indexOf(handler), 1); },
-    get: name => (name === 'agents' ? { get: id => agents.get(id), list: () => [...agents.values()] } : undefined),
+    get: name => (name === 'typertGateway' ? gateway : name === 'agents' ? { get: id => agents.get(id), list: () => [...agents.values()] } : undefined),
     // Each handler gets the request and the rest of the chain, and the last has an answer for when nobody does.
     waterfall(name, request, fallback) {
       const run = index => { const handler = chains.get(name)?.[index]; return handler ? handler(request, () => run(index + 1)) : fallback(); };
@@ -202,8 +202,8 @@ function engine() {
   return { ctx, agent, spoken };
 }
 
-function phone() {
-  const e = engine(), looks = [];
+function phone(gateway) {
+  const e = engine(gateway), looks = [];
   const dsh = mountDshPeer(e.ctx, { getPeers: () => undefined, wanted: () => true });
   dsh.use({ asking: () => looks.push(1), knows: () => false });
   const peers = new Peers([dsh.driver]);
@@ -280,4 +280,41 @@ test('DSH on a phone: a subagent, the companion and a host nobody else is on pas
   alone.ctx.on('approval/request', () => 'rejected');
   assert.equal(await alone.ctx.waterfall('approval/request', { agent: alone.agent('s1'), toolName: 'x', signal: new AbortController().signal }, () => 'unavailable'), 'rejected');
   assert.deepEqual(dsh.driver.sessions(), [{ key: 'dsh/s1', agent: 'dsh', label: 'DSH', title: null, cwd: '/phone', busy: true, mode: 'default' }], 'no asks field without asks');
+});
+
+test('a hive answer dismisses only that request in other views, after the last part', async () => {
+  const lifetimes = new WeakMap(), live = new Set();
+  const p = phone({
+    bindDshGoRequest(request, signal) {
+      lifetimes.set(request, signal);
+      return () => lifetimes.delete(request);
+    },
+  }), agent = p.agent('seat'), parent = new AbortController();
+  const waitInChat = request => new Promise((resolve, reject) => {
+    live.add(request);
+    const signal = lifetimes.get(request) ?? request.signal;
+    const withdrawn = () => { live.delete(request); reject(signal.reason); };
+    if (signal?.aborted) withdrawn();
+    else signal?.addEventListener('abort', withdrawn, { once: true });
+  });
+  p.ctx.on('user-questions/request', waitInChat);
+  p.ctx.on('approval/request', waitInChat);
+  const question = Object.freeze({ agent, signal: parent.signal, questions: [
+    { id: 'a', question: 'First?', options: [] }, { id: 'b', question: 'Second?', options: [] },
+  ] });
+  const approval = Object.freeze({ agent, signal: parent.signal, toolName: 'synthetic' });
+  const result = p.ctx.waterfall('user-questions/request', question, never);
+  const permission = p.ctx.waterfall('approval/request', approval, never);
+  assert.equal(live.size, 2);
+  await p.dsh.driver.answer('dsh/seat', 'r1#0', { text: 'one' });
+  assert.equal(live.size, 2, 'partial answers leave both decisions live');
+  await p.dsh.driver.answer('dsh/seat', 'r1#1', { text: 'two' });
+  assert.deepEqual(await result, { answers: [
+    { id: 'a', selected: [], custom: 'one' }, { id: 'b', selected: [], custom: 'two' },
+  ] });
+  assert.deepEqual([...live], [approval], 'other seats/views must not keep the settled question');
+  await p.dsh.driver.answer('dsh/seat', 'r2', { option: 'rejected' });
+  assert.equal(await permission, 'rejected');
+  assert.equal(live.size, 0);
+  assert.equal(parent.signal.aborted, false, 'winning a question does not cancel the turn');
 });
