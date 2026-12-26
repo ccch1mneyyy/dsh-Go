@@ -1688,43 +1688,7 @@ class TavernEngine implements Tavern, TavernSPresetLogApi, TavernSPresetPageLife
       _operation(() => _store.recentToolTurns(chatId, limit: limit));
 
   @override
-  Future<List<TavernTreeNode>> tree(String chatId) => _operation(() {
-    final chat = _store.chat(chatId);
-    final nodes = _store.allNodes(chatId);
-    final byId = {for (final node in nodes) node.message.nodeId: node};
-    final currentPath = <String>{};
-    var id = chat.currentLeafId;
-    while (id != null) {
-      final node = byId[id];
-      if (node == null || !currentPath.add(id)) {
-        throw StateError('The selected message path is disconnected or cyclic.');
-      }
-      id = node.message.parentId;
-    }
-    final result = <TavernTreeNode>[];
-    for (final node in nodes) {
-      final message = node.message;
-      final own = node.extra['dshgo'];
-      final name = own is Map<String, Object?> ? own['branchName'] : null;
-      result.add(
-        TavernTreeNode(
-          nodeId: message.nodeId,
-          parentId: message.parentId,
-          role: message.role,
-          speaker: message.speaker,
-          preview: String.fromCharCodes(message.text.runes.take(64)),
-          at: message.at,
-          isCurrentPath: currentPath.contains(message.nodeId),
-          siblingIndex: message.siblingIndex,
-          siblingCount: message.siblingCount,
-          hidden: message.hidden,
-          branchName: name is String ? name : null,
-          speakerCharacterId: message.speakerCharacterId,
-        ),
-      );
-    }
-    return result;
-  });
+  Future<List<TavernTreeNode>> tree(String chatId) => _operation(() => _store.tree(chatId));
 
   @override
   Future<Map<String, Object?>> readVariables(String chatId) => _operation(() {
