@@ -1524,9 +1524,11 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
     override fun notifyFix(kind: String) = notifyFixFor(tasks, kind)
 
     private fun notifyFixFor(task: PhoneTasks, kind: String, open: Boolean = false) {
-        if (!task.firstNotice(kind)) return
+        val canNotify = nm.areNotificationsEnabled() && (Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
+            nm.getNotificationChannel(CHANNEL_FIX)?.importance != NotificationManager.IMPORTANCE_NONE)
+        if (!task.firstNotice(kind, canPresent = open || canNotify)) return
         if (open) runCatching { app.startActivity(accessibilitySettingsIntent()) }
-        if (!nm.areNotificationsEnabled()) return
+        if (!canNotify) return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             nm.createNotificationChannel(NotificationChannel(CHANNEL_FIX, AppStrings.get(app, R.string.phone_fix_channel), NotificationManager.IMPORTANCE_HIGH))
         }

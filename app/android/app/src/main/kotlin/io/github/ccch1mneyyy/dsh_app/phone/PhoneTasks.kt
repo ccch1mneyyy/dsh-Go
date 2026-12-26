@@ -606,8 +606,8 @@ class PhoneTasks(
         fire()
     }
 
-    /** First time this task something was reported to the person (one fix-me notification per kind). */
-    fun firstNotice(kind: String): Boolean = synchronized(lock) { notified.add(kind) }
+    /** Reserve once per task and kind, but only when there is somewhere to present the help. */
+    fun firstNotice(kind: String, canPresent: Boolean): Boolean = synchronized(lock) { canPresent && notified.add(kind) }
 
     fun setApp(label: String?) {
         synchronized(lock) {

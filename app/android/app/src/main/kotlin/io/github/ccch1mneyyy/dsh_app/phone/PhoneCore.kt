@@ -2167,12 +2167,12 @@ class PhoneCore(
             A11yState.ENABLED_NOT_CONNECTED -> {
                 env.notifyFix("a11y")
                 // l10n:keep agent tool result
-                "无障碍服务没连上（被系统关了或还在启动）：已通知用户到系统设置重新打开。仍可调用 apps / open / intent / notify / clipboard / calendar_list。"
+                "无障碍服务没连上（被系统关了或还在启动）：请在系统设置中重新打开服务。仍可调用 apps / open / intent / notify / clipboard / calendar_list。"
             }
             else -> {
                 env.notifyFix("a11y")
                 // l10n:keep agent tool result
-                "无障碍没开，暂时看不了屏幕：已请用户在 系统设置 → 无障碍 里打开「DSH 手机操控」，打开后再读屏就行。仍可调用 apps / open / intent / notify / clipboard / calendar_list。"
+                "无障碍没开，暂时看不了屏幕：请在 系统设置 → 无障碍 里打开「DSH 手机操控」，打开后再读屏就行。仍可调用 apps / open / intent / notify / clipboard / calendar_list。"
             }
         }
     }
