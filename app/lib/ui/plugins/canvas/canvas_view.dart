@@ -10,6 +10,8 @@
 import 'dart:async';
 
 import 'package:dsh_client/dsh_client.dart' show DshGoData, DshGoEvent, DshGoScope;
+import 'package:flutter/foundation.dart' show Factory;
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:webview_flutter/webview_flutter.dart';
@@ -35,6 +37,13 @@ import '../view/plugin_view.dart' show PluginFrame;
 import 'canvas_host.dart';
 import 'canvas_protocol.dart';
 import 'canvas_server.dart';
+
+/// The canvas owns every pointer inside its bounds (its own swipe track and
+/// scroll containers). Without these, the enclosing AppPage scrollable wins
+/// vertical drags (bouncing the whole WebView) and horizontal touch sequences
+/// are only flushed to the WebView when the gesture arena resolves on lift.
+final Set<Factory<OneSequenceGestureRecognizer>> _fullGestures =
+    <Factory<OneSequenceGestureRecognizer>>{Factory<OneSequenceGestureRecognizer>(EagerGestureRecognizer.new)};
 
 /// Opens [canvas] in a full page or resizable bottom sheet (per `canvas.sheet`),
 /// falling back immediately to its declared `fallbackPanel` when WebView is
@@ -824,7 +833,10 @@ class _NativeCanvasViewState extends ConsumerState<NativeCanvasView> {
           if (controller != null)
             Opacity(
               opacity: _phase == _CanvasPhase.ready ? 1.0 : dshAppHiddenOpacity,
-              child: WebViewWidget(controller: controller),
+              child: WebViewWidget(
+                controller: controller,
+                gestureRecognizers: _fullGestures,
+              ),
             ),
           if (_phase == _CanvasPhase.loading)
             Center(

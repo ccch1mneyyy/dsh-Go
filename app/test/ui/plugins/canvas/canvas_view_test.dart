@@ -21,11 +21,13 @@ import 'package:dsh_app/ui/plugins/native/native_plugin_section.dart';
 import 'package:dsh_app/ui/plugins/native/native_taps.dart';
 import 'package:dsh_app/ui/plugins/seats/session_plugins_tab.dart';
 import 'package:dsh_client/dsh_client.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:webview_flutter/webview_flutter.dart';
 import 'package:webview_flutter_platform_interface/webview_flutter_platform_interface.dart';
 
 import '../../../chat/support/harness.dart';
@@ -240,6 +242,17 @@ void main() {
       final ctrl = web.canvasControllers.single;
       expect(ctrl.loads, hasLength(1));
       expect(ctrl.loads.single.host, '127.0.0.1');
+      final webView = tester.widget<WebViewWidget>(find.byType(WebViewWidget));
+      expect(
+        webView.gestureRecognizers.any((f) {
+          final recognizer = f.constructor();
+          final eager = recognizer is EagerGestureRecognizer;
+          recognizer.dispose();
+          return eager;
+        }),
+        isTrue,
+        reason: 'canvas WebView must win every pointer in its bounds instead of the enclosing page scrollable',
+      );
 
       // 1. Canvas sends ready -> receives init with theme tokens.
       ctrl.postCanvas({'nonce': nonce, 'seq': 1, 't': 'ready'});
