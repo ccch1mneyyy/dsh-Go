@@ -940,6 +940,7 @@ export function createChannelGateway({
           const translatedResp = translateResponse(upstreamProtocol, inboundProtocol, upJson, {
             model: requestedModel || targetModel,
             thoughtSignatureStore,
+            tools: ir?.tools,
             onResponsesCompleted,
           });
           return sendJson(res, 200, translatedResp);
@@ -963,6 +964,7 @@ export function createChannelGateway({
           ? createStreamTranslator(upstreamProtocol, inboundProtocol, {
               model: requestedModel || targetModel,
               thoughtSignatureStore,
+              tools: ir?.tools,
               onResponsesCompleted,
               redactError: msg => redactSecrets(msg, secrets),
             })

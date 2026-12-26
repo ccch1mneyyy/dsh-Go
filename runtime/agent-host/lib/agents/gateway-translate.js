@@ -94,6 +94,105 @@ function extractText(content) {
   }).filter(Boolean).join('\n');
 }
 
+function customToolParameters() {
+  return {
+    type: 'object',
+    properties: {
+      input: { type: 'string', description: 'Raw free-form input for this custom tool.' },
+    },
+    required: ['input'],
+    additionalProperties: false,
+  };
+}
+
+function collectResponsesTools(items, topLevelTools) {
+  const tools = [];
+  const byOrigin = new Map();
+  const byAlias = new Map();
+
+  const addDefinitions = (definitions, inheritedNamespace) => {
+    if (!Array.isArray(definitions)) return;
+    for (const definition of definitions) {
+      if (!isObj(definition)) continue;
+      if (definition.type === 'namespace' && Array.isArray(definition.tools)) {
+        addDefinitions(definition.tools, definition.name || inheritedNamespace);
+        continue;
+      }
+      const kind = definition.type;
+      const originalName = definition.name || definition.function?.name;
+      if ((kind !== 'function' && kind !== 'custom') || !originalName) continue;
+      const namespace = typeof definition.namespace === 'string' && definition.namespace
+        ? definition.namespace
+        : inheritedNamespace;
+      const originKey = `${kind}\u0000${namespace ?? ''}\u0000${originalName}`;
+      if (byOrigin.has(originKey)) continue;
+      const baseAlias = namespace ? `${namespace}__${originalName}` : originalName;
+      let alias = baseAlias;
+      let suffix = 2;
+      while (byAlias.has(alias)) alias = `${baseAlias}__${suffix++}`;
+      const tool = {
+        name: alias,
+        originalName,
+        ...(namespace ? { namespace } : {}),
+        kind,
+        custom: kind === 'custom',
+        description: definition.description ?? definition.function?.description,
+        parameters: kind === 'custom'
+          ? customToolParameters()
+          : (definition.parameters ?? definition.function?.parameters ?? { type: 'object', properties: {} }),
+        ...(definition.format ? { format: definition.format } : {}),
+      };
+      tools.push(tool);
+      byOrigin.set(originKey, tool);
+      byAlias.set(alias, tool);
+    }
+  };
+
+  addDefinitions(topLevelTools);
+  for (const item of Array.isArray(items) ? items : []) {
+    if (isObj(item) && item.type === 'additional_tools') addDefinitions(item.tools);
+  }
+  return tools;
+}
+
+function findToolForCall(tools, name, namespace, custom) {
+  if (!Array.isArray(tools)) return undefined;
+  const kind = custom ? 'custom' : 'function';
+  return tools.find(tool => tool.originalName === name && tool.namespace === namespace && tool.kind === kind)
+    || tools.find(tool => tool.name === name)
+    || tools.find(tool => tool.originalName === name && tool.kind === kind);
+}
+
+function toolAliasForCall(tools, name, namespace, custom) {
+  const tool = findToolForCall(tools, name, namespace, custom);
+  if (tool) return tool.name;
+  if (namespace) return `${namespace}__${name}`;
+  return name;
+}
+
+function customToolInput(argumentsString, argsObject) {
+  const parsed = isObj(argsObject) ? argsObject : safeParseJsonObj(argumentsString);
+  for (const key of ['input', 'code', 'source', 'script']) {
+    if (typeof parsed[key] === 'string') return parsed[key];
+  }
+  if (typeof parsed.value === 'string') return parsed.value;
+  if (isObj(parsed) && Object.keys(parsed).length === 0 && typeof argumentsString === 'string') {
+    return argumentsString.trim() && argumentsString.trim() !== '{}' ? argumentsString : '';
+  }
+  return '';
+}
+
+function resolveResponseToolCall(toolCall, opts = {}) {
+  const metadata = Array.isArray(opts.tools)
+    ? opts.tools.find(tool => tool.name === toolCall.name || tool.originalName === toolCall.originalName)
+    : undefined;
+  return {
+    custom: Boolean(metadata?.custom || toolCall.custom),
+    name: metadata?.originalName ?? toolCall.originalName ?? toolCall.name ?? 'tool',
+    namespace: metadata?.namespace ?? toolCall.namespace,
+  };
+}
+
 function pushMessage(messages, role, parts) {
   if (!parts || parts.length === 0) return;
   const prev = messages[messages.length - 1];
@@ -209,6 +308,7 @@ function decodeResponsesRequest(body, opts = {}) {
 
   const messages = [];
   const callIdToName = new Map();
+  const tools = collectResponsesTools(expandedItems, body.tools);
 
   for (const item of expandedItems) {
     if (!isObj(item)) continue;
@@ -250,9 +350,15 @@ function decodeResponsesRequest(body, opts = {}) {
       continue;
     }
 
+    if (type === 'additional_tools') {
+      continue;
+    }
+
     if (type === 'function_call') {
       const id = item.call_id || item.id || genId('call');
-      const name = item.name || 'tool';
+      const originalName = item.name || 'tool';
+      const namespace = typeof item.namespace === 'string' ? item.namespace : undefined;
+      const name = toolAliasForCall(tools, originalName, namespace, false);
       const argsStr = stringifyArgs(item.arguments);
       callIdToName.set(id, name);
       pushMessage(messages, 'assistant', [{
@@ -265,7 +371,27 @@ function decodeResponsesRequest(body, opts = {}) {
       continue;
     }
 
-    if (type === 'function_call_output') {
+    if (type === 'custom_tool_call') {
+      const id = item.call_id || item.id || genId('call');
+      const originalName = item.name || 'tool';
+      const namespace = typeof item.namespace === 'string' ? item.namespace : undefined;
+      const name = toolAliasForCall(tools, originalName, namespace, true);
+      const rawInput = typeof item.input === 'string' ? item.input : extractText(item.input);
+      const argsObj = { input: rawInput };
+      const argsStr = JSON.stringify(argsObj);
+      callIdToName.set(id, name);
+      pushMessage(messages, 'assistant', [{
+        type: 'tool_call',
+        id,
+        name,
+        arguments: argsStr,
+        argsObj,
+        custom: true,
+      }]);
+      continue;
+    }
+
+    if (type === 'function_call_output' || type === 'custom_tool_call_output') {
       const id = item.call_id || item.id || '';
       const name = callIdToName.get(id);
       const output = extractText(item.output);
@@ -290,31 +416,21 @@ function decodeResponsesRequest(body, opts = {}) {
     }
   }
 
-  // Filter to function tools only; strip Codex/OpenAI server-side tools (web_search, custom, etc.).
-  const tools = [];
-  if (Array.isArray(body.tools)) {
-    for (const t of body.tools) {
-      if (!isObj(t)) continue;
-      if (t.type === 'function') {
-        const name = t.name || t.function?.name;
-        if (!name) continue;
-        tools.push({
-          name,
-          description: t.description ?? t.function?.description,
-          parameters: t.parameters ?? t.function?.parameters ?? { type: 'object', properties: {} },
-        });
-      }
-    }
-  }
-
   let toolChoice;
   if (typeof body.tool_choice === 'string') {
     if (body.tool_choice === 'auto' || body.tool_choice === 'none' || body.tool_choice === 'required') {
       toolChoice = { type: body.tool_choice };
     }
-  } else if (isObj(body.tool_choice) && body.tool_choice.type === 'function') {
-    const name = body.tool_choice.name || body.tool_choice.function?.name;
-    if (name) toolChoice = { type: 'tool', name };
+  } else if (isObj(body.tool_choice)
+    && (body.tool_choice.type === 'function' || body.tool_choice.type === 'custom')) {
+    const originalName = body.tool_choice.name || body.tool_choice.function?.name;
+    const namespace = typeof body.tool_choice.namespace === 'string' ? body.tool_choice.namespace : undefined;
+    if (originalName) {
+      toolChoice = {
+        type: 'tool',
+        name: toolAliasForCall(tools, originalName, namespace, body.tool_choice.type === 'custom'),
+      };
+    }
   }
 
   let reasoning;
@@ -575,7 +691,6 @@ function decodeGeminiRequest(body, opts = {}) {
 
   for (const content of Array.isArray(body.contents) ? body.contents : []) {
     if (!isObj(content)) continue;
-    const role = content.role === 'model' ? 'assistant' : 'user';
     const parts = [];
     for (const part of Array.isArray(content.parts) ? content.parts : []) {
       if (!isObj(part)) continue;
@@ -628,7 +743,18 @@ function decodeGeminiRequest(body, opts = {}) {
         parts.push({ type: 'tool_result', id, name, content: text, isError });
       }
     }
-    pushMessage(messages, role, parts);
+    // Antigravity 的 Gemini 请求会把 functionResponse 放在 role:"model" 的 content 里；
+    // 转成 OpenAI/Anthropic 时必须落到 user 侧（tool/tool_result），否则工具结果被丢弃，
+    // 上游会报 tool_calls 后缺少对应 tool 消息。
+    const hasToolResult = parts.some(p => p.type === 'tool_result');
+    const hasToolCall = parts.some(p => p.type === 'tool_call');
+    if (hasToolResult && hasToolCall) {
+      pushMessage(messages, 'user', parts.filter(p => p.type === 'tool_result'));
+      pushMessage(messages, 'assistant', parts.filter(p => p.type !== 'tool_result'));
+    } else {
+      const role = content.role === 'model' && !hasToolResult ? 'assistant' : 'user';
+      pushMessage(messages, role, parts);
+    }
   }
 
   const tools = [];
@@ -1172,7 +1298,29 @@ function decodeResponse(protocol, body, opts = {}) {
       } else if (item.type === 'function_call') {
         const id = item.call_id || item.id || genId('call');
         const argsStr = stringifyArgs(item.arguments);
-        out.toolCalls.push({ id, name: item.name || 'tool', arguments: argsStr, argsObj: safeParseJsonObj(argsStr) });
+        const namespace = typeof item.namespace === 'string' ? item.namespace : undefined;
+        out.toolCalls.push({
+          id,
+          name: namespace ? `${namespace}__${item.name || 'tool'}` : (item.name || 'tool'),
+          originalName: item.name || 'tool',
+          ...(namespace ? { namespace } : {}),
+          arguments: argsStr,
+          argsObj: safeParseJsonObj(argsStr),
+        });
+      } else if (item.type === 'custom_tool_call') {
+        const id = item.call_id || item.id || genId('call');
+        const originalName = item.name || 'tool';
+        const namespace = typeof item.namespace === 'string' ? item.namespace : undefined;
+        const rawInput = typeof item.input === 'string' ? item.input : extractText(item.input);
+        out.toolCalls.push({
+          id,
+          name: namespace ? `${namespace}__${originalName}` : originalName,
+          originalName,
+          ...(namespace ? { namespace } : {}),
+          arguments: JSON.stringify({ input: rawInput }),
+          argsObj: { input: rawInput },
+          custom: true,
+        });
       }
     }
     out.finishReason = normalizeFinishReason(body.status === 'incomplete' ? 'length' : 'stop', out.toolCalls.length > 0);
@@ -1308,14 +1456,28 @@ function encodeResponse(protocol, resp, opts = {}) {
       });
     }
     for (const tc of resp.toolCalls) {
-      output.push({
-        id: genId('fc'),
-        type: 'function_call',
-        status: 'completed',
-        call_id: tc.id,
-        name: tc.name,
-        arguments: tc.arguments || '{}',
-      });
+      const resolved = resolveResponseToolCall(tc, opts);
+      if (resolved.custom) {
+        output.push({
+          id: genId('ctc'),
+          type: 'custom_tool_call',
+          status: 'completed',
+          call_id: tc.id,
+          name: resolved.name,
+          ...(resolved.namespace ? { namespace: resolved.namespace } : {}),
+          input: customToolInput(tc.arguments, tc.argsObj),
+        });
+      } else {
+        output.push({
+          id: genId('fc'),
+          type: 'function_call',
+          status: 'completed',
+          call_id: tc.id,
+          name: resolved.name,
+          ...(resolved.namespace ? { namespace: resolved.namespace } : {}),
+          arguments: tc.arguments || '{}',
+        });
+      }
     }
     opts.onResponsesCompleted?.({ responseId: respId, outputItems: output });
     return {
@@ -1788,7 +1950,7 @@ export function createDownstreamStreamEncoder(protocol, opts = {}) {
     let outputIndex = 0;
     const completedItems = [];
     let activeText = null; // { kind: 'reasoning' | 'message', outputIndex, itemId, text }
-    const openTools = new Map(); // key -> { outputIndex, itemId, callId, name, arguments }
+    const openTools = new Map(); // key -> { outputIndex, itemId, callId, name, custom, namespace, arguments }
 
     const emit = (type, payload) => `event: ${type}\ndata: ${JSON.stringify({ type, sequence_number: seq++, ...payload })}\n\n`;
 
@@ -1826,12 +1988,40 @@ export function createDownstreamStreamEncoder(protocol, opts = {}) {
       if (!tool) return;
       openTools.delete(key);
       const finalArgs = tool.arguments.trim() ? tool.arguments : '{}';
+      if (tool.custom) {
+        const input = customToolInput(finalArgs);
+        const item = {
+          id: tool.itemId,
+          type: 'custom_tool_call',
+          status: 'completed',
+          call_id: tool.callId,
+          name: tool.name,
+          ...(tool.namespace ? { namespace: tool.namespace } : {}),
+          input,
+        };
+        out.push(emit('response.custom_tool_call_input.delta', {
+          item_id: tool.itemId,
+          output_index: tool.outputIndex,
+          call_id: tool.callId,
+          delta: input,
+        }));
+        out.push(emit('response.custom_tool_call_input.done', {
+          item_id: tool.itemId,
+          output_index: tool.outputIndex,
+          call_id: tool.callId,
+          input,
+        }));
+        out.push(emit('response.output_item.done', { output_index: tool.outputIndex, item }));
+        completedItems.push(item);
+        return;
+      }
       const item = {
         id: tool.itemId,
         type: 'function_call',
         status: 'completed',
         call_id: tool.callId,
         name: tool.name,
+        ...(tool.namespace ? { namespace: tool.namespace } : {}),
         arguments: finalArgs,
       };
       out.push(emit('response.function_call_arguments.done', {
@@ -1886,26 +2076,53 @@ export function createDownstreamStreamEncoder(protocol, opts = {}) {
           ensureStarted(out);
           closeActiveText(out);
           const key = toolKey(ev);
-          const itemId = genId('fc');
+          const resolved = resolveResponseToolCall({ name: ev.name || 'tool', custom: ev.custom }, opts);
+          const itemId = genId(resolved.custom ? 'ctc' : 'fc');
           const callId = ev.id || genId('call');
           const idx = outputIndex++;
-          const tool = { outputIndex: idx, itemId, callId, name: ev.name || 'tool', arguments: '' };
+          const tool = {
+            outputIndex: idx,
+            itemId,
+            callId,
+            name: resolved.name,
+            namespace: resolved.namespace,
+            custom: resolved.custom,
+            arguments: '',
+          };
           openTools.set(key, tool);
-          out.push(emit('response.output_item.added', {
-            output_index: idx,
-            item: { id: itemId, type: 'function_call', status: 'in_progress', call_id: callId, name: tool.name, arguments: '' },
-          }));
+          const item = resolved.custom
+            ? {
+                id: itemId,
+                type: 'custom_tool_call',
+                status: 'in_progress',
+                call_id: callId,
+                name: tool.name,
+                ...(tool.namespace ? { namespace: tool.namespace } : {}),
+                input: '',
+              }
+            : {
+                id: itemId,
+                type: 'function_call',
+                status: 'in_progress',
+                call_id: callId,
+                name: tool.name,
+                ...(tool.namespace ? { namespace: tool.namespace } : {}),
+                arguments: '',
+              };
+          out.push(emit('response.output_item.added', { output_index: idx, item }));
         } else if (ev.type === 'tool_call_delta') {
           const key = toolKey(ev);
           const tool = openTools.get(key) ?? [...openTools.values()].find(t => t.callId === ev.id);
           if (tool && ev.argumentsDelta) {
             tool.arguments += ev.argumentsDelta;
-            out.push(emit('response.function_call_arguments.delta', {
-              item_id: tool.itemId,
-              output_index: tool.outputIndex,
-              call_id: tool.callId,
-              delta: ev.argumentsDelta,
-            }));
+            if (!tool.custom) {
+              out.push(emit('response.function_call_arguments.delta', {
+                item_id: tool.itemId,
+                output_index: tool.outputIndex,
+                call_id: tool.callId,
+                delta: ev.argumentsDelta,
+              }));
+            }
           }
         } else if (ev.type === 'tool_call_end') {
           closeTool(toolKey(ev), out);

@@ -93,8 +93,10 @@ test('Responses -> OpenAI Chat / Anthropic / Gemini request mapping covers tools
   assert.deepEqual(chat.stream_options, { include_usage: true });
   assert.equal(chat.max_completion_tokens, 1024);
   assert.equal(chat.parallel_tool_calls, false);
-  assert.equal(chat.tools.length, 1);
+  assert.equal(chat.tools.length, 2);
   assert.equal(chat.tools[0].function.name, 'read_file');
+  assert.equal(chat.tools[1].function.name, 'internal_patch');
+  assert.deepEqual(chat.tools[1].function.parameters.required, ['input']);
   assert.deepEqual(chat.tool_choice, { type: 'function', function: { name: 'read_file' } });
   assert.equal(chat.messages[0].role, 'system');
   assert.match(chat.messages[0].content, /You are concise\./);
@@ -126,7 +128,7 @@ test('Responses -> OpenAI Chat / Anthropic / Gemini request mapping covers tools
   assert.ok(anth.max_tokens > 16384, 'Anthropic max_tokens must exceed thinking budget_tokens');
   assert.equal(anth.temperature, undefined, 'temperature must be stripped when thinking is enabled');
   assert.deepEqual(anth.tool_choice, { type: 'tool', name: 'read_file', disable_parallel_tool_use: true });
-  assert.equal(anth.tools.length, 1);
+  assert.equal(anth.tools.length, 2);
   assert.equal(anth.messages[0].content[1].source.type, 'base64');
   assert.equal(anth.messages[1].role, 'assistant');
   assert.equal(anth.messages[1].content.length, 2);
@@ -155,6 +157,188 @@ test('Responses -> OpenAI Chat / Anthropic / Gemini request mapping covers tools
   assert.equal(frParts[0].functionResponse.name, 'read_file');
   assert.deepEqual(frParts[0].functionResponse.response, { result: 'hello world' });
   assert.equal(frParts[1].functionResponse.name, 'list_dir');
+});
+
+test('Responses additional_tools namespaces and custom tools round-trip through Chat and Codex Responses SSE', () => {
+  const additionalTools = {
+    type: 'additional_tools',
+    id: 'at_1',
+    role: 'developer',
+    tools: [
+      {
+        type: 'namespace',
+        name: 'functions',
+        description: '',
+        tools: [
+          {
+            type: 'custom',
+            name: 'exec',
+            description: 'Run JavaScript code.',
+            format: { type: 'grammar', syntax: 'lark', definition: 'start: SOURCE' },
+          },
+          {
+            type: 'function',
+            name: 'wait',
+            description: 'Wait for an exec cell.',
+            parameters: { type: 'object', properties: { cell_id: { type: 'string' } }, required: ['cell_id'] },
+          },
+        ],
+      },
+      {
+        type: 'namespace',
+        name: 'clock',
+        description: 'Time tools.',
+        tools: [{
+          type: 'function',
+          name: 'sleep',
+          description: 'Sleep for a while.',
+          parameters: { type: 'object', properties: { duration_ms: { type: 'number' } }, required: ['duration_ms'] },
+        }],
+      },
+    ],
+  };
+  const request = {
+    model: 'gpt-6.3-astra',
+    stream: true,
+    input: [
+      additionalTools,
+      { type: 'message', role: 'user', content: 'Run the code.' },
+    ],
+    tools: [{
+      type: 'namespace',
+      name: 'top',
+      tools: [{ type: 'function', name: 'ping', parameters: { type: 'object', properties: {} } }],
+    }],
+    tool_choice: 'auto',
+  };
+
+  const translated = translateRequest('responses', 'openai', request, { model: 'deepseek-flash' });
+  const chat = translated.body;
+  assert.deepEqual(chat.tools.map(tool => tool.function.name), [
+    'top__ping', 'functions__exec', 'functions__wait', 'clock__sleep',
+  ]);
+  const execTool = chat.tools.find(tool => tool.function.name === 'functions__exec');
+  assert.equal(execTool.function.description, 'Run JavaScript code.');
+  assert.deepEqual(execTool.function.parameters.required, ['input']);
+  assert.equal(execTool.function.parameters.properties.input.type, 'string');
+  assert.equal(chat.messages.some(message => JSON.stringify(message).includes('additional_tools')), false);
+  const forcedCustom = translateRequest('responses', 'openai', {
+    ...request,
+    tool_choice: { type: 'custom', name: 'exec', namespace: 'functions' },
+  }, { model: 'deepseek-flash' }).body;
+  assert.deepEqual(forcedCustom.tool_choice, {
+    type: 'function',
+    function: { name: 'functions__exec' },
+  });
+
+  const customResponse = translateResponse('openai', 'responses', {
+    id: 'chatcmpl-custom',
+    model: 'deepseek-flash',
+    choices: [{
+      message: {
+        role: 'assistant',
+        content: null,
+        tool_calls: [{
+          id: 'call_exec',
+          type: 'function',
+          function: { name: 'functions__exec', arguments: JSON.stringify({ input: 'await tools.exec_command({cmd:"pwd"})' }) },
+        }],
+      },
+      finish_reason: 'tool_calls',
+    }],
+    usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
+  }, { model: 'gpt-6.3-astra', tools: translated.ir.tools });
+  assert.equal(customResponse.output.length, 1);
+  assert.equal(customResponse.output[0].type, 'custom_tool_call');
+  assert.equal(customResponse.output[0].name, 'exec');
+  assert.equal(customResponse.output[0].namespace, 'functions');
+  assert.equal(customResponse.output[0].input, 'await tools.exec_command({cmd:"pwd"})');
+
+  const functionResponse = translateResponse('openai', 'responses', {
+    choices: [{
+      message: {
+        role: 'assistant',
+        content: null,
+        tool_calls: [{
+          id: 'call_sleep',
+          type: 'function',
+          function: { name: 'clock__sleep', arguments: '{"duration_ms":25}' },
+        }],
+      },
+      finish_reason: 'tool_calls',
+    }],
+  }, { model: 'gpt-6.3-astra', tools: translated.ir.tools });
+  assert.deepEqual(functionResponse.output[0], {
+    id: functionResponse.output[0].id,
+    type: 'function_call',
+    status: 'completed',
+    call_id: 'call_sleep',
+    name: 'sleep',
+    namespace: 'clock',
+    arguments: '{"duration_ms":25}',
+  });
+
+  const streamWire = [
+    {
+      id: 'chatcmpl-stream',
+      model: 'deepseek-flash',
+      choices: [{
+        index: 0,
+        delta: { tool_calls: [{
+          index: 0,
+          id: 'call_stream',
+          type: 'function',
+          function: { name: 'functions__exec', arguments: '{"input":' },
+        }] },
+        finish_reason: null,
+      }],
+    },
+    {
+      id: 'chatcmpl-stream',
+      model: 'deepseek-flash',
+      choices: [{
+        index: 0,
+        delta: { tool_calls: [{ index: 0, function: { arguments: '"text(\\"stream-ok\\")"}' } }] },
+        finish_reason: null,
+      }],
+    },
+    {
+      id: 'chatcmpl-stream',
+      model: 'deepseek-flash',
+      choices: [{ index: 0, delta: {}, finish_reason: 'tool_calls' }],
+    },
+  ].map(chunk => `data: ${JSON.stringify(chunk)}\n\n`).join('') + 'data: [DONE]\n\n';
+  const streamFrames = runFragmentedStream('openai', 'responses', streamWire, {
+    model: 'gpt-6.3-astra',
+    tools: translated.ir.tools,
+  }, 11);
+  const byEvent = event => streamFrames.filter(frame => frame.event === event).map(frame => JSON.parse(frame.data));
+  assert.equal(byEvent('response.output_item.added')[0].item.type, 'custom_tool_call');
+  assert.equal(byEvent('response.output_item.added')[0].item.name, 'exec');
+  assert.equal(byEvent('response.output_item.added')[0].item.namespace, 'functions');
+  assert.equal(byEvent('response.custom_tool_call_input.delta')[0].delta, 'text("stream-ok")');
+  assert.equal(byEvent('response.custom_tool_call_input.done')[0].input, 'text("stream-ok")');
+  const completedItem = JSON.parse(streamFrames.at(-1).data).response.output[0];
+  assert.equal(completedItem.type, 'custom_tool_call');
+  assert.equal(completedItem.input, 'text("stream-ok")');
+  assert.equal(streamFrames.some(frame => frame.event === 'response.function_call_arguments.delta'), false);
+
+  const followup = translateRequest('responses', 'openai', {
+    model: 'gpt-6.3-astra',
+    input: [
+      additionalTools,
+      { type: 'custom_tool_call', id: 'ct_1', call_id: 'call_exec', name: 'exec', namespace: 'functions', input: 'text("history")' },
+      { type: 'custom_tool_call_output', call_id: 'call_exec', output: [{ type: 'input_text', text: 'history result' }] },
+      { type: 'function_call', call_id: 'call_sleep', name: 'sleep', namespace: 'clock', arguments: '{"duration_ms":25}' },
+      { type: 'function_call_output', call_id: 'call_sleep', output: '25ms' },
+    ],
+  }, { model: 'deepseek-flash' }).body.messages;
+  const assistantCalls = followup.filter(message => message.role === 'assistant' && message.tool_calls?.length)
+    .flatMap(message => message.tool_calls);
+  assert.equal(assistantCalls[0].function.name, 'functions__exec');
+  assert.deepEqual(JSON.parse(assistantCalls[0].function.arguments), { input: 'text("history")' });
+  assert.equal(assistantCalls[1].function.name, 'clock__sleep');
+  assert.equal(followup.find(message => message.role === 'tool' && message.tool_call_id === 'call_exec').content, 'history result');
 });
 
 test('Responses previous_response_id expands from LRU cache and throws 400 on cache miss', () => {
