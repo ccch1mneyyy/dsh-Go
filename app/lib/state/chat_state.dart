@@ -12,6 +12,7 @@ import '../companion/companion_state.dart';
 import '../diagnostics/app_error_log.dart';
 import '../l10n/l10n.dart';
 import '../usage/usage_stats.dart';
+import 'agents_state.dart' show hostSessionsProvider, sessionModelRouteProvider;
 import 'attachments.dart';
 import 'chat_error_text.dart';
 import 'connection_state.dart';
@@ -2345,6 +2346,15 @@ class ChatController extends Notifier<ChatState> {
     if (!owner.mounted) return false;
     final client = _client;
     if (client == null) return false;
+    // Before the first follow an opened child can be known only from the
+    // existing session list. Do not start a list read just to choose a model.
+    final listed = owner.exists(hostSessionsProvider) || owner.exists(sessionsProvider);
+    final route = listed ? owner.read(sessionModelRouteProvider(sessionId)) : client.subagentRoute(sessionId);
+    if (route == null && listed && owner.read(hostSessionsProvider)[sessionId]?.isSubagent == true) return false;
+    if (route != null) {
+      if (route.mode != SubagentMode.continuable || !client.supportsSubagentModelSelection) return false;
+      client.routeSubagent(route);
+    }
     final generation = client.mux.generation;
     final attempt = Object();
     _modelChange = attempt;
@@ -2380,7 +2390,7 @@ class ChatController extends Notifier<ChatState> {
       state = state.copyWith(model: result.selected, defaultModelSaveFailed: _defaultModelSaveFailed);
       // Old hosts do not acknowledge persistence; a fresh catalog is still
       // useful, but is never presented as proof that the default was saved.
-      ref.invalidate(modelCatalogProvider);
+      if (route == null) ref.invalidate(modelCatalogProvider);
       return current();
     } catch (e) {
       if (!current()) return false;

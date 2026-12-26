@@ -442,5 +442,9 @@
   "botsTeamModeTurnOff": "チームモードをオフにする",
   "botsTeamModeOffDone": "チームモードをオフにしました（仲間とタスクは保持されます）",
   "botsTeamModeFailed": "切り替えできませんでした。もう一度お試しください",
-  "botsTeamModeUnsupported": "この接続ではまだチームモードを切り替えられません"
+  "botsTeamModeUnsupported": "この接続ではまだチームモードを切り替えられません",
+  "botsTeamModeTitle": "チームモード",
+  "botsTeamModeDetail": "複数のエージェントが共有タスクボードで連携します。トークン使用量が増える場合があります。新しいチャットの既定値も更新します。",
+  "botsTeamModeDisableWarning": "このチャットで共有タスクツールと連携の指示を無効にします。メンバーとタスクは残りますが、キャッシュの再利用が減り、トークン使用量が増える場合があります。",
+  "botsTeamModeDefaultFailed": "このチャットの設定を変更しました。新しいチャットの既定値は確認できませんでした。"
 }

@@ -26,7 +26,9 @@
 
 插槽目录按 DSH `0.4.0-rc.1` 官方 client runner 的 161 项声明记录 kind、scope 与替换风险，另加 App 自有的 `dsh-go.panel`。相较 `0.3.0-rc.2` 新增 11 项，移除 `connectors.actions`。后者和之前移除的 `settings.plugins.tab` 仍供兼容查询使用，供旧远程主机报告占用时识别，不计入当前官方目录。目录只描述声明，不能替代宿主当前的注册状态或 bridge 的占用报告。
 
-`hoc` 表示可包裹宿主内容的组件；`conversation.chat.markdown.fence`、`conversation.hero.frame`、`sidebar.session.action` 的 `wraps-owner-content` 风险单独记录，不混成普通 list 或无风险项。新增插槽沿用未接线项的网页版入口策略，不增加原生座位或网页岛。`plugins.row.config` 与 `conversation.chat.commandview` 的官方风险变为 `shadows-shipped-ui`；前者保留既有插件行配置座位，风险标记不封闭其开放 key 域。`conversation.chat.user-actions` 与 `conversation.chat.selection-actions` 沿用 `SeatPolicy.message`（无网页岛）。
+`hoc` 表示可包裹宿主内容的组件；`conversation.chat.markdown.fence`、`conversation.hero.frame`、`sidebar.session.action` 的 `wraps-owner-content` 风险单独记录，不混成普通 list 或无风险项。未接线的新增插槽沿用网页版入口策略。`plugins.row.config` 与 `conversation.chat.commandview` 的官方风险变为 `shadows-shipped-ui`；前者保留既有插件行配置座位，风险标记不封闭其开放 key 域。`conversation.chat.user-actions` 与 `conversation.chat.selection-actions` 沿用 `SeatPolicy.message`（无网页岛）。
+
+**模型选择器**使用 `conversation.input.model.options`（列表）和 `conversation.input.model.pane`（按 key 选取）。官方 `agent-team` 在主会话中使用原生菜单行、子面板和团队图标，已有模型使用记录时关闭前需确认。第三方菜单行按包名和列表 id 打开当前会话的网页岛，由官方选择器的 `openPane` 指定同包的面板 key，二者可不同。仅注册面板的插件保留网页版入口。选择器被替换、菜单不可用或无法隔离插件时回退到 DSH Web。
 
 **官方插槽与 NA v1.5 原生去重**：`slot_catalog.dart` 的 `nativeCoveredSlots` 登记可由 NA v1.5 原生接缝直接覆盖的官方列表槽（设置项、顶栏、输入框/停靠栏、空态、侧栏/会话徽章、概览卡、文件/Diff 动作、消息操作/尾注、插件详情页），严禁覆盖 `SeatPolicy.never`、`wraps-owner-content` HOC 与 `plugins.item.control`。当同一插件已启用对应原生接缝时，`seat_planner.dart` 与 `plugin_web_places.dart` 通过 `SeatInventory.isSlotCoveredNatively` 抑制其重复的网页座位与「网页版界面」入口；用户关掉对应原生开关或通过 `ui.json` 显式指定 `island`/`web` 时恢复网页回退。
 

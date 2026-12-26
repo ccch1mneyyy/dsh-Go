@@ -3,6 +3,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:dsh_app/state/agents_state.dart';
 import 'package:dsh_app/state/chat_state.dart';
 import 'package:dsh_app/state/connection_state.dart';
 import 'package:dsh_client/dsh_client.dart';
@@ -57,8 +58,28 @@ void main() {
     ReplyHold? hold,
     bool initialSnapshot = true,
     bool failA = false,
+    SubagentMode? child,
+    bool missingParent = false,
   }) => HttpOverrides.runWithHttpOverrides(() async {
-    final h = await SyncHarness.start(hold: hold, initialSnapshot: initialSnapshot);
+    final h = await SyncHarness.start(
+      hold: hold,
+      initialSnapshot: initialSnapshot,
+      overrides: [
+        if (child != null)
+          hostSessionsProvider.overrideWithValue({
+            'S': SessionSummary.fromJson({
+              'sessionId': 'S',
+              if (!missingParent) 'parentSessionId': 'P',
+              'origin': 'subagent',
+              'projections': {
+                'values': {
+                  'subagent': {'mode': child.wire},
+                },
+              },
+            }),
+          }),
+      ],
+    );
     _models(h, failA: failA);
     try {
       await run(h);
@@ -67,6 +88,41 @@ void main() {
       await h.close();
     }
   }, RealSyncHttp());
+
+  test(
+    'a listed child without a parent address never writes to the ordinary session endpoint',
+    () => scenario(
+      (h) async {
+        expect(h.container.read(sessionModelSelectableProvider('S')), isFalse);
+        expect(await h.chat.setModel(_a), isFalse);
+        expect(h.methods, isEmpty);
+      },
+      child: SubagentMode.continuable,
+      missingParent: true,
+    ),
+  );
+
+  for (final mode in SubagentMode.values) {
+    test(
+      'only a continuable child can select a model ($mode)',
+      () => scenario((h) async {
+        h.host.handlers['subagents/selectModelByUser'] = (args) {
+          expect(args['request'], {'childSessionId': 'S', ..._a.toJson()});
+          return {
+            'ok': true,
+            'value': {'selected': _appliedA.toJson()},
+          };
+        };
+        const id = 'S';
+        final allowed = mode == SubagentMode.continuable;
+        final before = h.state.model;
+        expect(h.container.read(sessionModelSelectableProvider(id)), allowed);
+        expect(await h.chat.setModel(_a), allowed);
+        expect(h.state.model?.model, allowed ? _appliedA.model : before?.model);
+        expect(h.methods, allowed ? ['subagents/selectModelByUser'] : isEmpty);
+      }, child: mode),
+    );
+  }
 
   test(
     'current model selection succeeds before the first complete snapshot',

@@ -5827,6 +5827,19 @@ class L10nKo extends L10n {
   String get botsTeamModeUnsupported => '이 연결에서는 아직 팀 모드를 전환할 수 없어요';
 
   @override
+  String get botsTeamModeTitle => '팀 모드';
+
+  @override
+  String get botsTeamModeDetail => '에이전트들이 공유 작업 보드에서 협업합니다. 토큰 사용량이 늘어날 수 있습니다. 새 채팅의 기본값도 변경됩니다.';
+
+  @override
+  String get botsTeamModeDisableWarning =>
+      '이 채팅에서 공유 작업 도구와 협업 지침이 비활성화됩니다. 팀원과 작업은 유지되지만 캐시 재사용이 줄고 토큰 사용량이 늘어날 수 있습니다.';
+
+  @override
+  String get botsTeamModeDefaultFailed => '이 채팅의 설정을 변경했습니다. 새 채팅의 기본값은 확인하지 못했습니다.';
+
+  @override
   String get brandXiaomi => '샤오미 / Redmi';
 
   @override

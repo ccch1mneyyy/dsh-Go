@@ -14,7 +14,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../l10n/l10n.dart';
 import '../../plugins/native/native_state.dart';
 import '../../runtime/runtime_state.dart';
-import '../../state/agents_state.dart' show selectSubagent, subagentLineageProvider, subagentParentProvider;
+import '../../state/agents_state.dart'
+    show
+        selectSubagent,
+        sessionModelRouteProvider,
+        sessionModelSelectableProvider,
+        subagentLineageProvider,
+        subagentParentProvider;
 import '../../state/chat_state.dart';
 import '../../state/connection_state.dart';
 import '../../state/features_state.dart';
@@ -562,13 +568,14 @@ class _Basics extends ConsumerWidget {
     final client = ref.read(activeConnectionProvider).value?.client;
     showModelSheet(
       context,
+      sessionId: sessionId,
       current: current,
       onSelected: (selection) {
         if (!identical(ref.read(modelSelectionScopeProvider), scope) ||
             !identical(ref.read(activeConnectionProvider).value?.client, client) ||
             ref.read(currentSessionProvider) != sessionId ||
             // The list can learn what kind of subagent this is while the sheet is open.
-            ref.read(subagentParentProvider(sessionId))?.address.mode == SubagentMode.oneShot) {
+            !ref.read(sessionModelSelectableProvider(sessionId))) {
           return;
         }
         ref.read(chatProvider(sessionId).notifier).setModel(selection);
@@ -584,7 +591,8 @@ class _Basics extends ConsumerWidget {
     );
     final model = ref.watch(chatProvider(sessionId).select((s) => s.model));
     final catalog = ref.watch(currentModelCatalogProvider);
-    final effective = model ?? catalog?.defaultSelection;
+    final child = ref.watch(sessionModelRouteProvider(sessionId)) != null;
+    final effective = child ? model : model ?? catalog?.defaultSelection;
     return LayoutBuilder(
       builder: (context, constraints) {
         final under = panelValueUnder(context, constraints);
@@ -619,7 +627,8 @@ class _Basics extends ConsumerWidget {
     final workspace = folderLabel(cwd);
     final schedules = ref.watch(sessionSchedulesProvider(sessionId)).value ?? const <ScheduleTask>[];
     final next = schedules.firstOrNull?.scheduledAt;
-    VoidCallback? pick() => readOnly ? null : () => _pickModel(context, ref, effective);
+    final selectable = !readOnly && ref.watch(sessionModelSelectableProvider(sessionId));
+    VoidCallback? pick() => selectable ? () => _pickModel(context, ref, effective) : null;
     ListPageRow setting({
       Key? key,
       IconData? icon,

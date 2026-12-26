@@ -6327,6 +6327,21 @@ class L10nRu extends L10n {
   String get botsTeamModeUnsupported => 'Это подключение ещё не поддерживает переключение режима команды';
 
   @override
+  String get botsTeamModeTitle => 'Командный режим';
+
+  @override
+  String get botsTeamModeDetail =>
+      'Агенты координируют работу на общей доске задач. Расход токенов может вырасти. Этот переключатель также меняет настройку по умолчанию для новых чатов.';
+
+  @override
+  String get botsTeamModeDisableWarning =>
+      'В этом чате отключатся инструменты общих задач и инструкции по координации. Участники и задачи сохранятся, но эффективность кэша может снизиться, а расход токенов — вырасти.';
+
+  @override
+  String get botsTeamModeDefaultFailed =>
+      'Настройка этого чата изменена. Не удалось подтвердить настройку по умолчанию для новых чатов.';
+
+  @override
   String get brandXiaomi => 'Xiaomi / Redmi';
 
   @override

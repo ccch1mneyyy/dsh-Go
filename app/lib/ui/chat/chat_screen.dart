@@ -30,7 +30,8 @@ import '../../runtime/runtime_state.dart' show localRuntimeProvider;
 import '../../speech/read_aloud.dart';
 import '../remote/agents_page.dart' show AgentsPage;
 import '../speech/voice_call_page.dart';
-import '../../state/agents_state.dart' show subagentParentProvider;
+import '../../state/agents_state.dart'
+    show sessionModelRouteProvider, sessionModelSelectableProvider, subagentParentProvider;
 import '../../state/attachments.dart';
 import '../../state/balance_state.dart';
 import '../../state/chat_error_text.dart';
@@ -1822,10 +1823,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
 
   Future<void> _showModelSheet() {
     final sessionId = ref.read(currentSessionProvider);
+    if (sessionId != null && !ref.read(sessionModelSelectableProvider(sessionId))) return Future.value();
     final selection = sessionId == null ? ref.read(pendingModelProvider) : ref.read(chatProvider(sessionId)).model;
+    final child = sessionId != null && ref.read(sessionModelRouteProvider(sessionId)) != null;
     return showModelSheet(
       context,
-      current: selection ?? ref.read(currentModelCatalogProvider)?.defaultSelection,
+      sessionId: sessionId,
+      current: child ? selection : selection ?? ref.read(currentModelCatalogProvider)?.defaultSelection,
       onSelected: _modelTarget(),
     );
   }
@@ -1860,6 +1864,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
       if (sessionId == null) {
         ref.read(pendingModelProvider.notifier).select(selection);
       } else {
+        if (!ref.read(sessionModelSelectableProvider(sessionId))) return;
         // A newer pick replaces a model still owed from the new-chat screen.
         ref.read(owedSetupsProvider.notifier).dropModel(ref.read(activeHostProvider), sessionId);
         ref.read(chatProvider(sessionId).notifier).setModel(selection);
@@ -2126,6 +2131,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     // A subagent conversation: 「‹ 上级对话」 takes the menu key's place, so
     // the 新对话 key would have nothing to mirror.
     final isChild = sessionId != null && ref.watch(subagentParentProvider(sessionId).select((p) => p != null));
+    final modelSelectable = sessionId == null || ref.watch(sessionModelSelectableProvider(sessionId));
     // A dev server still running after the turn: said under the title, as DSH Web's header does.
     final liveJobs = sessionId == null
         ? 0
@@ -2349,9 +2355,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                   // A new chat's title is only 「新对话」, so the model takes the
                   // header's right like on a wide window — picked before typing,
                   // once there is an engine to send to.
-                  trailing: narrow && (sessionId != null || !connected)
+                  trailing: !modelSelectable || (narrow && (sessionId != null || !connected))
                       ? null
                       : ModelChip(
+                          sessionId: sessionId,
                           selection: sessionId == null ? pendingModel : chat?.model,
                           onSelected: _modelTarget(),
                           grouped: true,
@@ -2670,8 +2677,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                             ),
                           ),
                           keyboardInset: MediaQuery.viewInsetsOf(context).bottom,
-                          footer: viewport.composerOpens && !isChild
+                          footer: viewport.composerOpens && modelSelectable
                               ? ComposerModelPill(
+                                  sessionId: sessionId,
                                   selection: sessionId == null ? pendingModel : chat?.model,
                                   onSelected: _modelTarget(),
                                 )

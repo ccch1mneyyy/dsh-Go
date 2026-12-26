@@ -131,6 +131,39 @@ void main() {
     await link.close(1000, 'test finished');
   });
 
+  for (final version in ['0.2.3-alpha.2', '0.2.3-alpha.3', '0.3.0-rc.2', '0.4.0-rc.1']) {
+    test('child model selection uses a dedicated non-replayable endpoint on $version', () async {
+      final host = _Rpc({'subagents/selectModelByUser'});
+      final carrier = RemoteTunnelCarrier(
+        hostId: 'host',
+        open: (_) async => RemoteHostSession(rpc: host, capabilities: [], harnessVersion: version),
+      );
+      final client = DshClient.withCarrier(carrier);
+      addTearDown(client.close);
+      await carrier.openLink(const MuxOptions());
+      final available = version != '0.2.3-alpha.2';
+      expect(client.supportsSubagentModelSelection, available);
+      client.routeSubagent(
+        const SubagentAddress(parentSessionId: 'parent', childSessionId: 'child', mode: SubagentMode.continuable),
+      );
+      final selected = client.setModel('child', provider: 'p', model: 'm');
+      if (!available) {
+        await expectLater(selected, throwsA(isA<SubagentReadOnlyException>()));
+        expect(host.calls, isEmpty);
+        return;
+      }
+      expect((await selected).model, 'normalized');
+      expect(host.calls.single.$2, {
+        'endpoint': 'subagents/selectModelByUser',
+        'payload': {
+          'args': {
+            'request': {'childSessionId': 'child', 'provider': 'p', 'model': 'm'},
+          },
+        },
+      });
+    });
+  }
+
   test('user interrupt keeps its child-only arguments', () async {
     final host = _Rpc({'subagents/interruptByUser'});
     final carrier = RemoteTunnelCarrier(
@@ -169,6 +202,14 @@ class _Rpc implements RemoteRpcClient {
     calls.add((method, request, timeout));
     if (!allowed.contains(request['endpoint'])) {
       throw const RemoteRpcException('METHOD_NOT_ALLOWED', 'This Host does not expose the endpoint.');
+    }
+    if (request['endpoint'] == 'subagents/selectModelByUser') {
+      return {
+        'ok': true,
+        'value': {
+          'selected': {'provider': 'p', 'model': 'normalized'},
+        },
+      };
     }
     return {'ok': true, 'value': <String, Object?>{}};
   }

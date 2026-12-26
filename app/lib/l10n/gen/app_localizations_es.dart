@@ -6124,6 +6124,21 @@ class L10nEs extends L10n {
   String get botsTeamModeUnsupported => 'Esta conexión aún no admite cambiar el modo equipo';
 
   @override
+  String get botsTeamModeTitle => 'Modo de equipo';
+
+  @override
+  String get botsTeamModeDetail =>
+      'Los agentes se coordinan en un tablero compartido. Esto puede consumir más tokens. También se actualiza el valor predeterminado para los chats nuevos.';
+
+  @override
+  String get botsTeamModeDisableWarning =>
+      'Se desactivarán las herramientas de tareas compartidas y las instrucciones de coordinación en este chat. Se conservarán los miembros y las tareas, pero puede reducirse el uso de la caché y aumentar el consumo de tokens.';
+
+  @override
+  String get botsTeamModeDefaultFailed =>
+      'Se actualizó este chat. No se pudo confirmar el valor predeterminado para los chats nuevos.';
+
+  @override
   String get brandXiaomi => 'Xiaomi / Redmi';
 
   @override

@@ -23,6 +23,7 @@ import 'endpoint_compat.dart';
 import 'errors.dart';
 import 'json.dart';
 import 'models.dart';
+import 'plugins_api.dart' show compareSemver;
 import 'session_api.dart';
 
 // -----------------------------------------------------------------------------
@@ -230,6 +231,14 @@ extension SubagentsApi on DshClient {
 
   /// The parent route of [sessionId], when it is a routed subagent child.
   SubagentAddress? subagentRoute(String sessionId) => _table[sessionId];
+
+  /// Child selection has no parent-scoped or ordinary-session equivalent.
+  /// HTTP Hosts do not advertise a version, so let the Gateway decide there.
+  bool get supportsSubagentModelSelection {
+    final version = carrier.hostVersion;
+    return supportsEndpoint('subagents/selectModelByUser') &&
+        (version == null || compareSemver(version, '0.2.3-alpha.3') >= 0);
+  }
 
   /// The durable `address` for `session/follow` and `session/events`.
   Map<String, Object?> sessionAddressOf(String sessionId) =>

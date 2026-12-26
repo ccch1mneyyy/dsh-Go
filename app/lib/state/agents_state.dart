@@ -188,6 +188,26 @@ class SubagentParent {
   final String parentTitle;
 }
 
+/// The active route can be known before the session list arrives. A
+/// placeholder catalog mode must not hide a resolved child identity.
+final sessionModelRouteProvider = Provider.autoDispose.family<SubagentAddress?, String>((ref, sessionId) {
+  final listed = ref.watch(subagentParentProvider(sessionId).select((parent) => parent?.address));
+  final routed = ref.watch(activeConnectionProvider).value?.client.subagentRoute(sessionId);
+  if (listed == null) return routed;
+  if (listed.mode == SubagentMode.unknown && listed.parentSessionId == routed?.parentSessionId) return routed ?? listed;
+  return listed;
+});
+
+/// Only ordinary sessions and continuable children offer model selection.
+final sessionModelSelectableProvider = Provider.autoDispose.family<bool, String>((ref, sessionId) {
+  final route = ref.watch(sessionModelRouteProvider(sessionId));
+  if (route == null) {
+    return !ref.watch(hostSessionsProvider.select((sessions) => sessions[sessionId]?.isSubagent == true));
+  }
+  final client = ref.watch(activeConnectionProvider).value?.client;
+  return route.mode == SubagentMode.continuable && client?.supportsSubagentModelSelection == true;
+});
+
 /// Where [sessionId] sits when it is a subagent child; null for a root
 /// conversation (or one the session list doesn't know yet).
 final subagentParentProvider = Provider.autoDispose.family<SubagentParent?, String>((ref, sessionId) {
@@ -207,7 +227,7 @@ final subagentParentProvider = Provider.autoDispose.family<SubagentParent?, Stri
     address: SubagentAddress(
       parentSessionId: parentId,
       childSessionId: sessionId,
-      mode: entry?.mode ?? identity?.mode ?? SubagentMode.unknown,
+      mode: entry != null && entry.mode != SubagentMode.unknown ? entry.mode : identity?.mode ?? SubagentMode.unknown,
     ),
     label: label == null || label.isEmpty ? appL10n.stateSubagent : label,
     parentTitle: parentTitle == null || parentTitle.isEmpty ? appL10n.stateParentChat : parentTitle,

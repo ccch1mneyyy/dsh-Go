@@ -5817,6 +5817,19 @@ class L10nJa extends L10n {
   String get botsTeamModeUnsupported => 'この接続ではまだチームモードを切り替えられません';
 
   @override
+  String get botsTeamModeTitle => 'チームモード';
+
+  @override
+  String get botsTeamModeDetail => '複数のエージェントが共有タスクボードで連携します。トークン使用量が増える場合があります。新しいチャットの既定値も更新します。';
+
+  @override
+  String get botsTeamModeDisableWarning =>
+      'このチャットで共有タスクツールと連携の指示を無効にします。メンバーとタスクは残りますが、キャッシュの再利用が減り、トークン使用量が増える場合があります。';
+
+  @override
+  String get botsTeamModeDefaultFailed => 'このチャットの設定を変更しました。新しいチャットの既定値は確認できませんでした。';
+
+  @override
   String get brandXiaomi => 'Xiaomi / Redmi';
 
   @override

@@ -841,7 +841,9 @@ class DshClient {
   }) async =>
       (await setModelResult(sessionId, provider: provider, model: model, reasoningEffort: reasoningEffort)).selected;
 
-  /// `session/selectModel`; unavailable routes fail the request. A failure to
+  /// `session/selectModel` for ordinary sessions, `subagents/selectModelByUser`
+  /// for continuable children. Child choices never set a global default.
+  /// For ordinary sessions, a failure to
   /// save the next-session default does not undo an accepted session selection.
   /// Older hosts omit [ModelSelectionResult.defaultSave]. An accepted selection
   /// drops the session's cached auxiliary capability, which names the old model.
@@ -851,16 +853,32 @@ class DshClient {
     required String model,
     String? reasoningEffort,
   }) async {
+    final selection = ModelSelection(provider: provider, model: model, reasoningEffort: reasoningEffort);
+    final child = subagentRoute(sessionId);
+    if (child != null) {
+      if (!supportsSubagentModelSelection || (await resolveSubagentMode(child)).mode != SubagentMode.continuable) {
+        throw const SubagentReadOnlyException('此子代理不支持切换模型');
+      }
+      // An unconfirmed selection may already have taken effect. Never replay
+      // this write against the ordinary (default-saving) endpoint.
+      final receipt = asMapOrEmpty(
+        await rpc.call('subagents/selectModelByUser', {
+          'request': {'childSessionId': sessionId, ...selection.toJson()},
+        }),
+      );
+      final selected = ModelSelection.fromJson(receipt['selected']);
+      if (selected == null) throw const DshProtocolException('Missing subagent model selection receipt');
+      invalidateCompanionAuxiliaryCapability(sessionId);
+      return ModelSelectionResult(selected: selected);
+    }
     final value = asMapOrEmpty(
       await rpc.call('session/selectModel', {
-        'request': {'sessionId': sessionId, 'provider': provider, 'model': model, 'reasoningEffort': ?reasoningEffort},
+        'request': {'sessionId': sessionId, ...selection.toJson()},
       }),
     );
     invalidateCompanionAuxiliaryCapability(sessionId);
     return ModelSelectionResult(
-      selected:
-          ModelSelection.fromJson(value['selected']) ??
-          ModelSelection(provider: provider, model: model, reasoningEffort: reasoningEffort),
+      selected: ModelSelection.fromJson(value['selected']) ?? selection,
       defaultSave: ModelDefaultSave.fromJson(value['defaultSave']),
     );
   }

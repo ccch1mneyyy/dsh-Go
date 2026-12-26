@@ -13,7 +13,10 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/l10n.dart';
+import '../../plugins/seams/seams.dart' show PluginSeat, SeatPlacement, Slots;
+import '../../state/agents_state.dart' show sessionModelRouteProvider, sessionModelSelectableProvider;
 import '../../state/models_state.dart';
+import '../../state/sessions_state.dart' show currentSessionProvider;
 import '../../state/settings_state.dart';
 import '../common/app_sheet.dart';
 import '../common/edge_fade.dart';
@@ -26,11 +29,13 @@ import '../common/text_scramble.dart';
 import '../common/read_list_status.dart';
 import '../common/ui_trace.dart';
 import '../onboarding/api_key_page.dart';
+import '../plugins/seats/seat_probe.dart';
 import '../providers/provider_form_page.dart';
 import '../providers/providers_page.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
 import 'composer.dart';
+import 'model_team_option.dart';
 
 /// 模型名的短写:去掉重复的厂商路径(`deepseek/deepseek-…`)和 "DeepSeek-" 前缀,连字符换空格,
 /// 首字母大写。`DeepSeek-V4-Pro` → `V4 Pro`;`deepseek/deepseek-v4.1-flash` → `V4.1 Flash`。
@@ -71,7 +76,9 @@ String effortLabel(String id, [String? fallback]) => switch (id) {
 /// The model in a phone's open composer: a plain pill beside the +, the same weight as
 /// it, saying what this message goes out with and a tap from changing it.
 class ComposerModelPill extends ConsumerWidget {
-  const ComposerModelPill({super.key, required this.selection, required this.onSelected});
+  const ComposerModelPill({super.key, required this.selection, required this.onSelected, this.sessionId});
+
+  final String? sessionId;
 
   final ModelSelection? selection;
   final ValueChanged<ModelSelection> onSelected;
@@ -80,19 +87,23 @@ class ComposerModelPill extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = context.l10n;
     final catalog = ref.watch(currentModelCatalogProvider);
-    final effective = selection ?? catalog?.defaultSelection;
+    final child = sessionId != null && ref.watch(sessionModelRouteProvider(sessionId!)) != null;
+    final effective = child ? selection : selection ?? catalog?.defaultSelection;
+    final team = sessionId != null && !child && ref.watch(modelTeamModeProvider(sessionId!)) == true;
     final effort = effective?.reasoningEffort;
     final name = modelShortName(effective, catalog);
     final label = effort == null ? name : '$name ${effortLabel(effort)}';
     void open() {
       Composer.prepareFooterAction(context);
-      showModelSheet(context, current: effective, onSelected: onSelected);
+      showModelSheet(context, current: effective, onSelected: onSelected, sessionId: sessionId);
     }
 
     return ComposerFootPill(
       label: label,
+      team: team,
       semanticsLabel: [
         l10n.viewModelLabel(name),
+        if (team) l10n.botsTeamModeTitle,
         if (effort != null) l10n.viewModelEffortLabel(effortLabel(effort)),
       ].join(l10n.viewListSeparator),
       onTap: open,
@@ -103,7 +114,15 @@ class ComposerModelPill extends ConsumerWidget {
 /// The model's words at the composer's foot on a phone, as wide as they are;
 /// DSH's model and an external agent's look the same here.
 class ComposerFootPill extends StatelessWidget {
-  const ComposerFootPill({super.key, required this.label, required this.semanticsLabel, required this.onTap});
+  const ComposerFootPill({
+    super.key,
+    required this.label,
+    required this.semanticsLabel,
+    required this.onTap,
+    this.team = false,
+  });
+
+  final bool team;
 
   final String label;
   final String semanticsLabel;
@@ -137,15 +156,23 @@ class ComposerFootPill extends StatelessWidget {
                 duration: AppMotion.of(context, AppMotion.quick),
                 curve: AppMotion.std,
                 alignment: AlignmentDirectional.centerStart,
-                child: TextScramble(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.labelMedium?.copyWith(
-                    fontSize: 12.5,
-                    color: colors.onSurface,
-                    fontWeight: FontWeight.w400,
-                  ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (team) ...[const Icon(AppIcons.team, size: 14), const SizedBox(width: 4)],
+                    Flexible(
+                      child: TextScramble(
+                        label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.labelMedium?.copyWith(
+                          fontSize: 12.5,
+                          color: colors.onSurface,
+                          fontWeight: FontWeight.w400,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ),
@@ -162,7 +189,9 @@ class ComposerFootPill extends StatelessWidget {
 /// ✦ 和 ⌄。给多宽由顶栏量了再定([ChatHeader]),胶囊自己不猜屏宽:它的
 /// 最小固有宽度是「完整模型名、不带深度」,最大固有宽度是「名字加深度」。
 class ModelChip extends ConsumerWidget {
-  const ModelChip({super.key, required this.selection, required this.onSelected, this.grouped = false});
+  const ModelChip({super.key, required this.selection, required this.onSelected, this.grouped = false, this.sessionId});
+
+  final String? sessionId;
 
   /// 当前生效的选择;null 时显示目录默认值。
   final ModelSelection? selection;
@@ -183,14 +212,16 @@ class ModelChip extends ConsumerWidget {
     final l10n = context.l10n;
     final theme = Theme.of(context);
     final catalog = ref.watch(currentModelCatalogProvider);
-    final effective = selection ?? catalog?.defaultSelection;
+    final child = sessionId != null && ref.watch(sessionModelRouteProvider(sessionId!)) != null;
+    final effective = child ? selection : selection ?? catalog?.defaultSelection;
+    final team = sessionId != null && !child && ref.watch(modelTeamModeProvider(sessionId!)) == true;
     final effort = effective?.reasoningEffort;
     final label = modelShortName(effective, catalog);
     final quick = AppMotion.of(context, AppMotion.quick);
     final scramble = AppMotion.textScramble(context);
     final em = MediaQuery.textScalerOf(context).scale(13);
     final style = theme.textTheme.labelMedium?.copyWith(fontSize: 13);
-    void open() => showModelSheet(context, current: effective, onSelected: onSelected);
+    void open() => showModelSheet(context, current: effective, onSelected: onSelected, sessionId: sessionId);
     final chipLabel = scramble
         ? _ChipLabel(
             gap: 5,
@@ -266,6 +297,7 @@ class ModelChip extends ConsumerWidget {
       child: Semantics(
         label: [
           l10n.viewModelLabel(label),
+          if (team) l10n.botsTeamModeTitle,
           if (effort != null) l10n.viewModelEffortLabel(effortLabel(effort)),
         ].join(l10n.viewListSeparator),
         button: true,
@@ -283,7 +315,11 @@ class ModelChip extends ConsumerWidget {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Flexible(child: chipLabel),
-                  Icon(AppIcons.expand, size: _chevron, color: theme.colorScheme.onSurfaceVariant),
+                  Icon(
+                    team ? AppIcons.team : AppIcons.expand,
+                    size: _chevron,
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
                 ],
               ),
             ),
@@ -470,11 +506,13 @@ Future<void> showModelSheet(
   required ModelSelection? current,
   required ValueChanged<ModelSelection> onSelected,
   bool confirmSelection = false,
+  String? sessionId,
 }) {
   return showAppSheet<void>(
     context,
     isScrollControlled: true,
-    builder: (context) => _ModelSheet(current: current, onSelected: onSelected, confirmSelection: confirmSelection),
+    builder: (context) =>
+        _ModelSheet(sessionId: sessionId, current: current, onSelected: onSelected, confirmSelection: confirmSelection),
   );
 }
 
@@ -495,7 +533,13 @@ Future<void> showModelSheet(
 ///
 /// 渠道条只是筛选,不改当前选择;打开时停在当前模型所在的渠道。
 class _ModelSheet extends ConsumerStatefulWidget {
-  const _ModelSheet({required this.current, required this.onSelected, required this.confirmSelection});
+  final String? sessionId;
+  const _ModelSheet({
+    required this.sessionId,
+    required this.current,
+    required this.onSelected,
+    required this.confirmSelection,
+  });
 
   final ModelSelection? current;
   final ValueChanged<ModelSelection> onSelected;
@@ -509,7 +553,11 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
   late ModelSelection? _selection = widget.current;
   late final Object _scope = ref.read(modelSelectionScopeProvider);
 
-  bool get _active => identical(_scope, ref.read(modelSelectionScopeProvider));
+  bool get _active {
+    final id = widget.sessionId;
+    return identical(_scope, ref.read(modelSelectionScopeProvider)) &&
+        (id == null || (id == ref.read(currentSessionProvider) && ref.read(sessionModelSelectableProvider(id))));
+  }
 
   /// The channel being browsed; null follows the selected model's.
   String? _channel;
@@ -566,7 +614,10 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
     final catalogAsync = ref.watch(modelCatalogProvider);
     final view = ref.watch(modelListViewProvider);
     final catalog = view.value;
-    final active = identical(_scope, ref.watch(modelSelectionScopeProvider));
+    final id = widget.sessionId;
+    final active =
+        identical(_scope, ref.watch(modelSelectionScopeProvider)) &&
+        (id == null || (id == ref.watch(currentSessionProvider) && ref.watch(sessionModelSelectableProvider(id))));
 
     final Widget body;
     var picking = false;
@@ -622,6 +673,11 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
                 label: Text('OpenAI · ${l10n.engineSubscriptionModelsFailed} · ${l10n.commonRetry}'),
               ),
             body,
+            if (active && catalog != null && !view.readOnly && !widget.confirmSelection && id != null) ...[
+              ModelTeamOption(sessionId: id),
+              const SeatProbe(),
+              PluginSeat(slot: Slots.modelOptions, placement: SeatPlacement.row, sessionId: id),
+            ],
             if (picking && widget.confirmSelection && !isValidModelSelection(catalog, _selection))
               Padding(
                 padding: const EdgeInsets.fromLTRB(SheetTitleBar.inset, 16, SheetTitleBar.inset, 0),

@@ -10639,6 +10639,30 @@ abstract class L10n {
   /// **'这条连接还切换不了团队模式'**
   String get botsTeamModeUnsupported;
 
+  /// No description provided for @botsTeamModeTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'团队模式'**
+  String get botsTeamModeTitle;
+
+  /// No description provided for @botsTeamModeDetail.
+  ///
+  /// In zh, this message translates to:
+  /// **'让多个智能体通过共享任务板协作，可能增加 Token 用量。此开关也会更新新对话的默认设置。'**
+  String get botsTeamModeDetail;
+
+  /// No description provided for @botsTeamModeDisableWarning.
+  ///
+  /// In zh, this message translates to:
+  /// **'关闭后，当前对话将停用共享任务工具和团队协调指令。已有队友和任务会保留，但可能降低缓存复用率并增加后续 Token 用量。'**
+  String get botsTeamModeDisableWarning;
+
+  /// No description provided for @botsTeamModeDefaultFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'当前对话已切换，无法确认新对话的默认设置是否已保存。'**
+  String get botsTeamModeDefaultFailed;
+
   /// No description provided for @brandXiaomi.
   ///
   /// In zh, this message translates to:

@@ -169,6 +169,8 @@ abstract final class Slots {
   static const main = 'main';
   static const panelList = 'sidebar.panellist';
   static const cordisView = 'tool.view.cordis';
+  static const modelOptions = 'conversation.input.model.options';
+  static const modelPane = 'conversation.input.model.pane';
   static const inputDock = 'conversation.input.dock';
   static const inputLeft = 'conversation.input.left';
   static const inputRight = 'conversation.input.right';
@@ -214,6 +216,7 @@ abstract final class Slots {
     sidebarFooter,
     settingsPluginsTab,
     pluginDetailSection,
+    modelOptions,
     ...chatPanel,
   };
 
@@ -487,12 +490,14 @@ const Map<String, SlotInfo> slotCatalog = {
     SlotScope.session,
     policy: SeatPolicy.never,
   ),
-  'conversation.input.model.options': SlotInfo('conversation.input.model.options', SlotKind.list, SlotScope.session),
-  'conversation.input.model.pane': SlotInfo(
-    'conversation.input.model.pane',
+  Slots.modelOptions: SlotInfo(Slots.modelOptions, SlotKind.list, SlotScope.session, policy: SeatPolicy.p1ViewPage),
+  // Only the owning menu can supply openPane's key, localized title and controls.
+  Slots.modelPane: SlotInfo(
+    Slots.modelPane,
     SlotKind.keyed,
     SlotScope.session,
     replacesShippedUi: true,
+    policy: SeatPolicy(priority: SeatPriority.p1),
   ),
   'conversation.input.model.teamIcon': SlotInfo(
     'conversation.input.model.teamIcon',

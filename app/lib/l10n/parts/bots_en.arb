@@ -463,5 +463,9 @@
   "botsTeamModeTurnOff": "Turn off team mode",
   "botsTeamModeOffDone": "Team mode is off. Teammates and tasks are kept",
   "botsTeamModeFailed": "That didn’t switch. Try again",
-  "botsTeamModeUnsupported": "This connection can't switch team mode yet"
+  "botsTeamModeUnsupported": "This connection can't switch team mode yet",
+  "botsTeamModeTitle": "Team mode",
+  "botsTeamModeDetail": "Agents coordinate work on a shared task board. This may use more tokens. This switch also updates the default for new chats.",
+  "botsTeamModeDisableWarning": "Turning this off disables shared task tools and coordination instructions for this chat. Teammates and tasks stay, but cache reuse may drop and token usage may rise.",
+  "botsTeamModeDefaultFailed": "This chat was updated. The default for new chats could not be confirmed."
 }
