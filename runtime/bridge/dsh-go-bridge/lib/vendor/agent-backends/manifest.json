@@ -5,8 +5,8 @@
   "commit": "fefdbe9c4cb0f621e82a9ca26359c7c3082472c5",
   "files": {
     "agent-backends.mjs": {
-      "bytes": 1227098,
-      "sha256": "7b0cf8cadbe6577a39de2f7c1893253f4ac3c48013d60e4f4f1fc6766a81f872"
+      "bytes": 1227216,
+      "sha256": "37c9e2558f4c871259f6608fb9adfe0b605778ea266f34e7cdb1b79a19ce884b"
     }
   }
 }
