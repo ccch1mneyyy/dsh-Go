@@ -12,6 +12,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../l10n/l10n.dart';
+import '../media/gallery_picker.dart';
 import 'attachment_files_ohos.dart';
 import 'connection_state.dart';
 
@@ -207,7 +208,7 @@ class DeviceAttachmentPicker implements AttachmentPicker {
 
   @override
   Future<List<DraftAttachment>> pickImages({required int limit}) async {
-    final picked = await ImagePicker().pickMultiImage(
+    final picked = await galleryImagePicker().pickMultiImage(
       maxWidth: _maxSide,
       maxHeight: _maxSide,
       imageQuality: _quality,

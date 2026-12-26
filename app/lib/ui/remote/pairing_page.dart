@@ -16,6 +16,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
 import '../../l10n/l10n.dart';
+import '../../media/gallery_picker.dart';
 import '../../remote/relay/relay_backend.dart';
 import '../../state/account_state.dart';
 import '../../state/android_features.dart' show operatingSystemProvider;
@@ -873,7 +874,7 @@ class _CameraScannerState extends State<_CameraScanner> {
     final messenger = ScaffoldMessenger.maybeOf(context);
     final XFile? picked;
     try {
-      picked = await ImagePicker().pickImage(source: ImageSource.gallery, requestFullMetadata: false);
+      picked = await galleryImagePicker().pickImage(source: ImageSource.gallery, requestFullMetadata: false);
     } catch (_) {
       messenger?.showSnackBar(SnackBar(content: Text(l10n.remotePairImageNoCode)));
       return;
