@@ -61,6 +61,27 @@ class BundleDartTests(unittest.TestCase):
             ['test/a_test.dart', 'test/sub/b_test.dart'],
         )
 
+    def test_failed_preserves_unicode_line_separators_inside_json_events(self):
+        self.run_tool(bundle_dart_tests.build, 1)
+        root = Path.cwd().as_posix()
+        events = [
+            {'type': 'suite', 'suite': {'id': 0, 'path': f'{root}/test/_bundles/bundle_0_test.dart'}},
+            {'type': 'group', 'group': {'suiteID': 0, 'name': 'test/a_test.dart', 'testCount': 1}},
+            {'type': 'group', 'group': {'suiteID': 0, 'name': 'test/sub/b_test.dart', 'testCount': 1}},
+            {'type': 'testStart', 'test': {'id': 1, 'name': 'test/a_test.dart line\u2028sep\u2029case', 'suiteID': 0}},
+            {'type': 'testDone', 'testID': 1, 'result': 'failure', 'hidden': False},
+            {'type': 'testStart', 'test': {'id': 2, 'name': 'test/sub/b_test.dart ok', 'suiteID': 0}},
+            {'type': 'testDone', 'testID': 2, 'result': 'success', 'hidden': False},
+            {'type': 'done', 'success': False},
+        ]
+        Path('report.json').write_text(
+            '\n'.join(json.dumps(e, ensure_ascii=False) for e in events), encoding='utf-8'
+        )
+        self.assertEqual(
+            self.run_tool(bundle_dart_tests.failed, 'report.json'),
+            ['test/a_test.dart'],
+        )
+
 
 if __name__ == '__main__':
     unittest.main()

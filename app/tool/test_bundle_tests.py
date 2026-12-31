@@ -145,6 +145,20 @@ class BundleTests(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 self.run_tool(bundle_tests.failed, 'report.json')
 
+    def test_failed_preserves_unicode_line_separators_inside_json_events(self):
+        self.run_tool(bundle_tests.shard, 0, 1)
+        root = Path.cwd().as_posix()
+        events = [
+            {'type': 'suite', 'suite': {'id': 0, 'path': f'{root}/test/_bundles/chat_widget_0_test.dart'}},
+            {'type': 'testStart', 'test': {'id': 1, 'name': 'test/chat/a_test.dart line\u2028sep\u2029case', 'suiteID': 0}},
+            {'type': 'testDone', 'testID': 1, 'result': 'failure', 'hidden': False},
+            {'type': 'done', 'success': False},
+        ]
+        Path('report.json').write_text(
+            '\n'.join(json.dumps(event, ensure_ascii=False) for event in events), encoding='utf-8'
+        )
+        self.assertEqual(self.run_tool(bundle_tests.failed, 'report.json'), ['test/chat/a_test.dart'])
+
     def report(self, events):
         Path('report.json').write_text('\n'.join(json.dumps(event) for event in events), encoding='utf-8')
 

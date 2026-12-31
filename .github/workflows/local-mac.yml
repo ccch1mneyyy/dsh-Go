@@ -57,7 +57,7 @@ jobs:
           if [ "${PRIORITY:-high}" = "low" ]; then
             sleep 8
           fi
-          used=$(python3 - <<'PY'
+          used=$(MAC_MAX="$mac_max" python3 - <<'PY'
           from datetime import datetime, timedelta, timezone
           import json, os, subprocess
 
@@ -65,33 +65,43 @@ jobs:
           cur_run = int(os.environ['GITHUB_RUN_ID'])
           cur_sha = os.environ['GITHUB_SHA']
           priority = os.environ.get('PRIORITY', 'high')
+          mac_max = int(os.environ.get('MAC_MAX', '2'))
           cutoff = (datetime.now(timezone.utc) - timedelta(hours=6)).strftime('%Y-%m-%dT%H:%M:%SZ')
           used = 0
           try:
               for status in ('in_progress', 'queued'):
                   out = subprocess.check_output(
-                      ['gh', 'api', f'repos/{repo}/actions/runs?status={status}&per_page=30'],
+                      ['gh', 'api', '--paginate', f'repos/{repo}/actions/runs?status={status}&per_page=100',
+                       '--jq', '.workflow_runs[] | @json'],
                       stderr=subprocess.DEVNULL,
-                  )
-                  for run in json.loads(out).get('workflow_runs', []):
+                  ).decode('utf-8')
+                  for line in out.split('\n'):
+                      line = line.strip()
+                      if not line:
+                          continue
+                      run = json.loads(line)
                       if run['id'] == cur_run or (run.get('created_at') or '') < cutoff:
                           continue
                       jobs_out = subprocess.check_output(
-                          ['gh', 'api', f'repos/{repo}/actions/runs/{run["id"]}/jobs?per_page=100'],
+                          ['gh', 'api', '--paginate', f'repos/{repo}/actions/runs/{run["id"]}/jobs?per_page=100',
+                           '--jq', '.jobs[] | @json'],
                           stderr=subprocess.DEVNULL,
-                      )
-                      jobs = json.loads(jobs_out).get('jobs', [])
-                      run_mac = sum(
-                          1 for j in jobs
-                          if j.get('status') in ('queued', 'in_progress')
-                          and 'dsh-go-mac-vm' in (j.get('labels') or [])
-                      )
+                      ).decode('utf-8')
+                      run_mac = 0
+                      for jline in jobs_out.split('\n'):
+                          jline = jline.strip()
+                          if not jline:
+                              continue
+                          j = json.loads(jline)
+                          if j.get('status') in ('queued', 'in_progress') and 'dsh-go-mac-vm' in (j.get('labels') or []):
+                              run_mac += 1
                       used += run_mac
                       if (priority == 'low' and run.get('name') == 'iOS compile'
                               and run.get('head_sha') == cur_sha and run_mac == 0):
                           used += 2
           except Exception:
-              pass
+              # Fail closed on API errors so we route cleanly to GitHub runners rather than queueing.
+              used = mac_max
           print(used)
           PY
           )

@@ -119,7 +119,8 @@ def failed(report):
     """Extract the individual test files behind failures in a JSON report."""
     suites, tests, again, finished = {}, {}, set(), False
     owed, broken = {}, set()
-    for line in Path(report).read_text(encoding='utf-8').splitlines():
+    for raw_line in Path(report).read_text(encoding='utf-8').split('\n'):
+        line = raw_line.rstrip('\r')
         if not line.startswith('{'):
             continue
         event = json.loads(line)

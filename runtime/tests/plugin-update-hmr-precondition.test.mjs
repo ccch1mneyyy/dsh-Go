@@ -10,7 +10,7 @@ assert.ok(process.env.DSH_PREFIX, 'DSH_PREFIX must name the prepared runtime');
 assert.ok(process.env.PNPM_BIN, 'PNPM_BIN must name existing pnpm');
 const probe = fileURLToPath(new URL('./fixtures/plugin-update-hmr-precondition-probe.mjs', import.meta.url));
 
-describe('real HMR update precondition', { concurrency: true }, () => {
+describe('real HMR update precondition', { concurrency: 2 }, () => {
 for (const scenario of ['newer-update', 'removed', 'normal-update', 'explicit-replace']) {
   test(`real HMR update precondition: ${scenario}`, async () => {
     let result;

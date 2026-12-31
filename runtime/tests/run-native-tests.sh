@@ -69,19 +69,25 @@ run_case() { # run_case <label> <port> <script> <extra_arg_or_empty> <patch file
   stop_local() {
     if [[ -n "$pid" ]]; then kill -TERM "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; pid=""; fi
   }
-  trap stop_local EXIT
   env -i PATH="$(dirname "$NODE"):/usr/bin:/bin" HOME="$home" DSH_HOME="$home/.dsh" LANG=C.UTF-8 \
     DEEPSEEK_API_KEY=sk-dsh-app-native-test-not-a-real-key UV_USE_IO_URING=0 \
     "$NODE" "$PREFIX/node_modules/@deepseek-ai/dsh/lib/bin.js" web "${patches[@]}" \
     --host 127.0.0.1 --port "$port" --no-open > "$log" 2>&1 &
   pid=$!
+  DSH_PID="$pid"
   for _ in $(seq 1 240); do
     token="$(sed -n 's#^dsh web: http://127\.0\.0\.1:[0-9]*/?token=\([A-Za-z0-9_-]*\).*#\1#p' "$log" | head -1)"
     [[ -n "$token" ]] && break
     kill -0 "$pid" 2>/dev/null || break
     sleep 0.5
   done
-  if [[ -z "$token" ]]; then echo "dsh web ($label) did not start:" >&2; tail -40 "$log" >&2; return 1; fi
+  if [[ -z "$token" ]]; then
+    echo "dsh web ($label) did not start:" >&2
+    tail -40 "$log" >&2
+    stop_local
+    DSH_PID=""
+    return 1
+  fi
   if [[ -n "$extra" ]]; then
     "$NODE" "$script" "http://127.0.0.1:$port" "$token" "$extra" || rc=$?
   else
@@ -96,7 +102,7 @@ run_case() { # run_case <label> <port> <script> <extra_arg_or_empty> <patch file
     cp "$log" "$NATIVE_TEST_LOG" 2>/dev/null || true
   fi
   stop_local
-  trap - EXIT
+  DSH_PID=""
   return "$rc"
 }
 

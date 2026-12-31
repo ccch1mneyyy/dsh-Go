@@ -7,7 +7,7 @@ const exec = promisify(execFile);
 const nodeArgs = process.execArgv.filter(arg => arg.startsWith('--max-old-space-size=') || arg === '--expose-internals');
 assert.ok(process.env.DSH_PREFIX, 'DSH_PREFIX must name the patched runtime');
 assert.ok(process.env.PNPM_BIN, 'PNPM_BIN must name existing pnpm');
-describe('real HMR update selection', { concurrency: true }, () => {
+describe('real HMR update selection', { concurrency: 2 }, () => {
 for (const scenario of ['disable-during-check', 'enable-during-check', 'enabled-control', 'disabled-control', 'restore-disabled']) {
   test(`real HMR update selection: ${scenario}`, async () => {
     let result;

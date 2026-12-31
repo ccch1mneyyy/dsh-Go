@@ -8,7 +8,7 @@ const exec = promisify(execFile);
 const nodeArgs = process.execArgv.filter(arg => arg.startsWith('--max-old-space-size=') || arg === '--expose-internals');
 assert.ok(process.env.DSH_PREFIX, 'DSH_PREFIX must name the patched runtime prefix');
 assert.ok(process.env.PNPM_BIN, 'PNPM_BIN must name an existing pnpm executable');
-describe('in-place bundle update preserves selection', { concurrency: true }, () => {
+describe('in-place bundle update preserves selection', { concurrency: 2 }, () => {
 for (const scenario of ['disable-during-check', 'disabled-control', 'enabled-control', 'enable-during-check', 'unsupported-enabled', 'unsupported-disabled']) {
   test(`in-place bundle update preserves selection: ${scenario}`, async () => {
     let result;

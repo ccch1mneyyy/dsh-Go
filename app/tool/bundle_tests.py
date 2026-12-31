@@ -163,7 +163,8 @@ def failed(report):
     suites, tests, again, finished = {}, {}, set(), False
     owed = {}  # (bundle, member) -> tests of the member that have not ended; set when its first test starts
     broken = set()  # bundles with a failure in them
-    for line in Path(report).read_text(encoding='utf-8').splitlines():
+    for raw_line in Path(report).read_text(encoding='utf-8').split('\n'):
+        line = raw_line.rstrip('\r')
         if not line.startswith('{'):
             continue
         event = json.loads(line)

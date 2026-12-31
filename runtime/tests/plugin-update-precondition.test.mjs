@@ -9,7 +9,7 @@ const nodeArgs = process.execArgv.filter(arg => arg.startsWith('--max-old-space-
 assert.ok(process.env.DSH_PREFIX, 'DSH_PREFIX must name the prepared runtime prefix');
 assert.ok(process.env.PNPM_BIN, 'PNPM_BIN must name an existing pnpm executable');
 
-describe('non-HMR update precondition', { concurrency: true }, () => {
+describe('non-HMR update precondition', { concurrency: 2 }, () => {
 for (const scenario of ['newer-install', 'removed', 'normal-update', 'explicit-downgrade', 'incompatible-target', 'external-version-change', 'external-remove', 'approval-version-change', 'approval-remove']) {
   test(`non-HMR update precondition: ${scenario}`, async () => {
     let result;

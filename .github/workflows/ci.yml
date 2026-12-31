@@ -125,7 +125,7 @@ jobs:
           RUN_CHECKS: ${{ !startsWith(github.head_ref, 'pro/') }}
         run: |
           now=$(date +%s)
-          linux_max=6
+          linux_max=4
           linux_busy=0
           seen=0
           mac_alive=0
@@ -137,35 +137,47 @@ jobs:
           fi
           mac_free=0
           if [ "$mac_alive" -eq 1 ]; then
-            used=$(python3 - <<'PY'
+            used=$(LINUX_MAX="$linux_max" python3 - <<'PY'
           from datetime import datetime, timedelta, timezone
           import json, os, subprocess
 
           repo = os.environ['GITHUB_REPOSITORY']
           cur_run = int(os.environ['GITHUB_RUN_ID'])
+          linux_max = int(os.environ.get('LINUX_MAX', '4'))
           cutoff = (datetime.now(timezone.utc) - timedelta(hours=6)).strftime('%Y-%m-%dT%H:%M:%SZ')
           used = 0
           try:
               for status in ('in_progress', 'queued'):
                   out = subprocess.check_output(
-                      ['gh', 'api', f'repos/{repo}/actions/runs?status={status}&per_page=30'],
+                      ['gh', 'api', '--paginate', f'repos/{repo}/actions/runs?status={status}&per_page=100',
+                       '--jq', '.workflow_runs[] | @json'],
                       stderr=subprocess.DEVNULL,
-                  )
-                  for run in json.loads(out).get('workflow_runs', []):
+                  ).decode('utf-8')
+                  for line in out.split('\n'):
+                      line = line.strip()
+                      if not line:
+                          continue
+                      run = json.loads(line)
                       if run['id'] == cur_run or (run.get('created_at') or '') < cutoff:
                           continue
                       jobs_out = subprocess.check_output(
-                          ['gh', 'api', f'repos/{repo}/actions/runs/{run["id"]}/jobs?per_page=100'],
+                          ['gh', 'api', '--paginate', f'repos/{repo}/actions/runs/{run["id"]}/jobs?per_page=100',
+                           '--jq', '.jobs[] | @json'],
                           stderr=subprocess.DEVNULL,
-                      )
-                      for job in json.loads(jobs_out).get('jobs', []):
+                      ).decode('utf-8')
+                      for jline in jobs_out.split('\n'):
+                          jline = jline.strip()
+                          if not jline:
+                              continue
+                          job = json.loads(jline)
                           labels = set(job.get('labels') or [])
                           if job.get('status') in ('queued', 'in_progress') and (
                               'dsh-go-mac-linux' in labels or 'dsh-go-local' in labels
                           ):
                               used += 1
           except Exception:
-              pass
+              # Fail closed on API errors so we route cleanly to GitHub runners rather than queueing.
+              used = linux_max
           print(used)
           PY
             )
@@ -602,21 +614,22 @@ jobs:
             local pkg="$1"
             shift
             local extra_without=("$@")
+            local workers="${DART_WORKERS:-$cpus}"
             if [ "$EVENT_NAME" = "pull_request" ]; then
-              python3 ../../tooling/bundle_dart_tests.py --bundles "$cpus" "${extra_without[@]}" > "$RUNNER_TEMP/$pkg-targets.txt"
-              dart test -j "$cpus" --reporter github --file-reporter "json:$RUNNER_TEMP/$pkg-bundles.json" $(cat "$RUNNER_TEMP/$pkg-targets.txt") && return 0
+              python3 ../../tooling/bundle_dart_tests.py --bundles "$workers" "${extra_without[@]}" > "$RUNNER_TEMP/$pkg-targets.txt"
+              dart test -j "$workers" --reporter github --file-reporter "json:$RUNNER_TEMP/$pkg-bundles.json" $(cat "$RUNNER_TEMP/$pkg-targets.txt") && return 0
               test -s "$RUNNER_TEMP/$pkg-bundles.json" || return 1
               python3 ../../tooling/bundle_dart_tests.py --failed "$RUNNER_TEMP/$pkg-bundles.json" > "$RUNNER_TEMP/$pkg-again.txt"
               echo "::group::$pkg: failed in a bundle, running again alone"
               cat "$RUNNER_TEMP/$pkg-again.txt"
               echo "::endgroup::"
-              dart test -j "$cpus" --reporter github $(cat "$RUNNER_TEMP/$pkg-again.txt")
+              dart test -j "$workers" --reporter github $(cat "$RUNNER_TEMP/$pkg-again.txt")
             else
               if [ "${#extra_without[@]}" -gt 0 ]; then
                 local excl="${extra_without[1]}"
-                dart test -j "$cpus" --reporter github $(find test -name '*_test.dart' ! -path "$excl" | sort)
+                dart test -j "$workers" --reporter github $(find test -name '*_test.dart' ! -path "$excl" | sort)
               else
-                dart test -j "$cpus" --reporter github
+                dart test -j "$workers" --reporter github
               fi
             fi
           }
@@ -635,7 +648,7 @@ jobs:
                 # Precompile the test runner snapshot once before parallel shard processes start.
                 dart test --version >/dev/null
                 big="test/companion_agent_memory_store_test.dart"
-                (run_dart_suite dsh_client --without "$big") > "$RUNNER_TEMP/dsh_client-rest.log" 2>&1 &
+                (DART_WORKERS=2 run_dart_suite dsh_client --without "$big") > "$RUNNER_TEMP/dsh_client-rest.log" 2>&1 &
                 p_rest=$!
                 shard_pids=()
                 for s in 0 1 2 3; do

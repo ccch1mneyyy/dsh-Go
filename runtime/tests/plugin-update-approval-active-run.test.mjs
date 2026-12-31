@@ -86,7 +86,7 @@ function refusedSnapshot(f, record = f.recorded) {
   };
 }
 
-describe('update approval active writer and fallback', { concurrency: true }, () => {
+describe('update approval active writer and fallback', { concurrency: 2 }, () => {
 for (const hmr of [false, true]) {
   test('update approval refuses an active recorded writer with HMR ' + hmr, { timeout: 10000 }, async t => {
     const f = await fixture(t, { hmr, active: true });
