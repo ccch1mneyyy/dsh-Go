@@ -16,6 +16,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: ios-ui-tour-${{ github.ref }}
@@ -24,6 +25,8 @@ concurrency:
 jobs:
   mac:
     uses: ./.github/workflows/local-mac.yml
+    with:
+      priority: low
 
   tour:
     needs: mac
@@ -38,6 +41,20 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/app/test/**/goldens/*.png
+
+      - name: Restore the phone runner library
+        id: phone-runner
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: app/ios/PhoneSelfRunnerNative
+          key: ${{ runner.os }}-${{ runner.arch }}-phone-runner-${{ env.DEVELOPER_DIR }}-${{ hashFiles('tooling/ios/phone-self-runner/**', 'tooling/ios/build-phone-self-runner.sh', 'LICENSE') }}
+      - name: Use the restored phone runner library
+        if: steps.phone-runner.outputs.cache-hit == 'true'
+        run: echo "DSH_PHONE_SELF_RUNNER_RESTORED=1" >> "$GITHUB_ENV"
 
       - name: Install Flutter
         if: ${{ !startsWith(runner.name, 'dshgo-vm') }}
@@ -60,10 +77,17 @@ jobs:
         working-directory: app
         run: bash ../tooling/ios/build.sh --simulator --debug -t test/ios_tour/tour_main.dart
 
+      - name: Save the phone runner library
+        if: steps.phone-runner.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: app/ios/PhoneSelfRunnerNative
+          key: ${{ steps.phone-runner.outputs.cache-primary-key }}
+
       - name: Run the tour
         run: |
           udid="$(python3 tooling/ios/engine-smoke/pick-simulator.py)"
-          xcrun simctl boot "$udid"
+          xcrun simctl boot "$udid" 2>/dev/null || true
           xcrun simctl bootstatus "$udid"
           node tooling/ios/ui-tour.mjs --simulator "$udid" --app app/build/ios/iphonesimulator/Runner.app --out "$RUNNER_TEMP/ui-tour" --video "$RUNNER_TEMP/ui-tour-video"
 

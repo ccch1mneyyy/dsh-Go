@@ -46,9 +46,6 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  mac:
-    uses: ./.github/workflows/local-mac.yml
-
   routing:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -101,20 +98,24 @@ jobs:
           python3 tooling/ios/tests/guest-admission.test.py -v
 
   guest:
-    needs: [routing, mac]
-    # A throwaway VM on the local Mac while it is there; it comes with Xcode 26.5.
-    runs-on: ${{ needs.mac.outputs.ios || 'macos-26' }}
+    needs: routing
+    # Runs directly on GitHub's macos-26 so it never queues behind iOS compile/engine on the local Mac.
+    runs-on: macos-26
     timeout-minutes: 45
     defaults:
       run:
         shell: bash
     env:
-      DEVELOPER_DIR: /Applications/Xcode_${{ needs.mac.outputs.ios && '26.5' || '26.6' }}.app/Contents/Developer
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
       DSH_IOS_ENGINE_WORK: ${{ github.workspace }}/../engine-work
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/app/test/**/goldens/*.png
 
       - name: Prepare the engine
         id: prepare
@@ -223,7 +224,7 @@ jobs:
           node="$(ls -d "$DSH_IOS_ENGINE_WORK"/node-v*-darwin-arm64/bin/node)"
           "$node" tooling/ios/guest-tests/suspended-routing.mjs "$RUNNER_TEMP/tree/files/runtime/ohos/process/build/just-bash/index.js"
           udid="$(python3 tooling/ios/engine-smoke/pick-simulator.py)"
-          xcrun simctl boot "$udid"
+          xcrun simctl boot "$udid" 2>/dev/null || true
           xcrun simctl bootstatus "$udid"
           echo "DSH_SIMULATOR=$udid" >> "$GITHUB_ENV"
           node="$(ls -d "$DSH_IOS_ENGINE_WORK"/node-v*-darwin-arm64/bin/node)"

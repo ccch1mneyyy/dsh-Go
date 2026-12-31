@@ -67,6 +67,12 @@ class BundleTests(unittest.TestCase):
         split = self.run_tool(bundle_tests.shard, 0, 2) + self.run_tool(bundle_tests.shard, 1, 2)
         self.assertEqual(sorted(split), sorted(everything))
 
+    def test_solo_shard_spreads_every_file_without_generating_bundles(self):
+        everything = self.run_tool(bundle_tests.solo_shard, 0, 1)
+        split = self.run_tool(bundle_tests.solo_shard, 0, 2) + self.run_tool(bundle_tests.solo_shard, 1, 2)
+        self.assertEqual(sorted(split), sorted(everything))
+        self.assertFalse(Path('test/_bundles').exists())
+
     def test_a_listed_file_that_is_gone_stops_the_run(self):
         Path('test/chat/listed_test.dart').unlink()
         with self.assertRaises(SystemExit):
