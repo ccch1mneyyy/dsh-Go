@@ -46,6 +46,9 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  mac:
+    uses: ./.github/workflows/local-mac.yml
+
   routing:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -98,14 +101,15 @@ jobs:
           python3 tooling/ios/tests/guest-admission.test.py -v
 
   guest:
-    needs: routing
-    runs-on: macos-26
+    needs: [routing, mac]
+    # A throwaway VM on the local Mac while it is there; it comes with Xcode 26.5.
+    runs-on: ${{ needs.mac.outputs.ios || 'macos-26' }}
     timeout-minutes: 45
     defaults:
       run:
         shell: bash
     env:
-      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      DEVELOPER_DIR: /Applications/Xcode_${{ needs.mac.outputs.ios && '26.5' || '26.6' }}.app/Contents/Developer
       DSH_IOS_ENGINE_WORK: ${{ github.workspace }}/../engine-work
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

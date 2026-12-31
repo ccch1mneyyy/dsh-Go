@@ -1,0 +1,29 @@
+# Whether the local Mac is there to take jobs. Its dispatcher writes the time to the
+# repository variable MAC_RUNNER_SEEN every few minutes; once that is old (asleep, shut down,
+# or the variable deleted) the outputs are empty and callers use GitHub's runners, so no job
+# waits for a machine that is off. ci.yml does the same in its first job.
+name: Local Mac
+
+on:
+  workflow_call:
+    outputs:
+      ios:
+        description: Label of its throwaway macOS VMs (Xcode 26.5, Flutter), or empty
+        value: ${{ jobs.seen.outputs.ios }}
+
+permissions: {}
+
+jobs:
+  seen:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      ios: ${{ steps.seen.outputs.ios }}
+    steps:
+      - id: seen
+        env:
+          SEEN: ${{ vars.MAC_RUNNER_SEEN }}
+        run: |
+          if [ $(($(date +%s) - ${SEEN:-0})) -lt 900 ]; then
+            echo "ios=dsh-go-mac-vm" >> "$GITHUB_OUTPUT"
+          fi
