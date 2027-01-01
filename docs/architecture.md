@@ -266,7 +266,7 @@ DeepSeek 对话导入由 `packages/dsh_client/lib/src/deepseek_import_api.dart` 
 
 外部 Agent 的 `model-menu` 命令通过现有会话通道按 `backend` 读取主机的 `agent-menus.json`。清单来自已经打开的会话，只有模型、模式和思考深度的候选项。主机按启动时的命令路径和当前渠道区分清单，不同步当前选择、授权、会话指令或草稿。仅在本机尚无记录且用户打开新对话的选择面板时查询。主机不支持、离线或没有可用清单时，用户仍可主动启动空会话读取。
 
-外部 Agent 的活跃会话用 `workspaceFiles: true` 声明文件浏览能力。App 通过原通道发送 `workspace-file`，只读列目录、搜文件名、读元数据、文本或分片字节。Hub 依据 `key` 与 `instanceId` 选取当前进程，工作目录完全取自主机。请求路径和解析符号链接后的路径均须在目录内，隐藏文件和常见凭据不参与。App 按主机、对话与实例隔离文件浏览器、预览、分享和保存，切换后旧请求失效。详见 `agents/workspace-files.js` 和 `app/lib/state/agent_workspace.dart`。
+外部 Agent 的活跃会话用 `workspaceFiles: true` 声明文件浏览能力。App 通过原通道发送 `workspace-file`，只读列目录、搜文件名、读元数据、文本或分片字节。Hub 依据 `key` 与 `instanceId` 选取当前进程，工作目录完全取自主机。请求路径和解析符号链接后的路径均须在目录内，隐藏文件和常见凭据不参与；例外是 App 自己传到 `.dsh-go/uploads/` 的文件，可按路径逐个读取，供消息里的文件卡片打开。App 按主机、对话与实例隔离文件浏览器、预览、分享和保存，切换后旧请求失效。详见 `agents/workspace-files.js` 和 `app/lib/state/agent_workspace.dart`。
 
 外部 agent 会话目录的 WS `sessions` 命令可用 `cached:true` 先取最近成功值，再由原通道接收后台刷新结果；缓存归 hub，通知归请求通道，旧值回包先于刷新推送。HTTP 与 Remote 保持现读；范围、失效与关闭规则见 [目录缓存契约](design/bridge-contract.md#外部-agent-会话目录缓存)。两个入口的 hub、命令校验和 WS 处理保持同一语义；回归见 `runtime/tests/agent-host-catalog-cache.test.mjs` 与 `agent-host-catalog-lifecycle.test.mjs`。
 
