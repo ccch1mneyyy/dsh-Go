@@ -16573,7 +16573,7 @@ class L10nZh extends L10n {
   String get hiveModelsLoading => '正在读取模型，第一次可能要等一会儿';
 
   @override
-  String get hiveModelsFailed => '没能读到模型，现在会用默认模型';
+  String get hiveModelsFailed => '没能读到模型清单';
 
   @override
   String get hiveModelsTooOld => '这台设备版本太旧，更新后才能选模型';

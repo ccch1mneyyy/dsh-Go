@@ -663,12 +663,13 @@ class RemoteAccount {
     // Until the new sign-in is stored the one there is keeps working; its device is revoked after.
     _Credentials? replaced;
     final write = _storageState.credentialWrites.then((_) async {
+      // As stored: another account object on this store may have signed in since this one read it.
+      final old = await _secrets.read(_identityKey);
       await _secrets.write(_identityKey, jsonEncode(identity.toJson()));
       try {
         await _secrets.write(_credentialsKey, jsonEncode(saved.toJson()));
       } on Object {
-        final old = _identity;
-        await (old == null ? _secrets.delete(_identityKey) : _secrets.write(_identityKey, jsonEncode(old.toJson())));
+        await (old == null ? _secrets.delete(_identityKey) : _secrets.write(_identityKey, old));
         rethrow;
       }
       replaced = _credentials;

@@ -230,7 +230,7 @@ void main() {
   });
 
   for (final (code, text) in [
-    ('agent-backends/model-list-timeout', '没能读到模型，现在会用默认模型'),
+    ('agent-backends/model-list-timeout', '没能读到模型清单'),
     ('agent-backends/login-required', 'Codex 在这台设备上还没登录，登录后再试'),
     ('agent-backends/not-installed', '这台设备上没找到 Codex，装好后再试'),
   ]) {
@@ -299,6 +299,32 @@ void main() {
     await _tap(tester, _key('member-config-submit'));
     final saved = s.watch.saved.single;
     expect((saved.clearModel, saved.effort, saved.clearEffort), (true, null, false));
+  });
+
+  testWidgets('a list that arrives while a model is being written still drops a level it lacks', (tester) async {
+    usePhoneView(tester);
+    final answer = Completer<HiveModelMenu?>();
+    final s = await _sheet(tester, (_, _) => answer.future, model: 'gpt-5.4', effort: 'high');
+    await _tap(tester, _row);
+    await _tap(tester, _key('hive-model-other'));
+    await tester.enterText(find.byType(TextField), 'gpt-5.4-image');
+    answer.complete(codexMenu);
+    await pumpFrames(tester);
+    await _tap(tester, find.widgetWithText(FilledButton, '保存').last);
+    expect(_pill, findsNothing);
+    await _tap(tester, _key('member-config-submit'));
+    expect((s.watch.saved.single.model, s.watch.saved.single.clearEffort), ('gpt-5.4-image', true));
+  });
+
+  testWidgets('an agent that answers it has no models is not given the ones of an earlier chat', (tester) async {
+    usePhoneView(tester);
+    SharedPreferences.setMockInitialValues({
+      'agent_defaults.ssh.pc.codex': '{"learned":true,"models":[{"id":"old-account","label":"Old Account"}]}',
+    });
+    await _sheet(tester, (_, _) async => const HiveModelMenu());
+    await _tap(tester, _row);
+    expect(find.text('Codex 没有可选模型，用它自己的设置'), findsOneWidget);
+    expect(_card('old-account'), findsNothing);
   });
 
   testWidgets('a model and its level are picked with the keyboard alone', (tester) async {

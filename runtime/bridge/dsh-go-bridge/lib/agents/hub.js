@@ -1402,7 +1402,7 @@ export class AgentHub {
       // environment refreshes before session/list returns.
       const dshHome = backendId === 'acp:dsh' ? dshStoreHome(this.#cliEnvDelta().DSH_HOME) : undefined;
       const query = backend.catalog.list(cwd ? { cwd } : { allProjects: true })
-        .then(raw => normalizeCatalogRows(this.#discovery.hide(raw), { backendId, cwd, dshCache: this.#dshCache, dshHome }));
+        .then(async raw => this.#discovery.hide(await normalizeCatalogRows(raw, { backendId, cwd, dshCache: this.#dshCache, dshHome })));
       const querying = query.catch(() => {}).finally(() => this.#querying.delete(querying));
       this.#querying.add(querying);
       const rows = await query;
@@ -1773,11 +1773,12 @@ export class AgentHub {
   async discoverMenu(backendId, { refresh = false, locale } = {}) {
     if (this.#neighbours?.owns(backendId)) return this.#neighbours.menu(backendId, { refresh, locale });
     // One limit for all of it, also when the route changes and the agent is asked again.
+    let over = false;
     return this.#discovery.within(backendId, nativeDshKey(backendId + '/')
-      ? this.#nativeDshMenu(backendId) : this.#discoverOwn(backendId, { refresh, locale }));
+      ? this.#nativeDshMenu(backendId) : this.#discoverOwn(backendId, { refresh, locale, over: () => over })).finally(() => { over = true; });
   }
 
-  async #discoverOwn(backendId, { refresh, locale }) {
+  async #discoverOwn(backendId, { refresh, locale, over }) {
     const { module, backends } = await this.#backends();
     if (!backends.has(backendId)) throw new AgentError('unknown-backend', `unknown backend ${backendId}`);
     await this.#cliPaths.all().catch(() => {});
@@ -1789,6 +1790,8 @@ export class AgentHub {
       const known = refresh ? undefined : await this.#knownMenu(backendId, route);
       if (changed()) continue;
       if (known) return known;
+      // Nobody waits any more: the agent is not started yet another time.
+      if (over()) throw new AgentError('model-list-timeout', `${backendId} did not list its models in time`);
       const menu = await this.#discovery.ask(backendId, `${route}/${account}`, (cwd, scratch) => this.#openForMenu(module, backendId, cwd, scratch, locale));
       if (changed()) continue;
       this.#modelMenus.keep(backendId, route, menu, true);

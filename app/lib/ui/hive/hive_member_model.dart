@@ -193,6 +193,8 @@ HiveModelChoices watchHiveModelChoices(WidgetRef ref, HiveModelPlace place) {
       return of(caps.models, caps.efforts, state: own, refresh: ref.read(seat.notifier).refresh);
     }
   }
+  // It answered that there is nothing to pick: what was learned earlier may be another account's.
+  if (listed != null) return of(const [], listed.efforts, state: state, refresh: refresh);
   final catalog = _hasCatalog(ref, device, agent)
       ? ref.watch(modelListViewProvider).value ?? ref.watch(modelCatalogProvider).value
       : null;
@@ -215,7 +217,7 @@ HiveModelChoices watchHiveModelChoices(WidgetRef ref, HiveModelPlace place) {
       refresh: refresh,
     );
   }
-  return of(learned.models, listed?.efforts ?? learned.efforts, state: state, refresh: refresh);
+  return of(learned.models, learned.efforts, state: state, refresh: refresh);
 }
 
 /// What was picked: null is the usual one. [levels] are those of the new pick, null when it is
@@ -258,35 +260,38 @@ class _HiveModelSheetState extends ConsumerState<_HiveModelSheet> {
 
   final _search = TextEditingController();
 
+  /// As last built: the list may arrive while a name is being written.
+  late HiveModelChoices _choices;
+
   @override
   void dispose() {
     _search.dispose();
     super.dispose();
   }
 
-  void _pick(HiveModelChoices choices, String? id) {
+  void _pick(String? id) {
     Feel.tick();
     if (id == widget.current) return Navigator.of(context).pop();
-    final picked = choices.find(id ?? choices.usual.model);
-    Navigator.of(context).pop((model: id, levels: picked == null ? null : picked.efforts ?? choices.efforts));
+    final picked = _choices.find(id ?? _choices.usual.model);
+    Navigator.of(context).pop((model: id, levels: picked == null ? null : picked.efforts ?? _choices.efforts));
   }
 
-  Future<void> _write(HiveModelChoices choices) async {
+  Future<void> _write() async {
     final l10n = context.l10n, current = widget.current;
     final id = await showTextPrompt(
       context,
       title: l10n.roomMemberModelCustom,
       caption: l10n.roomMemberModelCustomHint,
-      initial: current != null && choices.find(current) == null ? current : '',
+      initial: current != null && _choices.find(current) == null ? current : '',
       mono: true,
     );
-    if (id != null && id.isNotEmpty && mounted) _pick(choices, id);
+    if (id != null && id.isNotEmpty && mounted) _pick(id);
   }
 
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n, place = widget.place, current = widget.current;
-    final choices = watchHiveModelChoices(ref, place), models = choices.models;
+    final choices = _choices = watchHiveModelChoices(ref, place), models = choices.models;
     final many = models.length > _few, query = many ? _search.text.trim().toLowerCase() : '';
     final terms = query.split(RegExp(r'\s+'));
     final groups = <String?, List<AgentOption>>{}, names = <(String?, String)>{}, repeated = <(String?, String)>{};
@@ -313,12 +318,7 @@ class _HiveModelSheetState extends ConsumerState<_HiveModelSheet> {
     final together = !many && !grouped;
     Widget grid(List<ModelCardEntry<String?>> entries, Key? selected, {bool fill = false}) => Padding(
       padding: const EdgeInsets.fromLTRB(SheetTitleBar.inset, 0, SheetTitleBar.inset, ModelCardGrid.gap),
-      child: ModelCardGrid<String?>(
-        entries: entries,
-        selected: selected,
-        onPick: (id) => _pick(choices, id),
-        fillLast: fill,
-      ),
+      child: ModelCardGrid<String?>(entries: entries, selected: selected, onPick: _pick, fillLast: fill),
     );
 
     return SafeArea(
@@ -428,7 +428,7 @@ class _HiveModelSheetState extends ConsumerState<_HiveModelSheet> {
                               foregroundColor: Theme.of(context).colorScheme.onSurfaceVariant,
                               textStyle: Theme.of(context).textTheme.bodySmall,
                             ),
-                            onPressed: () => unawaited(_write(choices)),
+                            onPressed: () => unawaited(_write()),
                             child: Text(l10n.roomMemberModelCustom),
                           ),
                         ),

@@ -17340,7 +17340,7 @@ class L10nEs extends L10n {
   String get hiveModelsLoading => 'Leyendo los modelos; la primera vez puede tardar';
 
   @override
-  String get hiveModelsFailed => 'No se pudieron leer los modelos; se usará el predeterminado';
+  String get hiveModelsFailed => 'No se pudo leer la lista de modelos';
 
   @override
   String get hiveModelsTooOld => 'Actualiza este dispositivo para elegir un modelo';

@@ -16590,7 +16590,7 @@ class L10nJa extends L10n {
   String get hiveModelsLoading => 'モデルを読み込んでいます。初回は時間がかかることがあります';
 
   @override
-  String get hiveModelsFailed => 'モデルを読み込めませんでした。デフォルトを使います';
+  String get hiveModelsFailed => 'モデル一覧を読み込めませんでした';
 
   @override
   String get hiveModelsTooOld => 'この端末を更新するとモデルを選べます';

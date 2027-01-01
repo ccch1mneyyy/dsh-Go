@@ -9,6 +9,7 @@ import 'package:dsh_client/dsh_client.dart' show RemoteAccountState;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../l10n/l10n.dart';
 import '../remote/relay/dsh_remote_backend.dart';
 import '../state/connection_state.dart';
 import '../state/hosts_state.dart';
@@ -84,7 +85,12 @@ class HostSignIn {
     final user = await _ref.read(relayBackendProvider).currentUser();
     if (!_ref.mounted) return;
     if (!wanted) {
-      if (user != null && user.viaHost) await _ref.read(relayAccountProvider.notifier).logout();
+      // One that expired is no longer stored, but still shown.
+      if ((user ?? _ref.read(relayAccountProvider).value?.user)?.viaHost == true) {
+        await _ref.read(relayAccountProvider.notifier).logout();
+        if (!_ref.mounted) return;
+      }
+      if (_ref.read(relayAccountProvider).value?.error == appL10n.remoteEnrollFailed) _ref.invalidate(relayAccountProvider);
       return;
     }
     // Also a sign-in of the app's own, from before it followed the host.

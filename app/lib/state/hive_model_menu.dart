@@ -60,13 +60,14 @@ class HiveModelMenuController extends AsyncNotifier<HiveModelMenu?> {
     }
   }
 
-  /// Its own connection, or the watch of the Host that reaches it. Null while it is away.
+  /// Its own connection, or only the watch of the Host that reaches it. Null while it is away.
   ({DshClient? client, HiveWatch? watch, String agent})? _way(List<HiveSource> sources) {
     final source = sources.where((source) => source.host == target.host).firstOrNull;
     final watch = source?.watch;
     if (source == null || watch == null || watch.connectionLost) return null;
     return source.direct
-        ? (client: source.client, watch: null, agent: target.agent)
+        // Another account on the same connection brings another watch: its models differ.
+        ? (client: source.client, watch: watch, agent: target.agent)
         : (client: null, watch: watch, agent: '${target.agent}@${source.view.id}');
   }
 

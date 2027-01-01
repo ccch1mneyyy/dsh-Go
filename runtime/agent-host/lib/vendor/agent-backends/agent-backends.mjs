@@ -16232,8 +16232,7 @@ function fileChannelTokens(home = dshHomeDir(), debug = () => void 0) {
       if (fd !== void 0) closeSync3(fd);
     }
   };
-  const commit = (next) => {
-    const doc = parse2(next);
+  const commit = (next, doc = parse2(next)) => {
     if (!doc || !next) return;
     try {
       writeFileAtomic(home, FILE3, next);
@@ -16244,17 +16243,22 @@ function fileChannelTokens(home = dshHomeDir(), debug = () => void 0) {
     }
   };
   const repair = () => {
-    let text2;
-    try {
-      text2 = readFileSync6(path, "utf8");
-    } catch {
-      return;
-    }
+    const stored = () => {
+      try {
+        return readFileSync6(path, "utf8");
+      } catch {
+        return void 0;
+      }
+    };
+    const text2 = stored();
+    if (text2 === void 0) return;
     const root = parse2(text2)?.contents;
     if (!(0, import_yaml.isMap)(root) || root.items.length !== 1 || !(0, import_yaml.isMap)(root.get("refs"))) return;
     const next = "version: 1\n" + text2;
     const repaired = parse2(next);
-    if (repaired?.has("version") && repaired.has("refs")) commit(next);
+    if (!repaired?.has("version") || !repaired.has("refs")) return;
+    if (stored() !== text2) return repair();
+    commit(next, repaired);
   };
   return {
     repair,

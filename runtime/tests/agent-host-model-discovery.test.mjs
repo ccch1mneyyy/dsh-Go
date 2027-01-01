@@ -221,6 +221,34 @@ test('an agent whose route keeps changing is given up within one time limit', as
   changing = false;
 });
 
+test('once the time is over the agent is not started again, but the last start is still closed', async t => {
+  const { hub, ask, opened, module } = fixture(t, { menuTimeoutMs: 1000 });
+  const { open } = module.codexBackend, gate = Promise.withResolvers();
+  let starts = 0;
+  module.codexBackend.open = async (...args) => {
+    // The second start has longer to go than the request that caused it.
+    if (++starts === 1) await delay(400); else await gate.promise;
+    await hub.setBackendPath('codex', starts % 2 ? process.execPath : null);
+    return open(...args);
+  };
+  assert.equal((await ask('codex')).error.code, 'model-list-timeout');
+  const before = starts;
+  gate.resolve();
+  await until(() => opened.length === before && opened.every(session => session.disposed));
+  await delay(200);
+  assert.equal(starts, before);
+});
+
+test('a session opened for its list is hidden however its CLI spells the folder', async t => {
+  const dirs = [];
+  const { hub, dataRoot, module } = fixture(t, { over: { 'acp:agy': { catalog: { list: async () => dirs.map((cwd, n) => ({ id: `s${n}`, cwd })) } } } });
+  module.ACP_PRESETS.push({ key: 'agy', label: 'Antigravity', command: 'agy', args: [] });
+  for (const name of ['menu-probe', 'my-work']) mkdirSync(join(dataRoot, name));
+  // Antigravity reports URI paths.
+  dirs.push(join(dataRoot, 'menu%2Dprobe'), join(dataRoot, 'menu-probe'), join(dataRoot, 'my%2Dwork'));
+  assert.deepEqual((await hub.sessions('acp:agy')).map(row => row.cwd), [join(dataRoot, 'my-work')]);
+});
+
 test('an agent that offers nothing says so with empty lists, and is not asked again', async t => {
   const { ask, opened, module } = fixture(t);
   const { open } = module.codexBackend;
@@ -382,6 +410,60 @@ test('an agent behind another device answers with the same lists, long ones too'
   assert.deepEqual(ids(result.models.options), ids(many));
   assert.equal(result.models.options[0].description.length, 500);
   assert.doesNotMatch(JSON.stringify(result), /someone/);
+});
+
+test('a list too long for the other device loses its descriptions first, then its last models', async t => {
+  const { a, b, at } = await mesh(t);
+  const serve = (backend, count, levels) => {
+    const { open } = b.module[backend];
+    b.module[backend].open = async (...args) => {
+      const session = await open(...args);
+      session.capabilities.models.list = async () => Array.from({ length: count }, (_, n) => option(`model-${n}`));
+      session.capabilities.effort.forModel = () => ({ levels });
+      return session;
+    };
+  };
+  serve('codexBackend', 1000, [1, 2, 3, 4].map(n => ({ ...option(`l${n}`), description: 'd'.repeat(300) })));
+  const { models } = (await a.ask('codex' + at)).result;
+  assert.equal(models.options.length, 1000);
+  assert.deepEqual(models.options[999].efforts, [1, 2, 3, 4].map(n => option(`l${n}`)));
+  serve('claudeBackend', 1000, Array.from({ length: 32 }, (_, n) => ({ id: `l${n}`, label: 'x'.repeat(200) })));
+  const cut = (await a.ask('claude' + at)).result.models.options;
+  assert.ok(cut.length > 50 && cut.length < 1000, `${cut.length} models`);
+  assert.equal(cut.at(-1).id, `model-${cut.length - 1}`);
+  assert.equal(cut.at(-1).efforts.length, 32);
+});
+
+test('a request id used again leaves no list behind once the device is forgotten', async t => {
+  const { a, b } = await mesh(t);
+  b.module.codexBackend.open = (open => async (...args) => {
+    const session = await open(...args);
+    session.capabilities.models.list = async () => Array.from({ length: 200 }, (_, n) => ({ ...option(`model-${n}`), description: 'd'.repeat(200) }));
+    return session;
+  })(b.module.codexBackend.open);
+  const held = () => [...b.hub.node.feeds.keys()].filter(name => name.includes('/body/')).length;
+  for (let n = 0; n < 3; n++) a.hub.node.send(b.hub.node.id, { menu: 'same', agent: 'codex' });
+  await until(() => held() === 3);
+  b.hub.rooms.others.dispose();
+  assert.equal(held(), 0);
+});
+
+test('a failure is not told to the run that took the place of the one that asked', async t => {
+  const { a, b, at } = await mesh(t), gate = Promise.withResolvers(), told = [];
+  let asked = false;
+  b.module.codexBackend.open = async () => { asked = true; await gate.promise; };
+  const waiting = a.ask('codex' + at);
+  await until(() => asked);
+  const { others } = b.hub.rooms, { node } = b.hub, { send } = node;
+  others.nodeOf = () => 'its-next-run';
+  node.send = (to, body) => { told.push(body); return send.call(node, to, body); };
+  const here = assert.rejects(b.hub.discoverMenu('codex'), { code: 'model-list-failed' });
+  gate.reject(new Error('broken'));
+  await here;
+  await delay(50);
+  assert.deepEqual(told.filter(body => body.menuOf), []);
+  a.hub.rooms.others.dispose();
+  assert.equal((await waiting).error.code, 'device-away');
 });
 
 test('a device behind another one passes on only the code of a failure', async t => {

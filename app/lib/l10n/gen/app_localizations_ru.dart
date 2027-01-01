@@ -17833,7 +17833,7 @@ class L10nRu extends L10n {
   String get hiveModelsLoading => 'Читаю список моделей, в первый раз это может занять время';
 
   @override
-  String get hiveModelsFailed => 'Не удалось прочитать модели; будет модель по умолчанию';
+  String get hiveModelsFailed => 'Не удалось прочитать список моделей';
 
   @override
   String get hiveModelsTooOld => 'Обновите это устройство, чтобы выбрать модель';

@@ -428,11 +428,18 @@ class _RemoteAccountCardState extends ConsumerState<RemoteAccountCard> {
   }
 
   Future<void> _control(HostRef host) async {
-    setState(() => _opening = host);
-    final ok = await activateHost(context, ref, host);
-    if (!mounted) return;
-    setState(() => _opening = null);
-    if (ok && !host.isThisComputer) widget.onControlled?.call();
+    setState(() {
+      _opening = host;
+      _actionError = null;
+    });
+    try {
+      final ok = await activateHost(context, ref, host);
+      if (ok && mounted && !host.isThisComputer) widget.onControlled?.call();
+    } catch (error) {
+      if (mounted) setState(() => _actionError = _friendlyError(error));
+    } finally {
+      if (mounted) setState(() => _opening = null);
+    }
   }
 
   Future<void> _removeHost(RemoteAccountHost host) async {

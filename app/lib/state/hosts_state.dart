@@ -976,7 +976,8 @@ class RelayAccountController extends AsyncNotifier<RelayAccountState> {
     _cancelPendingLogin();
     final epoch = _epoch;
     ref.read(readListCredentialEpochProvider.notifier).advance();
-    state = AsyncData(_now.copyWith(loggingIn: true, loginUrl: () => null, error: () => null));
+    // A refresh under way is of the sign-in before: it no longer reports its end.
+    state = AsyncData(_now.copyWith(loggingIn: true, loginUrl: () => null, refreshing: false, error: () => null));
     try {
       if (server != current) {
         await _on(server, (there) => there.enroll(register));

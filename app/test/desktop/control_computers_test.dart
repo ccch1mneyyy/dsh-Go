@@ -6,6 +6,7 @@ import 'package:dsh_app/desktop/this_computer.dart';
 import 'package:dsh_app/desktop/ui/desktop_bits.dart';
 import 'package:dsh_app/desktop/ui/desktop_layout_state.dart';
 import 'package:dsh_app/desktop/ui/devices_page.dart';
+import 'package:dsh_app/l10n/l10n.dart';
 import 'package:dsh_app/state/computers_state.dart';
 import 'package:dsh_app/state/hosts_state.dart';
 import 'package:dsh_app/ui/remote/host_key_dialog.dart';
@@ -344,6 +345,48 @@ void main() {
       expect(find.byType(RelayTrustDialog), findsOneWidget);
       expect(container.read(activeHostProvider), HostRef.thisComputer);
     });
+
+    testWidgets('closed while one is being checked, the computer picked after it stays', (tester) async {
+      final held = Completer<void>();
+      final fresh = RelayHost(id: server.id, name: server.name, online: true, trust: RelayTrust.unpinned);
+      final container = await _pump(tester, ControlFakes(app: onAccount([fresh, studio]), hold: held.future));
+      await _open(tester);
+      await _tap(tester, _row('relay-server'));
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await _settle(tester);
+      expect(find.byKey(_popover), findsNothing);
+      await _open(tester);
+      await _tap(tester, _row('relay-studio'));
+      held.complete();
+      await _settle(tester);
+      expect(find.byType(RelayTrustDialog), findsNothing);
+      expect(container.read(activeHostProvider), HostRef.relay(studio.id));
+    });
+
+    for (final (place, section) in [('the switcher', DesktopSection.chat), ('设备', DesktopSection.devices)]) {
+      testWidgets('a changed key that cannot be stored says so in $place, and can be tried again', (tester) async {
+        final changed = RelayHost(id: server.id, name: server.name, online: true, trust: RelayTrust.keyChanged);
+        final fakes = ControlFakes(app: onAccount([changed, studio]))..backend.forgetError = StateError('full');
+        final container = await _pump(tester, fakes, section: section);
+        final inSwitcher = section == DesktopSection.chat;
+        if (inSwitcher) await _open(tester);
+        final pick = inSwitcher ? _row('relay-server') : _device('control', 'server');
+        final again = find.descendant(
+          of: find.byType(RelayTrustDialog),
+          matching: find.text(appL10n.remoteHostKeyTrustAgain),
+        );
+        await _tap(tester, pick);
+        await _tap(tester, again);
+        expect(tester.takeException(), isNull);
+        expect(find.text(appL10n.desktopRemoteActionFailed), findsOneWidget);
+        expect(container.read(activeHostProvider), HostRef.thisComputer);
+        fakes.backend.forgetError = null;
+        await _tap(tester, pick);
+        expect(find.text(appL10n.desktopRemoteActionFailed), findsNothing);
+        await _tap(tester, again);
+        expect(container.read(activeHostProvider), HostRef.relay(server.id));
+      });
+    }
 
     testWidgets('a host that says nothing of an account gets no advice about one', (tester) async {
       final computer = FakeComputer(ThisComputer(phase: ThisComputerPhase.ready, gateway: sampleGateway()));

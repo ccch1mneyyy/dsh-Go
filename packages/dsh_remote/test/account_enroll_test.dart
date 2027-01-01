@@ -120,6 +120,17 @@ void main() {
     expect((await open(MemorySecretStore(store.values)).currentUser())?.deviceId, second.deviceId);
   });
 
+  test('a failed enrolment keeps a sign-in made through another account object on the same store', () async {
+    final store = _FailingStore();
+    final account = open(store);
+    expect(await account.currentUser(), isNull);
+    final other = await open(store).enroll(viaHost);
+    store.fails = true;
+    await expectLater(account.enroll(viaHost), throwsA(isA<RemoteConnectException>()));
+    store.fails = false;
+    expect((await open(MemorySecretStore(store.values)).currentUser())?.deviceId, other.deviceId);
+  });
+
   test('tokens of another server, or none, leave it signed out', () async {
     final account = open(MemorySecretStore());
     await expectLater(

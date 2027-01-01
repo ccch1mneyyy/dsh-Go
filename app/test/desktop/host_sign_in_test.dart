@@ -38,6 +38,9 @@ class _Host extends FakeComputer {
 
   /// Holds a request back before the host answers it.
   Future<void> Function()? gate;
+
+  /// How long the sign-ins it gives last.
+  Duration? lasts;
   final devices = <Map<String, Object?>>[];
 
   void say(RemoteAccountState account) => state = ThisComputer(
@@ -58,7 +61,8 @@ class _Host extends FakeComputer {
       final request = await client.postUrl(as!.server.url.resolve('/api/v1/devices/register-owned-role'));
       request.headers.set(HttpHeaders.authorizationHeader, 'Bearer ${as!.accessToken}');
       request.write(jsonEncode({'v': 1, 'device': device}));
-      final tokens = jsonDecode(await utf8.decodeStream(await request.close()));
+      final tokens = jsonDecode(await utf8.decodeStream(await request.close())) as Map;
+      if (lasts case final time?) tokens['refreshTokenExpiresAt'] = DateTime.now().add(time).millisecondsSinceEpoch;
       return {'serverUrl': as!.server.url.origin, 'account': state.remoteAccount!.account, 'tokens': tokens};
     } finally {
       client.close();
@@ -210,6 +214,40 @@ void main() {
     expect(secrets.values.keys.where((k) => k.endsWith('.credentials')), isEmpty);
     await Future<void>.delayed(const Duration(milliseconds: 200));
     expect(host.devices, hasLength(1), reason: 'nothing enrols again');
+  });
+
+  test('signed out on the host, an expired sign-in from it is not shown any longer', () async {
+    final container = app();
+    host.lasts = const Duration(seconds: 20);
+    host.say(signedIn());
+    await _until(() => account(container).signedIn);
+    expect(await container.read(relayBackendProvider).currentUser(), isNull, reason: 'it counts as expired');
+    container.read(activeHostProvider.notifier).select(HostRef.relay(sibling.deviceId));
+    host.say(signedOut());
+    await _until(() => !account(container).signedIn);
+    expect(container.read(activeHostProvider), HostRef.thisComputer);
+  });
+
+  test('a failed enrolment is not told any longer once the host is signed out', () async {
+    final container = app();
+    host.failure = const DshHttpException(502, 'server away');
+    host.say(signedIn());
+    await _until(() => account(container).error != null);
+    host.say(signedOut());
+    await _until(() => account(container).error == null);
+    expect((account(container).signedIn, account(container).loggingIn), (false, false));
+  });
+
+  test('an enrolment ends a refresh of the sign-in before it', () async {
+    final container = app();
+    host.say(signedIn());
+    await _until(() => account(container).signedIn);
+    final controller = container.read(relayAccountProvider.notifier), at = server.url.origin;
+    final refresh = controller.refresh();
+    expect(account(container).refreshing, isTrue);
+    expect(await controller.enroll(at, (device) => host.remoteEnroll(device, serverUrl: at)), isTrue);
+    await refresh;
+    expect((account(container).signedIn, account(container).refreshing), (true, false));
   });
 
   test('another account, then another server, each get a device of their own', () async {

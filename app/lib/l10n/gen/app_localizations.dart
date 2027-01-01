@@ -30446,7 +30446,7 @@ abstract class L10n {
   /// No description provided for @hiveModelsFailed.
   ///
   /// In zh, this message translates to:
-  /// **'没能读到模型，现在会用默认模型'**
+  /// **'没能读到模型清单'**
   String get hiveModelsFailed;
 
   /// No description provided for @hiveModelsTooOld.

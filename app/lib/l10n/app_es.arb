@@ -5053,7 +5053,7 @@
   "hiveModelDefaultLater": "La conversación abierta sigue igual; una nueva usará el predeterminado",
   "hiveEffortDefault": "El predeterminado es {level}",
   "hiveModelsLoading": "Leyendo los modelos; la primera vez puede tardar",
-  "hiveModelsFailed": "No se pudieron leer los modelos; se usará el predeterminado",
+  "hiveModelsFailed": "No se pudo leer la lista de modelos",
   "hiveModelsTooOld": "Actualiza este dispositivo para elegir un modelo",
   "hiveModelsAway": "Este dispositivo no está conectado; conéctalo para elegir un modelo",
   "hiveModelNotListed": "No está en la lista actual",

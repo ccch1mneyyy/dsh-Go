@@ -48,6 +48,26 @@ test('a store an earlier version made gets its version, and keeps every other by
   assert.deepEqual(fs.readdirSync(home), ['.credentials.yaml']);
 });
 
+test('a key another host saves during the repair is kept', t => {
+  const { file, store } = fixture(t), other = 'CHANNEL_OTHER_TOKEN', { readFileSync } = fs;
+  fs.writeFileSync(file, `refs:\n  ${ref}: mine\n`);
+  let saved = false;
+  const read = t.mock.method(fs, 'readFileSync', (...args) => {
+    const text = readFileSync(...args);
+    if (args[0] === file && !saved) {
+      saved = true;
+      fs.writeFileSync(file, `refs:\n  ${ref}: mine\n  ${other}: theirs\n`);
+    }
+    return text;
+  });
+  syncBuiltinESMExports();
+  try { store.repair(); } finally {
+    read.mock.restore();
+    syncBuiltinESMExports();
+  }
+  assert.equal(fs.readFileSync(file, 'utf8'), `version: 1\nrefs:\n  ${ref}: mine\n  ${other}: theirs\n`);
+});
+
 test('a store of any other shape is not repaired, and DSH can still migrate its own older one', t => {
   const { home, file, store } = fixture(t);
   store.repair();

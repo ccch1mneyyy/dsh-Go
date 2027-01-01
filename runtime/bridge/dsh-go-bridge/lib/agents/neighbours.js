@@ -44,6 +44,17 @@ const menuRows = menu => ({
   effort: { levels: rowsOf(menu?.effort?.levels?.slice?.(0, 32)) },
 });
 
+/** As much as the other host takes: without descriptions if need be, and then with fewer models. */
+function menuText(menu) {
+  const rows = menuRows(menu), { options } = rows.models;
+  let text = JSON.stringify(rows);
+  while (text.length > MENU_TEXT) {
+    text = JSON.stringify(rows, (key, value) => (key === 'description' ? undefined : value));
+    if (text.length > MENU_TEXT) options.length = Math.floor(options.length * MENU_TEXT / text.length);
+  }
+  return text;
+}
+
 const split = address => { const at = address.lastIndexOf('@'); return [address.slice(0, at), address.slice(at + 1)]; };
 
 export class Neighbours {
@@ -273,17 +284,21 @@ export class Neighbours {
   }
 
   async #tellMenu({ host, node }, { menu: id, agent, refresh, lang }) {
-    let reply;
+    let text, reply;
     try {
       if (typeof agent !== 'string' || this.owns(agent)) throw new AgentError('unknown-backend', 'not an agent of this host');
-      const text = JSON.stringify(menuRows(await this.#menu(agent, { refresh: refresh === true, locale: lang })));
-      if (this.nodeOf(host) !== node) return;
-      const wire = `menu/${node}/${id}`;
-      reply = this.bodies.publish(node, text, wire);
-      if (reply.content) setTimeout(() => this.bodies.release(wire), MENU_MS).unref?.();
+      text = menuText(await this.#menu(agent, { refresh: refresh === true, locale: lang }));
     } catch (error) {
       // Codes only: a diagnostic may name paths or accounts of this host.
       reply = { failed: MENU_FAILURES.has(error.code) ? error.code : 'model-list-failed' };
+    }
+    // That host may have restarted meanwhile, and ask something else under the same id.
+    if (this.nodeOf(host) !== node) return;
+    if (text) {
+      // Not under the id it sent: a repeated one would take the first list out of reach of its release.
+      const own = `menu/${++this.#asked}`;
+      reply = this.bodies.publish(node, text, own);
+      if (reply.content) setTimeout(() => this.bodies.release(own), MENU_MS).unref?.();
     }
     this.tell(host, { menuOf: id, ...reply });
   }

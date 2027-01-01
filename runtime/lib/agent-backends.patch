@@ -1332,7 +1332,7 @@ index edc875a..9f7dbd1 100644
   * - Times: a turn's `startedAt` / `completedAt` (seconds) when recorded.
   * - An in-progress turn (the last one of a running thread) stays open: its
 diff --git a/src/backends/shared/channel-tokens.ts b/src/backends/shared/channel-tokens.ts
-index 87ea6f3..5829095 100644
+index 87ea6f3..3d2db53 100644
 --- a/src/backends/shared/channel-tokens.ts
 +++ b/src/backends/shared/channel-tokens.ts
 @@ -32,7 +32,7 @@
@@ -1406,7 +1406,7 @@ index 87ea6f3..5829095 100644
 +    return parse(text)
    }
 
-@@ -101,19 +131,76 @@ export function fileChannelTokens(home: string = dshHomeDir(), debug: (message:
+@@ -101,19 +131,81 @@ export function fileChannelTokens(home: string = dshHomeDir(), debug: (message:
 
    /** The `refs` mapping of one candidate store (undefined when it has none). */
 -  const refsAt = (file: string): YAMLMap | undefined => {
@@ -1453,8 +1453,8 @@ index 87ea6f3..5829095 100644
 +    }
    }
 
-   const commit = (next: string): void => {
-+    const doc = parse(next)
+-  const commit = (next: string): void => {
++  const commit = (next: string, doc = parse(next)): void => {
 +    if (!doc || !next) return
      try {
        writeFileAtomic(home, FILE, next)
@@ -1470,25 +1470,31 @@ index 87ea6f3..5829095 100644
 +   *  create is touched: `refs` and nothing else. DSH always writes a version, and its pre-release
 +   *  layout, which it migrates itself, has no `refs`. */
 +  const repair = (): void => {
-+    let text: string
-+    try {
-+      text = readFileSync(path, 'utf8')
-+    } catch {
-+      return
++    const stored = (): string | undefined => {
++      try {
++        return readFileSync(path, 'utf8')
++      } catch {
++        return undefined
++      }
 +    }
++    const text = stored()
++    if (text === undefined) return
 +    const root = parse(text)?.contents
 +    if (!isMap(root) || root.items.length !== 1 || !isMap(root.get('refs'))) return
 +    const next = 'version: 1\n' + text
 +    // A byte order mark, a document marker or a flow mapping cannot take a line in front.
 +    const repaired = parse(next)
-+    if (repaired?.has('version') && repaired.has('refs')) commit(next)
++    if (!repaired?.has('version') || !repaired.has('refs')) return
++    // Another host of this home may have saved a key since.
++    if (stored() !== text) return repair()
++    commit(next, repaired)
 +  }
 +
    return {
 +    repair,
      read: ref => {
        for (const file of filesFor(ref)) {
-@@ -126,4 +213,7 @@ export function fileChannelTokens(home: string = dshHomeDir(), debug: (message:
+@@ -126,4 +218,7 @@ export function fileChannelTokens(home: string = dshHomeDir(), debug: (message:
      },
      write: (ref, value) => {
 +      // Gateway refreshes can repeatedly supply the identical token.
@@ -1496,7 +1502,7 @@ index 87ea6f3..5829095 100644
 +      repair()
        const doc = load(path)
        if (doc === undefined) return
-@@ -133,16 +223,20 @@ export function fileChannelTokens(home: string = dshHomeDir(), debug: (message:
+@@ -133,16 +228,20 @@ export function fileChannelTokens(home: string = dshHomeDir(), debug: (message:
          return
        }
 -      if (refs === undefined) doc.set('refs', { [ref]: value })

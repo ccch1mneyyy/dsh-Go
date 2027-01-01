@@ -290,12 +290,25 @@ class _SwitcherPanel extends ConsumerStatefulWidget {
 class _SwitcherPanelState extends ConsumerState<_SwitcherPanel> {
   /// Picked, its key being checked.
   HostRef? _opening;
+  bool _failed = false;
 
   Future<void> _pick(HostRef host) async {
-    setState(() => _opening = host);
-    final ok = await widget.onPick(host);
+    setState(() {
+      _opening = host;
+      _failed = false;
+    });
+    var ok = false, failed = false;
+    try {
+      ok = await widget.onPick(host);
+    } catch (_) {
+      failed = true;
+    }
     if (!mounted) return;
-    ok ? Navigator.pop(context) : setState(() => _opening = null);
+    if (ok) return Navigator.pop(context);
+    setState(() {
+      _opening = null;
+      _failed = failed;
+    });
   }
 
   @override
@@ -353,6 +366,14 @@ class _SwitcherPanelState extends ConsumerState<_SwitcherPanel> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     _Trouble(onRetry: widget.onRetry),
+                    if (_failed)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+                        child: Text(
+                          l10n.desktopRemoteActionFailed,
+                          style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.error),
+                        ),
+                      ),
                     _ComputerRow(
                       host: HostRef.thisComputer,
                       onPick: _opening == null ? _pick : null,

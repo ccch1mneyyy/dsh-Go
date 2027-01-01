@@ -5053,7 +5053,7 @@
   "hiveModelDefaultLater": "今の会話はそのまま。新しい会話からデフォルトになります",
   "hiveEffortDefault": "デフォルトは「{level}」",
   "hiveModelsLoading": "モデルを読み込んでいます。初回は時間がかかることがあります",
-  "hiveModelsFailed": "モデルを読み込めませんでした。デフォルトを使います",
+  "hiveModelsFailed": "モデル一覧を読み込めませんでした",
   "hiveModelsTooOld": "この端末を更新するとモデルを選べます",
   "hiveModelsAway": "この端末に接続できません。接続するとモデルを選べます",
   "hiveModelNotListed": "今の一覧にはありません",

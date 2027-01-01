@@ -328,7 +328,7 @@
   "hiveEffortDefault": "默认是「{level}」",
   "@hiveEffortDefault": {"placeholders": {"level": {"type": "String"}}},
   "hiveModelsLoading": "正在读取模型，第一次可能要等一会儿",
-  "hiveModelsFailed": "没能读到模型，现在会用默认模型",
+  "hiveModelsFailed": "没能读到模型清单",
   "hiveModelsTooOld": "这台设备版本太旧，更新后才能选模型",
   "hiveModelsAway": "这台设备没连上，连上后才能选模型",
   "hiveModelNotListed": "不在现在的清单里",

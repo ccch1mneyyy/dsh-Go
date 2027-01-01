@@ -203,6 +203,17 @@ void main() {
     expect(host.asked, hasLength(1));
   });
 
+  test('another account on the same connection asks again', () async {
+    open(codex);
+    await container.read(hiveModelMenuProvider(codex).future);
+    host.answer = (_) async => _menu('other-account');
+    // What a change of credentials does: a new watch over the client there was.
+    watch = _Watch(client);
+    container.read(sources.notifier).set(here());
+    expect((await container.read(hiveModelMenuProvider(codex).future))!.models.first.id, 'other-account');
+    expect(host.asked, hasLength(2));
+  });
+
   test('a refresh keeps the list until the answer, and through a failure', () async {
     final menu = open(codex);
     await container.read(hiveModelMenuProvider(codex).future);

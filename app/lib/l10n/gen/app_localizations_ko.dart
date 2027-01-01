@@ -16602,7 +16602,7 @@ class L10nKo extends L10n {
   String get hiveModelsLoading => '모델을 읽는 중이에요. 처음에는 조금 걸릴 수 있어요';
 
   @override
-  String get hiveModelsFailed => '모델을 읽지 못했어요. 기본 모델을 써요';
+  String get hiveModelsFailed => '모델 목록을 읽지 못했어요';
 
   @override
   String get hiveModelsTooOld => '이 기기를 업데이트하면 모델을 고를 수 있어요';

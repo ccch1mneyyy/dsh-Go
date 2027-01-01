@@ -17160,7 +17160,7 @@ class L10nEn extends L10n {
   String get hiveModelsLoading => 'Reading the models, the first time can take a while';
 
   @override
-  String get hiveModelsFailed => 'Couldn\'t read the models; the default will be used';
+  String get hiveModelsFailed => 'Couldn\'t read the model list';
 
   @override
   String get hiveModelsTooOld => 'This device needs an update before you can pick a model';

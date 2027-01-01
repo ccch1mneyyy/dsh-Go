@@ -5053,7 +5053,7 @@
   "hiveModelDefaultLater": "The open chat stays as it is; a fresh chat uses the default",
   "hiveEffortDefault": "Default is {level}",
   "hiveModelsLoading": "Reading the models, the first time can take a while",
-  "hiveModelsFailed": "Couldn't read the models; the default will be used",
+  "hiveModelsFailed": "Couldn't read the model list",
   "hiveModelsTooOld": "This device needs an update before you can pick a model",
   "hiveModelsAway": "This device is out of reach; connect it to pick a model",
   "hiveModelNotListed": "Not on the current list",
