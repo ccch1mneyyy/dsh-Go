@@ -30818,20 +30818,8 @@ abstract class L10n {
   /// No description provided for @roomMadeChanged.
   ///
   /// In zh, this message translates to:
-  /// **'文件大小或修改时间与任务完成时不同，请重新核对。'**
-  String get roomMadeChanged;
-
-  /// No description provided for @roomMadeModified.
-  ///
-  /// In zh, this message translates to:
-  /// **'修改时间为 {time}'**
-  String roomMadeModified(String time);
-
-  /// No description provided for @roomMadeDetailsOnly.
-  ///
-  /// In zh, this message translates to:
-  /// **'文件太大，仅显示文件信息。'**
-  String get roomMadeDetailsOnly;
+  /// **'任务完成后有改动 · {time}'**
+  String roomMadeChanged(String time);
 
   /// No description provided for @roomReportReview.
   ///
@@ -30886,18 +30874,6 @@ abstract class L10n {
   /// In zh, this message translates to:
   /// **'复核 {task} · {text}'**
   String roomReportReviewTask(String task, String text);
-
-  /// No description provided for @roomMadeGone.
-  ///
-  /// In zh, this message translates to:
-  /// **'文件不在了，或者太大，这里看不了'**
-  String get roomMadeGone;
-
-  /// No description provided for @roomMadeNoPreview.
-  ///
-  /// In zh, this message translates to:
-  /// **'这种文件在这里看不了'**
-  String get roomMadeNoPreview;
 
   /// No description provided for @hiveNowTitle.
   ///
