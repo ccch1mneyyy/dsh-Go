@@ -16243,7 +16243,21 @@ function fileChannelTokens(home = dshHomeDir(), debug = () => void 0) {
       debug("dsh-tui: channel token write failed (" + (error instanceof Error ? error.message : String(error)) + ")");
     }
   };
+  const repair = () => {
+    let text2;
+    try {
+      text2 = readFileSync6(path, "utf8");
+    } catch {
+      return;
+    }
+    const root = parse2(text2)?.contents;
+    if (!(0, import_yaml.isMap)(root) || root.items.length !== 1 || !(0, import_yaml.isMap)(root.get("refs"))) return;
+    const next = "version: 1\n" + text2;
+    const repaired = parse2(next);
+    if (repaired?.has("version") && repaired.has("refs")) commit(next);
+  };
   return {
+    repair,
     read: (ref) => {
       for (const file of filesFor(ref)) {
         const value = refsAt(file)?.get(ref);
@@ -16253,6 +16267,7 @@ function fileChannelTokens(home = dshHomeDir(), debug = () => void 0) {
     },
     write: (ref, value) => {
       if (refsWindows.has(path) && refsAt(path)?.get(ref) === value) return;
+      repair();
       const doc = load(path);
       if (doc === void 0) return;
       const refs = refsOf(doc);
@@ -16261,12 +16276,20 @@ function fileChannelTokens(home = dshHomeDir(), debug = () => void 0) {
         return;
       }
       if (refs?.get(ref) === value) return;
-      if (refs === void 0) doc.set("refs", { [ref]: value });
-      else refs.set(ref, value);
+      if (refs !== void 0) refs.set(ref, value);
+      else {
+        if (doc.contents === null) doc.set("version", 1);
+        else if (!doc.has("version")) {
+          debug("dsh-tui: channel token store has another layout; refusing to write");
+          return;
+        }
+        doc.set("refs", { [ref]: value });
+      }
       commit(doc.toString({ lineWidth: 0 }));
     },
     erase: (ref) => {
       if (refsWindows.has(path) && !refsAt(path)?.has(ref)) return;
+      repair();
       const doc = load(path);
       if (doc === void 0) return;
       const refs = refsOf(doc);
