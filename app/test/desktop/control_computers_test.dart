@@ -165,6 +165,17 @@ void main() {
       expect(_device('remove', 'nas'), findsNothing);
     });
 
+    testWidgets('computers of an account the host has left are not put under the new one', (tester) async {
+      final old = RelayAccountState(
+        available: true,
+        user: const RelayUser(id: 'old', displayName: 'before'),
+        hosts: [server],
+      );
+      await _pump(tester, ControlFakes(app: old, account: hostAccount(hosts: [studio])), section: DesktopSection.devices);
+      expect(find.text(studio.name), findsOneWidget);
+      expect(find.text(server.name), findsNothing);
+    });
+
     testWidgets('paired here, one the account has offline can still be tried on this network', (tester) async {
       final pairedNas = PairedComputer(id: 'pc-nas', name: nas.name, key: nas.identityKey!);
       final container = await _pump(tester, ControlFakes(computers: [pairedNas]), section: DesktopSection.devices);
@@ -387,6 +398,22 @@ void main() {
         expect(container.read(activeHostProvider), HostRef.relay(server.id));
       });
     }
+
+    testWidgets('trying again with a changed key that cannot be stored says so', (tester) async {
+      final changed = RelayHost(id: server.id, name: server.name, online: true, trust: RelayTrust.keyChanged);
+      final fakes = ControlFakes(active: HostRef.relay(server.id), link: linkFailed, app: onAccount([changed, studio]))
+        ..backend.forgetError = StateError('full');
+      await _pump(tester, fakes);
+      await _open(tester);
+      await _tap(tester, find.byKey(const ValueKey('desktop-computer-retry')));
+      await _tap(
+        tester,
+        find.descendant(of: find.byType(RelayTrustDialog), matching: find.text(appL10n.remoteHostKeyTrustAgain)),
+      );
+      expect(tester.takeException(), isNull);
+      expect(find.text(appL10n.desktopRemoteActionFailed), findsOneWidget);
+      expect(fakes.retries, isEmpty);
+    });
 
     testWidgets('a host that says nothing of an account gets no advice about one', (tester) async {
       final computer = FakeComputer(ThisComputer(phase: ThisComputerPhase.ready, gateway: sampleGateway()));

@@ -311,6 +311,15 @@ class _SwitcherPanelState extends ConsumerState<_SwitcherPanel> {
     });
   }
 
+  Future<void> _retry(HostRef host) async {
+    setState(() => _failed = false);
+    try {
+      await widget.onRetry(host);
+    } catch (_) {
+      if (mounted) setState(() => _failed = true);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n, theme = Theme.of(context), colors = DshColors.of(context);
@@ -365,7 +374,7 @@ class _SwitcherPanelState extends ConsumerState<_SwitcherPanel> {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    _Trouble(onRetry: widget.onRetry),
+                    _Trouble(onRetry: _retry),
                     if (_failed)
                       Padding(
                         padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),

@@ -1874,7 +1874,8 @@ export class AgentHub {
     // Pictures said in a room are kept in the host's folder: those, and nothing an Agent only calls a picture.
     return Object.create(ref, { read: { value: async signal => {
       const bytes = await ref.read(signal);
-      if (!dimensions(bytes)) throw missing();
+      // Codex reads its pictures as a plain Uint8Array.
+      if (!dimensions(Buffer.from(bytes))) throw missing();
       return bytes;
     } } });
   }

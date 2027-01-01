@@ -11,7 +11,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/l10n.dart';
 import '../../state/hosts_state.dart'
-    show HostLinkError, HostRef, RelayHost, defaultRelayServer, relayAccountProvider, urlOpenerProvider;
+    show
+        HostLinkError,
+        HostRef,
+        RelayHost,
+        defaultRelayServer,
+        relayAccountProvider,
+        relayServerProvider,
+        urlOpenerProvider;
 import '../../ui/common/confirm_dialog.dart';
 import '../../ui/common/expand_reveal.dart';
 import '../../ui/common/status_dot.dart';
@@ -988,10 +995,15 @@ class _RemoteAccountCardState extends ConsumerState<RemoteAccountCard> {
     final hairline = DshSurfaces.of(context).card.hairline;
     final serverHost = _serverHost(account.serverUrl);
     final reach = watchAccountReach(ref);
+    // The app keeps its sign-in while the host moves on: computers of another account are not this card's.
+    final app = ref.watch(relayAccountProvider).value;
+    final sameAccount =
+        app?.user?.displayName == account.account &&
+        (ref.watch(relayServerProvider) ?? defaultRelayServer) == _effectiveServer(account.serverUrl);
     // Either list may be the one that has not been read yet.
     final hosts = [
       ...account.hosts,
-      for (final h in ref.watch(relayAccountProvider).value?.hosts ?? const <RelayHost>[])
+      for (final h in sameAccount ? app!.hosts : const <RelayHost>[])
         if (!account.hosts.any((each) => each.id == h.id))
           RemoteAccountHost(
             id: h.id,
