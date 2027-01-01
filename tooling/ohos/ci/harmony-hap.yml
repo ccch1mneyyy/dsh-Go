@@ -1,6 +1,7 @@
 # Install as .github/workflows/harmony-hap.yml in the private build repository.
 # Everything here runs on self-hosted machines. The Dart AOT needs macOS, so it comes from the
-# public repository's ohos-compile.yml run of the same commit.
+# public repository's ohos-compile.yml run of the same commit; ohos-release-dispatch.yml there
+# starts one when the release commit has none.
 name: Build unsigned dsh-Go HarmonyOS HAP
 
 on:
@@ -72,19 +73,22 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          name="ohos-aot-$SOURCE_SHA"
           runs="repos/ccch1mneyyy/dsh-Go/actions/workflows/ohos-compile.yml/runs?head_sha=$SOURCE_SHA&per_page=20"
           for _ in $(seq 1 60); do
-            id="$(gh api "$runs" --jq '[.workflow_runs[] | select(.conclusion == "success")][0].id // empty')"
+            # Anyone's fork can upload an artifact of this name; only the repository's own runs count.
+            id="$(gh api "repos/ccch1mneyyy/dsh-Go/actions/artifacts?name=$name&per_page=100" --jq \
+              '[.artifacts[] | select((.expired | not) and .workflow_run.head_repository_id == .workflow_run.repository_id)][0].workflow_run.id // empty')"
             [[ -z "$id" ]] || break
             running="$(gh api "$runs" --jq '[.workflow_runs[] | select(.status != "completed")] | length')"
             [[ "$running" != 0 ]] || break
             sleep 30
           done
           if [[ -z "$id" ]]; then
-            echo "No successful ohos-compile.yml run for $SOURCE_SHA; run it on the release tag in dsh-Go first" >&2
+            echo "No compiled AOT for $SOURCE_SHA; run ohos-compile.yml on the release tag in dsh-Go first" >&2
             exit 1
           fi
-          gh run download "$id" --repo ccch1mneyyy/dsh-Go -n "ohos-aot-$SOURCE_SHA" -D "$RUNNER_TEMP/dsh-go-aot"
+          gh run download "$id" --repo ccch1mneyyy/dsh-Go -n "$name" -D "$RUNNER_TEMP/dsh-go-aot"
 
       - name: Compose the runtime and build the unsigned sideload HAP
         id: build
