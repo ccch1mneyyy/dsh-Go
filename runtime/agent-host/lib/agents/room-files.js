@@ -4,7 +4,7 @@
 // never the bytes. Each file is kept in a folder of the room under the host's data directory,
 // where the agents on this host can open it, and goes away with the room.
 import { constants } from 'node:fs';
-import { mkdir, open, readdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, open, readdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, extname, isAbsolute, join, relative, sep } from 'node:path';
 import { AgentError } from './errors.js';
 import { dimensions, MEDIA_TYPES } from './image-input.js';
@@ -47,6 +47,11 @@ export async function readMade(path, { asset, offset, length }) {
   try {
     let info = await handle.stat();
     if (!info.isFile()) throw notHere();
+    if (asset !== undefined) {
+      // A link may have taken the place of what was checked: what is open must be what the page may load now.
+      const now = await assetPath(path, asset).then(real => real && stat(real)).catch(() => undefined);
+      if (!now || now.ino !== info.ino || now.dev !== info.dev) throw notHere();
+    }
     for (let tries = 0; ; tries++) {
       const bytes = Buffer.alloc(Math.min(length, Math.max(0, info.size - offset)));
       const { bytesRead } = await handle.read(bytes, 0, bytes.length, offset);

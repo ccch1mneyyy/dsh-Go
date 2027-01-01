@@ -313,7 +313,8 @@ class HiveMadeOrigin {
       final file = at(version);
       await file.parent.create(recursive: true);
       await part.rename(file.path);
-      await _dropOlder(folder, file.parent);
+      // One that a refresh has overtaken clears nothing: what it would call old is what is shown.
+      if (identical(_downloads[target], download)) await _dropOlder(folder, file.parent);
       return file;
     } finally {
       await windows.cancel();

@@ -47,9 +47,10 @@ class _Watch extends HiveWatch {
     if (old) return null;
     asked.add((path: path, asset: asset, offset: offset, length: length));
     before.remove(asked.length)?.call();
+    // As the Host had it when asked, also when the answer is held back.
+    final file = hostFiles[asset == null ? path : '$path>$asset'];
     await gate?.future;
     if (offline) throw const DshTransportException('offline');
-    final file = hostFiles[asset == null ? path : '$path>$asset'];
     if (file == null) throw const DshRemoteException('agent-backends/not-found', 'this file is not on this host');
     final size = file.bytes.length, from = offset.clamp(0, size), to = (offset + length).clamp(from, size);
     return (
@@ -470,19 +471,25 @@ void main() {
     });
   });
 
-  test('a change found while the older version still downloads is not answered with it', () async {
+  test('a change found while the older version is on its way is not answered with it', () async {
     watch.put('a.md', utf8.encode('one'));
     final origin = open(['a.md']);
     final gate = watch.gate = Completer<void>();
     final older = origin.files.materialize('s', origin.artifact);
     await pumpEventQueue();
     watch.gate = null;
-    watch.put('a.md', utf8.encode('two'), version: 2);
-    await origin.refresh();
-    final newer = await origin.files.materialize('s', origin.artifact);
-    expect(await newer.readAsString(), 'two');
+    final newer = <File>[];
+    for (final (i, text) in ['two', 'three'].indexed) {
+      watch.put('a.md', utf8.encode(text), version: i + 2);
+      await origin.refresh();
+      newer.add(await origin.files.materialize('s', origin.artifact));
+      expect(await newer.last.readAsString(), text);
+    }
     gate.complete();
-    await older;
+    expect(await (await older).readAsString(), 'one', reason: 'whoever waited for it still gets it');
+    for (final file in newer) {
+      expect(await file.exists(), isTrue, reason: 'an overtaken download clears nothing');
+    }
   });
 
   test('a check under way asks for no more once the page is closed', () async {

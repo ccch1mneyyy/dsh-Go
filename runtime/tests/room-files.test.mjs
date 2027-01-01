@@ -440,4 +440,15 @@ test('room-made-read: a page loads what a page is made of from its own folder, a
     'out.css', 'evil/a.css', 'env.css', 'server.js',
   ]) await assert.rejects(read('site/index.html', { asset }), { code: 'not-found', message: 'this file is not on this host' }, asset);
   await assert.rejects(read('site/notes.md', { asset: 'css/a.css' }), { code: 'not-found' }, 'only a page has assets');
+
+  // Swapped for a link between the check and the open: the first stat on the open file is after both.
+  const handle = await open(join(site, 'css', 'a.css')), proto = Object.getPrototypeOf(handle), plain = proto.stat;
+  await handle.close();
+  t.after(() => { proto.stat = plain; });
+  const outside = await open(join(base, 'outside.css'));
+  t.after(() => outside.close());
+  await writeFile(join(site, 'swap.css'), 'inside');
+  proto.stat = function (...args) { proto.stat = plain; return plain.apply(outside, args); };
+  await assert.rejects(read('site/index.html', { asset: 'swap.css' }), { code: 'not-found' }, 'open on another file than the one checked');
+  assert.equal(bytesOf(await read('site/index.html', { asset: 'swap.css' })).toString(), 'inside');
 });
