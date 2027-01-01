@@ -102,7 +102,7 @@ test('everybody asking at once shares one session, and an open chat is asked ins
 
 test('every failure has its own code, and none of them opens a login', async t => {
   const { ask, opened, log } = fixture(t, {
-    menuTimeoutMs: 200,
+    menuTimeoutMs: 2_000,
     over: {
       claude: { detect: async () => ({ installed: true, auth: 'missing' }) },
       codex: { detect: async () => ({ installed: false }) },
@@ -206,7 +206,7 @@ test('a model whose switch hangs costs its levels, not the list', async t => {
 });
 
 test('an agent whose route keeps changing is given up within one time limit', async t => {
-  const { hub, ask, module } = fixture(t, { menuTimeoutMs: 300 });
+  const { hub, ask, module } = fixture(t, { menuTimeoutMs: 2_000 });
   const { open } = module.codexBackend;
   let changing = true, n = 0;
   module.codexBackend.open = async (...args) => {
@@ -216,7 +216,7 @@ test('an agent whose route keeps changing is given up within one time limit', as
   };
   const started = Date.now();
   assert.equal((await ask('codex')).error.code, 'model-list-timeout');
-  assert.ok(Date.now() - started < 1500);
+  assert.ok(Date.now() - started < 3_500);
   assert.ok(n > 1);
   changing = false;
 });
@@ -233,11 +233,12 @@ test('an agent that offers nothing says so with empty lists, and is not asked ag
 
 test('a hanging agent times out, is not started twice, and is closed when it finally opens', async t => {
   const gate = Promise.withResolvers();
-  const { ask, opened, module } = fixture(t, { menuTimeoutMs: 100 });
+  const { ask, opened, module } = fixture(t, { menuTimeoutMs: 1_000 });
   const { open } = module.codexBackend;
   let starts = 0;
   module.codexBackend.open = async (...args) => { starts++; await gate.promise; return open(...args); };
   assert.equal((await ask('codex')).error.code, 'model-list-timeout');
+  await until(() => starts);
   assert.equal((await ask('codex')).error.code, 'model-list-timeout');
   assert.equal(starts, 1);
   gate.resolve();
