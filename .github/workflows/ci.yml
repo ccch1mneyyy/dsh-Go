@@ -626,6 +626,8 @@ jobs:
           jobs_names=()
           pids=()
           cpus=$(nproc 2>/dev/null || echo 4)
+          # Three suites run at once here; more workers on a big machine starve tests with 5 s deadlines.
+          [ "$cpus" -le 4 ] || cpus=4
           run_dart_suite() {
             local pkg="$1"
             shift
