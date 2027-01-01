@@ -32,7 +32,7 @@ import '../files/support/memory_workspace.dart';
 import '../web/support/fake_webview.dart';
 import 'support/made_sample.dart';
 
-const _changed = '任务完成后有改动';
+const _changed = '与完成时不同 · 改于';
 
 /// The files of the conversation the app is in: nothing here may ask them for anything.
 class _ChatFiles extends ArtifactFiles {
@@ -350,7 +350,7 @@ void main() {
     expect(half, greaterThan(before));
     await pumpFrames(tester, 30);
     expect(tester.getTopLeft(body).dy, greaterThan(half));
-    expect(find.text('$_changed · 10月24日\u00A009:41'), findsOneWidget);
+    expect(find.text('$_changed 10月24日\u00A009:41'), findsOneWidget);
 
     origin.state.value = (changed: false, mtimeMs: null);
     await pumpFrames(tester, 40);
@@ -527,6 +527,37 @@ void main() {
     expect(top(), greaterThanOrEqualTo(tester.getRect(find.textContaining(_changed)).bottom));
   });
 
+  testWidgets('another result a document links to has an origin of its own', (tester) async {
+    final host = MadeHost({'notes/plan.md': '[表格](table.csv)\n', 'notes/table.csv': 'a,b\n1,2\n'});
+    await open(tester, host, const [
+      (path: 'notes/plan.md', size: 30, here: true),
+      (path: 'notes/table.csv', size: 8, here: true),
+    ]);
+    await tapChip(tester, 'plan.md');
+    await tester.tapOnText(find.textRange.ofSubstring('表格'));
+    await pumpFrames(tester, 40);
+    expect([for (final origin in host.opened) origin.made.path], ['notes/plan.md', 'notes/table.csv']);
+    await tester.tap(find.byTooltip('刷新文件'));
+    await pumpFrames(tester, 20);
+    expect([for (final origin in host.opened) origin.refreshes], [0, 1]);
+    await tester.tap(find.byTooltip('返回'));
+    await pumpFrames(tester, 40);
+    expect([for (final origin in host.opened) origin.closes], [0, 1]);
+  });
+
+  testWidgets('a document read again reads its pictures again', (tester) async {
+    final host = MadeHost({'notes/plan.md': '![trace](trace.png)\n', 'notes/trace.png': tinyPng}, folder: folder());
+    await open(tester, host, const [(path: 'notes/plan.md', size: 30, here: true)]);
+    await tapChip(tester, 'plan.md');
+    final origin = host.opened.single;
+    int reads() => origin.files.calls.where((call) => call == 'materialize /notes/trace.png').length;
+    await settleFiles(tester, () => reads() == 1);
+    origin.onRefresh = () => host.put('notes/plan.md', '![trace](trace.png)\n');
+    await tester.tap(find.byTooltip('刷新文件'));
+    await tester.pump(const Duration(milliseconds: 500));
+    await settleFiles(tester, () => reads() == 2);
+  });
+
   testWidgets('without animations everything is there at once', (tester) async {
     final web = webViews(), host = MadeHost({'site/index.html': '<h1>hi</h1>'}, folder: folder());
     await open(tester, host, const [(path: 'site/index.html', size: 11, here: true)], still: true);
@@ -562,7 +593,7 @@ void main() {
       await tapChip(tester, name);
       host.opened.last.state.value = (changed: true, mtimeMs: DateTime(2026, 10, 24, 9, 41).millisecondsSinceEpoch);
       await pumpFrames(tester, 40);
-      expect(find.textContaining('Edited after the task'), findsOneWidget, reason: name);
+      expect(find.textContaining('Changed · modified'), findsOneWidget, reason: name);
       expect(tester.takeException(), isNull, reason: name);
       await tester.binding.handlePopRoute();
       await pumpFrames(tester, 40);

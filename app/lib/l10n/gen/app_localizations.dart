@@ -30818,7 +30818,7 @@ abstract class L10n {
   /// No description provided for @roomMadeChanged.
   ///
   /// In zh, this message translates to:
-  /// **'任务完成后有改动 · {time}'**
+  /// **'与完成时不同 · 改于 {time}'**
   String roomMadeChanged(String time);
 
   /// No description provided for @roomReportReview.

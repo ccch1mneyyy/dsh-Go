@@ -111,8 +111,11 @@ class HiveMadeOrigin {
   /// when it can be read after a failure.
   Future<void> refresh() async {
     final own = await _versionOf(_own);
+    if (_closed) return;
     if (_failed.isEmpty && _seen.containsKey(_own) && _seen[_own] == own && !await _assetsChanged()) return;
     if (_closed) return;
+    // What is still on its way may be of the version before: the preview's next read starts anew.
+    _downloads.clear();
     _failed.clear();
     // The preview reads everything again.
     _seen
@@ -124,7 +127,7 @@ class HiveMadeOrigin {
   Future<bool> _assetsChanged() async {
     final assets = [..._seen.entries.where((each) => each.key != _own)];
     // As many at once as a browser asks for.
-    for (var at = 0; at < assets.length; at += 6) {
+    for (var at = 0; at < assets.length && !_closed; at += 6) {
       final same = await Future.wait([
         for (final each in assets.skip(at).take(6)) _versionOf(each.key).then((now) => now == each.value),
       ]);
@@ -152,11 +155,13 @@ class HiveMadeOrigin {
   static String _shownPath(String path) =>
       path.startsWith('/') || path.startsWith(r'\\') || _drive.hasMatch(path) ? path : '/$path';
 
+  /// The listed file the preview knows by [path], other than this one.
+  RoomMade? listedAt(String path) =>
+      path == artifact.path ? null : task.made.where((each) => _shownPath(each.path) == path).firstOrNull;
+
   _Target _targetOf(String path) {
     if (path == artifact.path) return _own;
-    for (final each in task.made) {
-      if (_shownPath(each.path) == path) return (path: each.path, asset: null);
-    }
+    if (listedAt(path) case final listed?) return (path: listed.path, asset: null);
     final page = artifact.path, folder = page.substring(0, page.lastIndexOf(RegExp(r'[/\\]')) + 1);
     if (!_webPage.hasMatch(page) || !path.startsWith(folder)) throw _notFound;
     final asset = path.substring(folder.length);
@@ -198,6 +203,8 @@ class HiveMadeOrigin {
           throw _notFound;
         case 'agent-backends/too-large' || 'too-large':
           throw _tooLarge;
+        case 'agent-backends/file-changing' || 'file-changing':
+          throw _changed;
       }
       rethrow;
     }
@@ -258,7 +265,9 @@ class HiveMadeOrigin {
     download.maxBytes = max(download.maxBytes, maxBytes);
     if (keep) download.kept = true;
     if (onProgress != null) download.progress.add(onProgress);
-    final file = await (download.file ??= _fetch(target, download).whenComplete(() => _downloads.remove(target)));
+    final file = await (download.file ??= _fetch(target, download).whenComplete(() {
+      if (identical(_downloads[target], download)) _downloads.remove(target);
+    }));
     if (await file.length() > maxBytes) throw _tooLarge;
     return file;
   }

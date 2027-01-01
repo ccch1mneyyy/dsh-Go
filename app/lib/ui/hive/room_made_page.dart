@@ -34,7 +34,10 @@ class RoomMadePage extends ConsumerStatefulWidget {
 
 class _RoomMadePageState extends ConsumerState<RoomMadePage> {
   late final HiveMadeOrigin _origin;
-  late final CachedImageReader _pictures;
+
+  /// The pictures in a document, kept until the file is read again.
+  late CachedImageReader _pictures;
+  late final StreamSubscription<DshWorkspaceWatchFrame> _changes;
 
   @override
   void initState() {
@@ -47,10 +50,15 @@ class _RoomMadePageState extends ConsumerState<RoomMadePage> {
       made: widget.made,
     );
     _pictures = CachedImageReader(ArtifactImageReader(_origin.files));
+    _changes = _origin.source.watch(_origin.artifact.path).listen((frame) {
+      if (frame is! DshWorkspaceWatchChange) return;
+      setState(() => _pictures = CachedImageReader(ArtifactImageReader(_origin.files)));
+    });
   }
 
   @override
   void dispose() {
+    unawaited(_changes.cancel());
     _origin.close();
     super.dispose();
   }
@@ -61,14 +69,23 @@ class _RoomMadePageState extends ConsumerState<RoomMadePage> {
       ? path
       : path.substring(1);
 
-  Widget _within(ProviderContainer container, Widget page, {String? note}) => PreviewHost(
-    show: (page) => unawaited(
+  /// What the page opens in turn: another result with an origin of its own, as from its chip;
+  /// what belongs to this one (a picture in a document) through this one.
+  void _show(ProviderContainer container, Widget page) {
+    final listed = page is ArtifactPreviewPage && page.gallery == null ? _origin.listedAt(page.artifact.path) : null;
+    unawaited(
       Navigator.of(context).push(
         MaterialPageRoute<void>(
-          builder: (_) => UncontrolledProviderScope(container: container, child: _within(container, page)),
+          builder: (_) => listed != null
+              ? RoomMadePage(room: widget.room, watch: widget.watch, task: widget.task, made: listed)
+              : UncontrolledProviderScope(container: container, child: _within(container, page)),
         ),
       ),
-    ),
+    );
+  }
+
+  Widget _within(ProviderContainer container, Widget page, {String? note}) => PreviewHost(
+    show: (page) => _show(container, page),
     child: PreviewOrigin(refresh: _origin.refresh, hostPath: _hostPath, note: note, child: page),
   );
 

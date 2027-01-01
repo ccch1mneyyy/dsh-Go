@@ -18252,7 +18252,7 @@ class L10nRu extends L10n {
 
   @override
   String roomMadeChanged(String time) {
-    return 'Изменён после задачи · $time';
+    return 'Отличается · изменён $time';
   }
 
   @override

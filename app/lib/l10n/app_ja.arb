@@ -5115,7 +5115,7 @@
   "roomMadeCount": "{count} 件のファイル",
   "roomMade": "成果物",
   "roomMadeRefresh": "ファイルを更新",
-  "roomMadeChanged": "タスク後に変更あり · {time}",
+  "roomMadeChanged": "完了時と相違 · 更新 {time}",
   "roomReportReview": "要確認",
   "roomReportMember": "メンバーの報告",
   "roomReportChanged": "変更したファイル",

@@ -16825,7 +16825,7 @@ class L10nKo extends L10n {
 
   @override
   String roomMadeChanged(String time) {
-    return '작업 후 변경됨 · $time';
+    return '완료 시점과 다름 · 수정 $time';
   }
 
   @override

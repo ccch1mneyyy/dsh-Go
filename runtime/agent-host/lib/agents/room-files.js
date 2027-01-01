@@ -45,11 +45,17 @@ export async function readMade(path, { asset, offset, length }) {
   const handle = full && await open(full, constants.O_RDONLY | constants.O_NONBLOCK).catch(() => undefined);
   if (!handle) throw notHere();
   try {
-    const info = await handle.stat();
+    let info = await handle.stat();
     if (!info.isFile()) throw notHere();
-    const bytes = Buffer.alloc(Math.min(length, Math.max(0, info.size - offset)));
-    const { bytesRead } = await handle.read(bytes, 0, bytes.length, offset);
-    return { info, data: bytes.subarray(0, bytesRead) };
+    for (let tries = 0; ; tries++) {
+      const bytes = Buffer.alloc(Math.min(length, Math.max(0, info.size - offset)));
+      const { bytesRead } = await handle.read(bytes, 0, bytes.length, offset);
+      // Written over meanwhile: these bytes are not of the version they would be told as.
+      const after = await handle.stat();
+      if (after.size === info.size && after.mtimeMs === info.mtimeMs) return { info, data: bytes.subarray(0, bytesRead) };
+      if (tries === 2) throw new AgentError('file-changing', 'this file is being written');
+      info = after;
+    }
   } finally {
     await handle.close();
   }

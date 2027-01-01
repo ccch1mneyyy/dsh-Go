@@ -1100,6 +1100,9 @@ class _TextPreviewState extends ConsumerState<_TextPreview> {
   bool _loaded = false;
   bool _more = false;
   Object? _pageError;
+
+  /// How often the text was read from its top.
+  int _reads = 0;
   Object? _error;
   int _token = 0;
 
@@ -1140,6 +1143,7 @@ class _TextPreviewState extends ConsumerState<_TextPreview> {
         _version = page.version;
         _bytes = page.bytes ?? _bytes;
         _loaded = true;
+        _reads++;
         _pageError = null;
         if (wasPaging) _more = false;
         _error = null;
@@ -1264,7 +1268,13 @@ class _TextPreviewState extends ConsumerState<_TextPreview> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             if (widget.markdown)
-              _MarkdownDocument(sessionId: widget.sessionId, path: artifact.path, text: _text)
+              _MarkdownDocument(
+                // Read again, its pictures are too: they may be what changed.
+                key: widget.framed ? ValueKey(_reads) : null,
+                sessionId: widget.sessionId,
+                path: artifact.path,
+                text: _text,
+              )
             else
               CodeBlock(code: _text, language: _languageName(artifact.path), showLineNumbers: true),
             if (_more)
@@ -1394,7 +1404,7 @@ class _PreviewFooter extends StatelessWidget {
 }
 
 class _MarkdownDocument extends StatelessWidget {
-  const _MarkdownDocument({required this.sessionId, required this.path, required this.text});
+  const _MarkdownDocument({super.key, required this.sessionId, required this.path, required this.text});
 
   final String sessionId;
   final String path;

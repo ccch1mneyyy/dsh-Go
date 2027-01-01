@@ -154,7 +154,7 @@
   "roomMadeCount": "{count, plural, =1{1 archivo} other{{count} archivos}}",
   "roomMade": "Resultados",
   "roomMadeRefresh": "Actualizar archivo",
-  "roomMadeChanged": "Modificado tras la tarea · {time}",
+  "roomMadeChanged": "Ha cambiado · modificado {time}",
   "roomReportReview": "Por revisar",
   "roomReportMember": "Informe del miembro",
   "roomReportChanged": "Archivos modificados",

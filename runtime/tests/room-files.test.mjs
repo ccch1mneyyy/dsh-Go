@@ -2,7 +2,7 @@
 // the limits, another host's copy of the record, and what goes away with a room.
 import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
-import { mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, open, readdir, readFile, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -397,6 +397,23 @@ test('room-made-read: a file of any size in windows, each of one version of it',
   task.made[0].host = host;
   await rm(join(work, 'big.pdf'));
   await assert.rejects(read('big.pdf'), { code: 'not-found' });
+});
+
+test('room-made-read: a window is of the version it is told as, also while the file is written', async t => {
+  const { work, read } = await finished(t, { 'a.txt': 'AAAABBBB' }, ['a.txt']), path = join(work, 'a.txt');
+  const handle = await open(path), proto = Object.getPrototypeOf(handle), plain = proto.read;
+  await handle.close();
+  t.after(() => { proto.read = plain; });
+  let writes = 1, seconds = 1700000000;
+  proto.read = async function (...args) {
+    if (writes-- > 0) { await writeFile(path, 'CCCCDDDD'); await utimes(path, ++seconds, seconds); }
+    return plain.apply(this, args);
+  };
+  const window = await read('a.txt', { offset: 4, length: 4 });
+  assert.equal(bytesOf(window).toString(), 'DDDD');
+  assert.equal(window.version, `8-${seconds * 1000}`);
+  writes = Infinity;
+  await assert.rejects(read('a.txt', { length: 4 }), { code: 'file-changing' });
 });
 
 test('room-made-read: a page loads what a page is made of from its own folder, and nothing else', async t => {

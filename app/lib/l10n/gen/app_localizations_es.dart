@@ -17768,7 +17768,7 @@ class L10nEs extends L10n {
 
   @override
   String roomMadeChanged(String time) {
-    return 'Modificado tras la tarea · $time';
+    return 'Ha cambiado · modificado $time';
   }
 
   @override

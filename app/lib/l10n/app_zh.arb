@@ -10207,7 +10207,7 @@
   },
   "roomMade": "产出",
   "roomMadeRefresh": "刷新文件",
-  "roomMadeChanged": "任务完成后有改动 · {time}",
+  "roomMadeChanged": "与完成时不同 · 改于 {time}",
   "@roomMadeChanged": {
     "placeholders": {
       "time": {

@@ -16797,7 +16797,7 @@ class L10nJa extends L10n {
 
   @override
   String roomMadeChanged(String time) {
-    return 'タスク後に変更あり · $time';
+    return '完了時と相違 · 更新 $time';
   }
 
   @override

@@ -134,6 +134,10 @@ class FakeMadeOrigin implements HiveMadeOrigin {
   );
 
   @override
+  RoomMade? listedAt(String path) =>
+      path == artifact.path ? null : task.made.where((each) => '/${each.path}' == path).firstOrNull;
+
+  @override
   late final MadeFiles files = MadeFiles(_host);
   @override
   WorkspaceSource get source => _host.workspace;

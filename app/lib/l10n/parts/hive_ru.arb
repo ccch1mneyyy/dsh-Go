@@ -154,7 +154,7 @@
   "roomMadeCount": "{count, plural, one{{count} файл} few{{count} файла} many{{count} файлов} other{{count} файла}}",
   "roomMade": "Результаты",
   "roomMadeRefresh": "Обновить файл",
-  "roomMadeChanged": "Изменён после задачи · {time}",
+  "roomMadeChanged": "Отличается · изменён {time}",
   "roomReportReview": "Нужна проверка",
   "roomReportMember": "Отчёт участника",
   "roomReportChanged": "Изменённые файлы",

@@ -199,6 +199,14 @@ void main() {
     expect(fades(), [(1, 0), (1, 0)]);
   });
 
+  testWidgets('a header without rows can still be dragged to its last column', (tester) async {
+    final ws = sampleWorkspace()..write('head.csv', '${[for (var c = 0; c < 9; c++) '第 $c 列的标题'].join(',')}\n');
+    await _open(tester, 'head.csv', workspace: ws);
+    await tester.drag(find.text('第 1 列的标题'), const Offset(-3000, 0));
+    await pumpFrames(tester, 40);
+    expect(tester.getRect(find.text('第 8 列的标题')).right, lessThan(tester.getRect(find.byType(SheetTable)).right));
+  });
+
   testWidgets('line numbers stay beside lines that mix in Chinese; HTML is called html', (tester) async {
     final lines = [for (var i = 0; i < 12; i++) i.isEven ? '<p>plain</p>' : '<p>中文</p>'];
     final ws = sampleWorkspace()..write('page.html', lines.join('\n'));

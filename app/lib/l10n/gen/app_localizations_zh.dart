@@ -16728,7 +16728,7 @@ class L10nZh extends L10n {
 
   @override
   String roomMadeChanged(String time) {
-    return '任务完成后有改动 · $time';
+    return '与完成时不同 · 改于 $time';
   }
 
   @override

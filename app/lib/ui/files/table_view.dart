@@ -221,7 +221,8 @@ class _SheetTableState extends State<SheetTable> {
                   child: SingleChildScrollView(
                     controller: _headerH,
                     scrollDirection: Axis.horizontal,
-                    physics: const NeverScrollableScrollPhysics(),
+                    // Follows the rows; with none it is all there is to drag.
+                    physics: body == 0 ? null : const NeverScrollableScrollPhysics(),
                     child: header,
                   ),
                 ),

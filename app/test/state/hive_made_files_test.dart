@@ -470,6 +470,46 @@ void main() {
     });
   });
 
+  test('a change found while the older version still downloads is not answered with it', () async {
+    watch.put('a.md', utf8.encode('one'));
+    final origin = open(['a.md']);
+    final gate = watch.gate = Completer<void>();
+    final older = origin.files.materialize('s', origin.artifact);
+    await pumpEventQueue();
+    watch.gate = null;
+    watch.put('a.md', utf8.encode('two'), version: 2);
+    await origin.refresh();
+    final newer = await origin.files.materialize('s', origin.artifact);
+    expect(await newer.readAsString(), 'two');
+    gate.complete();
+    await older;
+  });
+
+  test('a check under way asks for no more once the page is closed', () async {
+    final page = utf8.encode('<p>');
+    watch.put('site/index.html', page);
+    for (var i = 0; i < 13; i++) {
+      watch.put('site/index.html>$i.css', utf8.encode('$i'));
+    }
+    final origin = open(['site/index.html']);
+    await origin.source.stat('/site/index.html');
+    for (var i = 0; i < 13; i++) {
+      await origin.source.stat('/site/$i.css');
+    }
+    watch.asked.clear();
+    final gate = watch.gate = Completer<void>();
+    final check = origin.refresh();
+    await pumpEventQueue();
+    watch.gate = Completer<void>();
+    gate.complete();
+    await pumpEventQueue();
+    expect(watch.asked, hasLength(7), reason: 'the page and a first handful');
+    origin.close();
+    watch.gate!.complete();
+    await check;
+    expect(watch.asked, hasLength(7));
+  });
+
   test('closing ends the preview\u2019s reads; a save under way finishes, also one it had joined', () async {
     final content = List.filled(_window * 2, 7);
     for (final name in ['a.bin', 'b.bin']) {
