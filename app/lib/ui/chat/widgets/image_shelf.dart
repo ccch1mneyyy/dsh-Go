@@ -32,7 +32,8 @@ class ImageShelf extends StatefulWidget {
   final Size? Function(int index) sizeOf;
   final Widget Function(BuildContext context, int index, ShelfRoom room) itemBuilder;
 
-  /// One of many steps, each with a picture of its own: even one alone is no taller than a row.
+  /// One of many steps, each with a picture of its own: even one alone is no taller than a row,
+  /// and none is read before it comes near the screen (the steps are all built at once).
   final bool compact;
 
   static const gap = 8.0;
@@ -50,6 +51,33 @@ class ImageShelfState extends State<ImageShelf> {
   final _scroll = ScrollController();
   bool _hovered = false;
   ShelfRoom? _room;
+  late bool _near = !widget.compact;
+
+  @override
+  void initState() {
+    super.initState();
+    if (!_near) _look();
+  }
+
+  /// Within a screen of what is in view? Asked again after every frame until it is: that
+  /// follows a scroll as well as steps folding above, and schedules no frame itself.
+  void _look() => WidgetsBinding.instance.addPostFrameCallback((_) {
+    if (!mounted) return;
+    final box = context.findRenderObject()! as RenderBox;
+    final view = Scrollable.maybeOf(context, axis: Axis.vertical)?.context.findRenderObject() as RenderBox?;
+    if (view != null) {
+      final top = box.localToGlobal(Offset.zero, ancestor: view).dy;
+      if (top > view.size.height * 2 || top + box.size.height < -view.size.height) return _look();
+    }
+    setState(() => _near = true);
+  });
+
+  Widget _item(BuildContext context, int index, ShelfRoom room) => KeyedSubtree(
+    key: GlobalObjectKey((this, index)),
+    child: _near
+        ? widget.itemBuilder(context, index, room)
+        : ImageTile(name: context.l10n.chatImage, image: null, room: room, natural: widget.sizeOf(index)),
+  );
 
   @override
   void dispose() {
@@ -86,6 +114,11 @@ class ImageShelfState extends State<ImageShelf> {
     final position = _scroll.position;
     final middle = start + shelfBox(widget.sizeOf(index), room).width / 2 - position.viewportDimension / 2;
     position.jumpTo(middle.clamp(position.minScrollExtent, position.maxScrollExtent));
+    // Exactly, once it is laid out: the sizes before it may have been guesses.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final tile = GlobalObjectKey((this, index)).currentContext?.findRenderObject();
+      if (mounted && tile != null) position.ensureVisible(tile, alignment: 0.5);
+    });
   }
 
   Widget _arrow({required bool start}) => ListenableBuilder(
@@ -128,11 +161,7 @@ class ImageShelfState extends State<ImageShelf> {
           height: widget.compact ? ImageShelf.rowHeight(context) : ImageShelf.singleHeight(context),
           row: false,
         );
-        return Align(
-          alignment: AlignmentDirectional.centerStart,
-          heightFactor: 1,
-          child: widget.itemBuilder(context, 0, room),
-        );
+        return Align(alignment: AlignmentDirectional.centerStart, heightFactor: 1, child: _item(context, 0, room));
       }
       final height = ImageShelf.rowHeight(context);
       // A little short of the width: the next picture's edge says there is more.
@@ -147,7 +176,7 @@ class ImageShelfState extends State<ImageShelf> {
             padding: EdgeInsets.zero,
             itemCount: widget.count,
             separatorBuilder: (_, _) => const SizedBox(width: ImageShelf.gap),
-            itemBuilder: (context, index) => widget.itemBuilder(context, index, room),
+            itemBuilder: (context, index) => _item(context, index, room),
           ),
         ),
       );
@@ -198,6 +227,7 @@ class ImageTile extends StatelessWidget {
     this.natural,
     this.heroTag,
     this.placeholder,
+    this.onSize,
     this.onTap,
     this.onLongPress,
   });
@@ -210,6 +240,9 @@ class ImageTile extends StatelessWidget {
 
   /// In place of the picture glyph when no [image] is coming, or it can't be decoded.
   final Widget? placeholder;
+
+  /// Told the picture's shape once it is decoded.
+  final ValueChanged<Size>? onSize;
   final VoidCallback? onTap;
   final VoidCallback? onLongPress;
 
@@ -225,12 +258,19 @@ class ImageTile extends StatelessWidget {
     );
     Widget picture;
     if (image case final image?) {
+      final shown = shelfImage(image, room, MediaQuery.devicePixelRatioOf(context));
       picture = Image(
-        image: shelfImage(image, room, MediaQuery.devicePixelRatioOf(context)),
+        image: shown,
         fit: BoxFit.contain,
         gaplessPlayback: true,
         errorBuilder: (_, _, _) => blank(placeholder ?? glyph),
-        frameBuilder: (_, child, frame, synchronous) => frame == null && !synchronous ? blank(glyph) : child,
+        frameBuilder: (_, child, frame, synchronous) {
+          if (frame == null && !synchronous) return blank(glyph);
+          if (onSize case final tell?) {
+            if (standingSize(shown) case final size?) tell(size);
+          }
+          return child;
+        },
       );
       picture = natural == null
           ? ConstrainedBox(

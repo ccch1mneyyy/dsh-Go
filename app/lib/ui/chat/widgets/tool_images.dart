@@ -132,6 +132,9 @@ class ToolImageStrip extends ConsumerStatefulWidget {
 class _ToolImageStripState extends ConsumerState<ToolImageStrip> {
   final _shelf = GlobalKey<ImageShelfState>();
 
+  /// Of pictures that came without a size, as decoded.
+  final _sizes = <String, Size>{};
+
   /// The same picture can be on screen in two places: tags belong to this strip alone.
   Object _tag(ToolImageRef image) => (this, image.dedupeKey);
 
@@ -305,7 +308,7 @@ class _ToolImageStripState extends ConsumerState<ToolImageStrip> {
       key: _shelf,
       compact: context.findAncestorWidgetOfExactType<StreamThread>() != null,
       count: images.length,
-      sizeOf: (index) => images[index].size,
+      sizeOf: (index) => images[index].size ?? _sizes[images[index].dedupeKey],
       itemBuilder: (context, index, room) {
         final image = images[index];
         return _ToolTile(
@@ -316,6 +319,7 @@ class _ToolImageStripState extends ConsumerState<ToolImageStrip> {
           path: image.path == null ? null : _resolve(image.path!, sessionId, scope),
           room: room,
           heroTag: _tag(image),
+          onSize: (size) => _sizes[image.dedupeKey] = size,
           onTap: () => _open(image, room),
         );
       },
@@ -332,6 +336,7 @@ class _ToolTile extends ConsumerWidget {
     required this.path,
     required this.room,
     required this.heroTag,
+    required this.onSize,
     required this.onTap,
   });
 
@@ -343,6 +348,7 @@ class _ToolTile extends ConsumerWidget {
   final String? path;
   final ShelfRoom room;
   final Object heroTag;
+  final ValueChanged<Size> onSize;
   final VoidCallback onTap;
 
   /// The thumbnail, and whether it is still on its way.
@@ -370,6 +376,7 @@ class _ToolTile extends ConsumerWidget {
       room: room,
       natural: image.size,
       heroTag: heroTag,
+      onSize: onSize,
       // No thumbnail (too large, a format the Host can't shrink): the original may still open.
       placeholder: path == null || loading
           ? null

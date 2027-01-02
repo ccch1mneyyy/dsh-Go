@@ -749,7 +749,7 @@ class ToolDetail extends StatelessWidget {
       );
     }
 
-    if (view.hasImages && !imagesShown) {
+    if (showImages && view.hasImages && !imagesShown) {
       sections.add(
         Padding(
           padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),

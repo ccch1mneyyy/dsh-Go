@@ -152,7 +152,7 @@ import 'widgets/activity_strip.dart';
 import 'widgets/attachments.dart';
 import 'widgets/chat_sync_banner.dart';
 import 'widgets/draft_crop.dart';
-import 'widgets/image_ask.dart' show ImageAskScope;
+import 'widgets/image_ask.dart' show ImageAsk, ImageAskScope;
 import 'widgets/notice_row.dart';
 import 'widgets/permission_pill.dart';
 import 'widgets/plus_panel.dart';
@@ -1643,7 +1643,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     }
   }
 
-  void _addDrafts(List<DraftAttachment> picked, {String? problem}) {
+  bool _addDrafts(List<DraftAttachment> picked, {String? problem}) {
     final (:ok, problem: said) = admitDrafts(_drafts, picked, problem: problem);
     if (ok.isNotEmpty) {
       setState(() {
@@ -1653,14 +1653,23 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
       _saveDraft();
     }
     if (said != null) showBriefNotice(context, said);
+    return ok.isNotEmpty;
   }
 
   /// 看图页的「提问」「圈画」:图片放进这个对话的输入框,等人写一句再发。
-  void _askAbout(String sessionId, DraftAttachment picture) {
-    if (!mounted || ref.read(currentSessionProvider) != sessionId) return;
-    _addDrafts([picture]);
-    _focus.requestFocus();
-  }
+  ImageAsk _askIn(String sessionId, ChatDraftOwner owner) => (picture) {
+    if (!mounted || ref.read(currentSessionProvider) != sessionId) return false;
+    if (ref.read(chatDraftOwnerProvider) != owner) {
+      showBriefNotice(context, appL10n.pluginsOperationHostChanged);
+      return false;
+    }
+    if (!_addDrafts([picture])) return false;
+    // Once the viewer over the composer is on its way out.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _focus.requestFocus();
+    });
+    return true;
+  };
 
   Future<void> _cropDraft(BuildContext gallery, DraftAttachment original) async {
     if (!mounted || !_drafts.contains(original)) return;
@@ -2638,7 +2647,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                                   return false;
                                 },
                                 child: ImageAskScope(
-                                  ask: readOnly ? null : (picture) => _askAbout(sessionId, picture),
+                                  ask: readOnly ? null : _askIn(sessionId, ref.watch(chatDraftOwnerProvider)),
                                   child: ChatList(
                                     key: ValueKey(sessionId),
                                     sessionId: sessionId,

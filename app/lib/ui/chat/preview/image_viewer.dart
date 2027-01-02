@@ -415,8 +415,7 @@ class _ImageViewerFrameState extends State<_ImageViewerFrame> {
   }
 }
 
-/// [size], once known, gives the picture its box before it is decoded, and [preview] fills it
-/// until then.
+/// [preview] in a box of [size] stands in until the picture is decoded.
 Widget _viewerImage(
   BuildContext context,
   ImageProvider image,
@@ -424,15 +423,12 @@ Widget _viewerImage(
   Size? size,
   ImageProvider? preview,
   bool fades = false,
-}) {
-  final picture = Image(
-    image: image,
-    fit: BoxFit.contain,
-    semanticLabel: semanticLabel,
-    frameBuilder: fades
-        ? (_, image, frame, _) => frame == null ? image : PreviewArrival(child: image)
-        : previewUntilDecoded(preview),
-    errorBuilder: (_, _, _) => _ImageViewerFrame.message(context.l10n.viewArtifactImageFailed),
-  );
-  return pictureBox(size, picture);
-}
+}) => Image(
+  image: image,
+  fit: BoxFit.contain,
+  semanticLabel: semanticLabel,
+  frameBuilder: fades
+      ? (_, image, frame, _) => frame == null ? image : PreviewArrival(child: image)
+      : previewUntilDecoded(preview, size: size),
+  errorBuilder: (_, _, _) => _ImageViewerFrame.message(context.l10n.viewArtifactImageFailed),
+);

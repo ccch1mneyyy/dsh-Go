@@ -92,7 +92,7 @@ import 'voice/chat_voice.dart';
 import 'voice/voice_controller.dart';
 import 'widgets/activity_strip.dart';
 import 'widgets/attachments.dart';
-import 'widgets/image_ask.dart' show ImageAskScope;
+import 'widgets/image_ask.dart' show ImageAsk, ImageAskScope;
 import 'widgets/notice_row.dart' show ErrorBanner;
 import 'widgets/plus_panel.dart'
     show AttachChoice, ContextChoice, NativeToolChoice, offersImagePaste, pickChatAttachments, showPlusPanel;
@@ -748,7 +748,7 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
   }
 
   /// As DSH's: what fits goes into the tray, the first problem is said.
-  void _addDrafts(List<DraftAttachment> picked, {String? problem}) {
+  bool _addDrafts(List<DraftAttachment> picked, {String? problem}) {
     final view = ref.read(agentChatProvider);
     final asPictures = _takesPictures(view);
     var pictureRoom = _maxPictures(view) - _drafts.where((d) => d.isImage).length;
@@ -774,14 +774,18 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
       _saveDraft();
     }
     if (said != null) _toast(said);
+    return ok.isNotEmpty;
   }
 
   /// As the DSH chat's: a picture from the viewer, waiting in this conversation's composer.
   /// Another one opened beside the viewer takes nothing.
-  ValueChanged<DraftAttachment> _askIn(int conversation) => (picture) {
-    if (!mounted || conversation != _conversation) return;
-    _addDrafts([picture]);
-    _focus.requestFocus();
+  ImageAsk _askIn(int conversation) => (picture) {
+    if (!mounted || conversation != _conversation || !_addDrafts([picture])) return false;
+    // Once the viewer over the composer is on its way out.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _focus.requestFocus();
+    });
+    return true;
   };
 
   void _removeDraft(DraftAttachment a) {

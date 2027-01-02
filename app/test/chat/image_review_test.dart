@@ -49,7 +49,10 @@ Future<void> _real(WidgetTester tester) async {
 void main() {
   setUpAll(loadTestFonts);
 
-  Future<(Uint8List, DraftAttachment? Function())> openMarkup(WidgetTester tester) async {
+  Future<(Uint8List, DraftAttachment? Function())> openMarkup(
+    WidgetTester tester, {
+    bool Function(DraftAttachment picture)? submit,
+  }) async {
     usePhoneView(tester);
     final bytes = (await tester.runAsync(() => drawPicture(400, 300)))!;
     DraftAttachment? result;
@@ -58,7 +61,10 @@ void main() {
         Builder(
           builder: (context) => TextButton(
             onPressed: () async => result = await Navigator.of(context).push<DraftAttachment>(
-              MaterialPageRoute(builder: (_) => ImageMarkupPage(source: DraftAttachment.sniff('shot.jpg', bytes))),
+              MaterialPageRoute(
+                builder: (_) =>
+                    ImageMarkupPage(source: DraftAttachment.sniff('shot.jpg', bytes), submit: submit ?? (_) => true),
+              ),
             ),
             child: const Text('Open'),
           ),
@@ -80,10 +86,10 @@ void main() {
 
     await tester.tap(find.byIcon(AppIcons.markCircle));
     await tester.pump();
-    for (var i = 0; i < 2; i++) {
-      await tester.dragFrom(at(100, 100), at(300, 200) - at(100, 100));
-      await tester.pump();
-    }
+    await tester.dragFrom(at(100, 100), at(300, 200) - at(100, 100));
+    await tester.pump();
+    await tester.dragFrom(at(20, 200), at(80, 280) - at(20, 200));
+    await tester.pump();
     await tester.tap(find.byIcon(AppIcons.markUndo));
     await tester.pump();
     expect(tester.widget<IconButton>(find.widgetWithIcon(IconButton, AppIcons.markRedo)).onPressed, isNotNull);
@@ -98,6 +104,58 @@ void main() {
     // On the ring, and inside it.
     expect((await _pixel(tester, marked.bytes, 300, 150)).r, closeTo(1, 0.02));
     expect(await _pixel(tester, marked.bytes, 200, 150), await _pixel(tester, bytes, 200, 150));
+    // The ring taken back left nothing.
+    expect(await _pixel(tester, marked.bytes, 80, 240), await _pixel(tester, bytes, 80, 240));
+  });
+
+  testWidgets('marks stay when the composer has no room', (tester) async {
+    var room = false;
+    final (_, result) = await openMarkup(tester, submit: (_) => room);
+    await tester.drag(find.byKey(const ValueKey('image-markup')), const Offset(80, 40));
+    await tester.pump();
+    await tester.tap(find.text(appL10n.chatImageMarkDone));
+    await _real(tester);
+    expect(find.byType(ImageMarkupPage), findsOneWidget);
+    expect(result(), isNull);
+    room = true;
+    await tester.tap(find.text(appL10n.chatImageMarkDone));
+    await _real(tester);
+    expect(find.byType(ImageMarkupPage), findsNothing);
+    expect(result()!.name, 'shot.png');
+  });
+
+  testWidgets('asking from a document goes back to the conversation under it', (tester) async {
+    usePhoneView(tester);
+    final bytes = (await tester.runAsync(() => drawPicture(400, 300)))!;
+    final asked = <DraftAttachment>[];
+    Widget opener(String label, Widget page) => Scaffold(
+      body: Center(
+        child: Builder(
+          builder: (context) => TextButton(onPressed: () => openPreview(context, page), child: Text(label)),
+        ),
+      ),
+    );
+    final picture = ImageViewerPage(title: 'shot.png', image: MemoryImage(bytes));
+    await tester.pumpWidget(
+      testApp(
+        ImageAskScope(
+          ask: (picture) {
+            asked.add(picture);
+            return true;
+          },
+          child: opener('document', opener('picture', picture)),
+        ),
+      ),
+    );
+    await tester.tap(find.text('document'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('picture'));
+    await _real(tester);
+    await tester.tap(find.text(appL10n.chatImageAsk));
+    await _real(tester);
+    expect(asked, hasLength(1));
+    expect(find.text('document'), findsOneWidget);
+    expect(find.text('picture'), findsNothing);
   });
 
   testWidgets('leaving with marks asks first', (tester) async {
@@ -150,7 +208,10 @@ void main() {
       testApp(
         Scaffold(
           body: ImageAskScope(
-            ask: asked.add,
+            ask: (picture) {
+              asked.add(picture);
+              return true;
+            },
             child: const ChatList(sessionId: 's1', topInset: 0, bottomInset: 0),
           ),
         ),

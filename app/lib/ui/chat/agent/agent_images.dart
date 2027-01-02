@@ -14,6 +14,7 @@ import '../widgets/image_actions.dart' show showImageActions;
 import '../widgets/image_gallery.dart' show ViewerImage;
 import '../widgets/image_shelf.dart';
 import '../widgets/picture_flight.dart' show standingSize;
+import '../widgets/stream_row.dart' show StreamThread;
 
 /// The Host registers image references on the live instance, not on the
 /// conversation. A restarted process can reuse both conversation and image IDs.
@@ -73,6 +74,7 @@ class _AgentImageStripState extends ConsumerState<AgentImageStrip> {
     final images = widget.images;
     return ImageShelf(
       key: _shelf,
+      compact: context.findAncestorWidgetOfExactType<StreamThread>() != null,
       count: images.length,
       sizeOf: (index) => _sizeOf(images[index]),
       itemBuilder: (context, index, room) => _Tile(
@@ -88,6 +90,8 @@ class _AgentImageStripState extends ConsumerState<AgentImageStrip> {
   void _open(String session, AgentImage tapped, ShelfRoom room) {
     final container = ProviderScope.containerOf(context, listen: false);
     final dpr = MediaQuery.devicePixelRatioOf(context);
+    String? instance() => container.read(agentChatProvider).session?.instanceId;
+    final opened = instance();
     final own = {for (final (index, image) in widget.images.indexed) image.id: index};
     final images = widget.ofTurn?.call() ?? widget.images;
     unawaited(
@@ -107,7 +111,12 @@ class _AgentImageStripState extends ConsumerState<AgentImageStrip> {
                         name: name,
                         heroTag: tag,
                         size: _sizeOf(image),
-                        load: () async => MemoryImage((await container.read(provider.future))!),
+                        load: () async {
+                          final bytes = await container.read(provider.future);
+                          // A restarted Agent gives the same IDs to other pictures.
+                          if (instance() != opened) throw StateError('agent restarted');
+                          return MemoryImage(bytes!);
+                        },
                         onRetry: () => container.invalidate(provider),
                       )
                     : ViewerImage(

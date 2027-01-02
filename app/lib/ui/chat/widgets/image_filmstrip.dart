@@ -117,6 +117,12 @@ class _ImageFilmstripState extends State<ImageFilmstrip> {
     height: ImageFilmstrip.height,
     child: LayoutBuilder(
       builder: (context, constraints) {
+        if (_scroll != null && constraints.maxWidth != _width) {
+          // The window was resized: the picture on screen stays in the middle.
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted && _scroll!.hasClients) _scroll!.jumpTo(_centred(widget.index));
+          });
+        }
         _width = constraints.maxWidth;
         final scroll = _scroll ??= ScrollController(initialScrollOffset: _centred(widget.index));
         final spare = math.max(_side, (_width - widget.count * _extent) / 2);

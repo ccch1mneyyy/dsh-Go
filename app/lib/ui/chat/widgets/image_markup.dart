@@ -32,11 +32,13 @@ class ImageMark {
   final String text;
 }
 
-/// Pops with the marked copy as a [DraftAttachment]; null when left without one.
+/// Pops with the marked copy as a [DraftAttachment] once [submit] took it; null when left
+/// without one. Refused, the marks stay.
 class ImageMarkupPage extends StatefulWidget {
-  const ImageMarkupPage({super.key, required this.source});
+  const ImageMarkupPage({super.key, required this.source, required this.submit});
 
   final DraftAttachment source;
+  final bool Function(DraftAttachment picture) submit;
 
   @override
   State<ImageMarkupPage> createState() => _ImageMarkupPageState();
@@ -218,8 +220,12 @@ class _ImageMarkupPageState extends State<ImageMarkupPage> {
     return KeyEventResult.handled;
   }
 
+  void _submit(DraftAttachment picture) {
+    if (widget.submit(picture)) Navigator.pop(context, picture);
+  }
+
   Future<void> _done() async {
-    if (_marks.value.isEmpty) return Navigator.pop(context, widget.source);
+    if (_marks.value.isEmpty) return _submit(widget.source);
     setState(() => _busy = true);
     final recorder = ui.PictureRecorder();
     final canvas = Canvas(recorder)..drawImage(_picture!, Offset.zero, Paint());
@@ -235,10 +241,7 @@ class _ImageMarkupPageState extends State<ImageMarkupPage> {
       if (png == null) throw StateError('PNG');
       final name = widget.source.name;
       final dot = name.lastIndexOf('.');
-      Navigator.pop(
-        context,
-        DraftAttachment.sniff('${dot > 0 ? name.substring(0, dot) : name}.png', png.buffer.asUint8List()),
-      );
+      _submit(DraftAttachment.sniff('${dot > 0 ? name.substring(0, dot) : name}.png', png.buffer.asUint8List()));
     } catch (_) {
       if (mounted) showBriefNotice(context, context.l10n.commonSaveFailedRetry);
     } finally {
@@ -451,6 +454,8 @@ class _MarkupPainter extends CustomPainter {
     canvas
       ..translate(offset.dx, offset.dy)
       ..scale(scale)
+      // As the copy will be cut.
+      ..clipRect(Offset.zero & image)
       ..drawImage(picture, Offset.zero, Paint()..filterQuality = FilterQuality.medium);
     for (final mark in marks) {
       paintImageMark(canvas, mark, image, words);
@@ -480,9 +485,15 @@ void paintImageMark(Canvas canvas, ImageMark mark, Size image, TextStyle style) 
           text: mark.text,
           style: style.copyWith(fontSize: width * 6, height: 1.25, fontWeight: FontWeight.w600, foreground: paint),
         ),
-      )..layout(maxWidth: math.max(width * 24, image.width - at.dx));
+      )..layout(maxWidth: math.max(math.min(width * 24, image.width), image.width - at.dx));
       words
-        ..paint(canvas, Offset(at.dx, math.min(at.dy, math.max(0, image.height - words.height))))
+        ..paint(
+          canvas,
+          Offset(
+            math.min(at.dx, math.max(0, image.width - words.width)),
+            math.min(at.dy, math.max(0, image.height - words.height)),
+          ),
+        )
         ..dispose();
     }
     return;

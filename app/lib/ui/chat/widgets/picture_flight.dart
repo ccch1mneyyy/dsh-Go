@@ -40,7 +40,7 @@ class PictureFlight extends StatelessWidget {
               image: image,
               fit: BoxFit.cover,
               excludeFromSemantics: true,
-              frameBuilder: previewUntilDecoded(preview, BoxFit.cover),
+              frameBuilder: previewUntilDecoded(preview, fit: BoxFit.cover),
               // The original can fail on the way; the page then says so.
               errorBuilder: (_, _, _) => _copy(preview, BoxFit.cover),
             ),
@@ -51,17 +51,18 @@ class PictureFlight extends StatelessWidget {
 
 Tween<Rect?> _straight(Rect? begin, Rect? end) => RectTween(begin: begin, end: end);
 
-/// Draws [preview] in an image's place until its own first frame.
-ImageFrameBuilder? previewUntilDecoded(ImageProvider? preview, [BoxFit fit = BoxFit.contain]) => preview == null
+/// Draws [preview] in an image's place until its own first frame, as large as a picture of
+/// [size] gets. From then on the image's own size counts: a file may have changed since.
+ImageFrameBuilder? previewUntilDecoded(ImageProvider? preview, {BoxFit fit = BoxFit.contain, Size? size}) =>
+    preview == null && size == null
     ? null
-    : (_, image, frame, synchronous) => synchronous || frame != null ? image : _copy(preview, fit);
+    : (_, image, frame, synchronous) => synchronous || frame != null ? image : _pictureBox(size, _copy(preview, fit));
 
 Widget _copy(ImageProvider? preview, BoxFit fit) => preview == null
     ? const SizedBox.expand()
     : Image(image: preview, fit: fit, excludeFromSemantics: true, errorBuilder: (_, _, _) => const SizedBox.shrink());
 
-/// [child] as large as a picture of [size] gets, in its shape; null: as large as it makes itself.
-Widget pictureBox(Size? size, Widget child) => size == null || size.isEmpty
+Widget _pictureBox(Size? size, Widget child) => size == null || size.isEmpty
     ? child
     : ConstrainedBox(
         constraints: BoxConstraints(maxWidth: size.width, maxHeight: size.height),

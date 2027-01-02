@@ -30,7 +30,7 @@ After taking a photo, tap **Use original** to add it to the draft or **Retake** 
 
 Tap an image to view it full screen: pinch to zoom up to 8x, or double-tap to zoom to 2.5x and double-tap again to fit. Images the AI captures or reads with tools appear whole below the step, and several scroll sideways. Folded steps line them up in one row; expand the steps and each image sits under its own. Swipe left or right through the tool images of a turn, an attachment group or the images in a reply. For tool and reply images you can also tap a thumbnail at the bottom to jump, tap the image to hide the buttons, and drag up or down to close. Workspace and web images in a reply form separate groups; while zoomed in, dragging pans instead of swiping.
 
-While viewing an image, tap **Ask about this image** to put it in the composer, then add your message and send. Tap **Mark up** to point something out first with a pen, circle, arrow or text, then tap **Add to message**. The original stays unchanged.
+While viewing a tool or reply image, tap **Ask about this image** to put it in the composer, then add your message and send. Tap **Mark up** to point something out first with a pen, circle, arrow or text, then tap **Add to message**. The original stays unchanged.
 
 Open a `.docx` file to read its text, lists and tables. Text preview omits images and original layout. If your host supports conversion, tap the PDF icon to check the layout or the text icon to return to the text. Remote hosts with conversion support open the PDF first and download the original only when you switch to text. Sharing and saving always use the original file.
 

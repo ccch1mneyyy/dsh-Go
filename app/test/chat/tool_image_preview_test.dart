@@ -242,6 +242,8 @@ void main() {
       await tester.tap(find.textContaining('执行'));
       await tester.pumpAndSettle();
       expect(find.byType(ToolImageStrip), findsNWidgets(20));
+      // All the steps are built, but the pictures far below still wait.
+      expect(requested.length, lessThan(16));
       expect(find.descendant(of: find.byType(StreamThread), matching: find.byType(ToolImageStrip)), findsNWidgets(20));
       expect(tester.takeException(), isNull);
     });
@@ -295,9 +297,7 @@ void main() {
       expect(find.text('41'), findsOneWidget);
     });
 
-    testWidgets('a folded turn shows its pictures, opens them in place, and keeps them when opened', (
-      tester,
-    ) async {
+    testWidgets('a folded turn shows its pictures, opens them in place, and keeps them when opened', (tester) async {
       usePhoneView(tester);
       final now = DateTime(2026, 12, 3);
       final trace = TurnTrace(
@@ -487,8 +487,7 @@ void main() {
             ),
           ),
           overrides: [
-            for (var i = 0; i < 4; i++)
-              sessionImageProvider(('s1', imageAt(i))).overrideWith((ref) async => png),
+            for (var i = 0; i < 4; i++) sessionImageProvider(('s1', imageAt(i))).overrideWith((ref) async => png),
           ],
         ),
       );

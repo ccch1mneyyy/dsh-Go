@@ -192,7 +192,12 @@ void main() {
     await tester.pump();
     await tester.pump();
     expect(find.byType(PictureFlight), findsOneWidget);
-    await tester.pumpWidget(const SizedBox());
+    expect(tester.hasRunningAnimations, isFalse);
+    Navigator.of(tester.element(find.byType(PictureFlight))).pop();
+    await tester.pump();
+    await tester.pump();
+    expect(find.byType(PictureFlight), findsNothing);
+    expect(tester.hasRunningAnimations, isFalse);
     expect(tester.takeException(), isNull);
   });
 }

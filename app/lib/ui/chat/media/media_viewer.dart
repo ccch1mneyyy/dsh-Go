@@ -489,22 +489,19 @@ class _PicturePageState extends ConsumerState<_PicturePage> {
       tag: widget.heroTag,
       image: provider,
       preview: preview,
-      child: pictureBox(
-        preview == null ? null : standingSize(preview),
-        Image(
-          key: ValueKey((_reader, _source, _attempt)),
-          image: provider,
-          fit: BoxFit.contain,
-          semanticLabel: widget.label,
-          gaplessPlayback: true,
-          frameBuilder:
-              previewUntilDecoded(preview) ??
-              (context, child, frame, sync) => sync || frame != null
-                  ? child
-                  : Stack(fit: StackFit.expand, children: [const MediaImageFeedback(dark: true), child]),
-          errorBuilder: (context, error, stack) =>
-              MediaImageFeedback(error: imageErrorText(error), onRetry: _retry, dark: true),
-        ),
+      child: Image(
+        key: ValueKey((_reader, _source, _attempt)),
+        image: provider,
+        fit: BoxFit.contain,
+        semanticLabel: widget.label,
+        gaplessPlayback: true,
+        frameBuilder:
+            previewUntilDecoded(preview, size: preview == null ? null : standingSize(preview)) ??
+            (context, child, frame, sync) => sync || frame != null
+                ? child
+                : Stack(fit: StackFit.expand, children: [const MediaImageFeedback(dark: true), child]),
+        errorBuilder: (context, error, stack) =>
+            MediaImageFeedback(error: imageErrorText(error), onRetry: _retry, dark: true),
       ),
     );
   }

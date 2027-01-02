@@ -773,15 +773,12 @@ class _ImageViewerState extends State<_ImageViewer> {
               tag: widget.images[index].heroTag,
               image: image,
               preview: preview,
-              child: pictureBox(
-                preview == null ? null : standingSize(preview),
-                Image(
+              child: Image(
                   key: ValueKey('attachment-gallery-image-$index'),
                   image: image,
                   fit: BoxFit.contain,
-                  frameBuilder: previewUntilDecoded(preview),
+                  frameBuilder: previewUntilDecoded(preview, size: preview == null ? null : standingSize(preview)),
                   errorBuilder: (_, _, _) => _placeholder(index, failed: true),
-                ),
               ),
             ),
           ),
