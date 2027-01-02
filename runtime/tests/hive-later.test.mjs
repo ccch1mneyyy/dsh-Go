@@ -240,7 +240,8 @@ test('restart: one that is over, failed or cancelled stays as it was', async t =
 test('a damaged file is put aside and said so; the host starts and goes on keeping things', async t => {
   const dataRoot = await mkdtemp(join(tmpdir(), 'hive-later-')), dir = join(dataRoot, 'hive');
   await mkdir(dir);
-  for (const text of ['{"v":1,"tasks":[{"id"', '{"v":1}', '{"v":1,"tasks":[{"id":"l1"}]}']) {
+  for (const text of ['{"v":1,"tasks":[{"id"', '{"v":1}', '{"v":1,"tasks":[{"id":"l1"}]}',
+    '{"v":1,"tasks":[{"id":"l1","by":"a/1","text":"x","when":{"event":"go"},"state":"waiting","limit":20,"time":1,"changed":1}]}']) {
     await writeFile(join(dir, 'later.json'), text);
     const s = await host(t, { dataRoot });
     const [aside] = (await readdir(dir)).filter(name => name.startsWith('later.json.bad-'));
@@ -406,6 +407,58 @@ test('the one who did it and the one who hears of it draw on one budget, also ov
   s.clock.to(START + HOUR); await until(async () => (await s.tasks()).length > 5);
   s = await s.restart(); await until(() => s.heard('a/1').length === 1); await s.settle();
   assert.ok(await total(s) <= 20, `${await total(s)} of 20 after a restart`);
+});
+
+test('a result still owed after a restart leaves no more than what its chain set meanwhile', async t => {
+  let s = await host(t, { play: async ({ key, text, call }) => {
+    if (key === 'b/1') await call('send', { reply_to: /^(a\d+) from/.exec(text)[1], message: 'done' });
+    for (let n = 0; n < 8; n++) await call('later', { when: { event: 'never' }, message: 'x' }).catch(() => {});
+    return 'ok';
+  } });
+  await s.set('a/1', { when: { at: iso(START + HOUR) }, to: 'b', message: 'start' });
+  s.load('b/1'); s.live.get('a/1').refuses = 'not now';
+  await s.to(START + HOUR); await until(async () => (await s.tasks()).length > 5); await s.settle();
+  assert.deepEqual((await s.tasks()).map(({ state, by }) => [state, by])[0], ['done', 'a/1']);
+  s = await s.restart(); await until(() => s.heard('a/1').length === 1); await s.settle();
+  const set = (await s.tasks()).slice(1).reduce((sum, { limit }) => sum + limit, 0);
+  assert.ok(set <= 20, `${set} of 20`);
+});
+
+test('of two set at once, one that could not be kept is not on disk by way of the other', async t => {
+  const s = await host(t), { rename } = promises;
+  s.load('a/1'); s.load('b/1');
+  // The first is moved into place, the second is not.
+  let moves = 0;
+  promises.rename = async (...args) => { if (args[0].endsWith('later.json.new') && ++moves === 2) throw new Error('disk full'); return rename(...args); };
+  syncBuiltinESMExports();
+  try {
+    const set = (key, message) => s.later.call(key, { when: { event: 'x' }, message }, { spent: 0 });
+    await Promise.all([set('a/1', 'first'), assert.rejects(set('b/1', 'second'), /could not be kept.*disk full/)]);
+  } finally { promises.rename = rename; syncBuiltinESMExports(); }
+  assert.deepEqual((await s.tasks()).map(({ text }) => text), ['first']);
+});
+
+test('a cancellation that could not be written down is written down when asked again', async t => {
+  // By the person, and by the one who set it.
+  for (const cancel of [(s, id) => s.later.cancel(id), (s, id) => s.set('a/1', { cancel: id })]) {
+    const s = await host(t), blocked = join(s.dataRoot, 'hive', 'later.json.new');
+    const id = idOf(await s.set('a/1', { when: { event: 'x' }, message: 'one' }));
+    await mkdir(blocked);
+    await assert.rejects(cancel(s, id));
+    await rm(blocked, { recursive: true });
+    assert.deepEqual(await stateOf(s), ['waiting']);
+    await cancel(s, id);
+    assert.deepEqual(await stateOf(s), ['cancelled']);
+  }
+});
+
+test('a host that is closing takes nothing more on: the file is the next run\'s', async t => {
+  const s = await host(t), file = join(s.dataRoot, 'hive', 'later.json');
+  const id = idOf(await s.set('a/1', { when: { event: 'x' }, message: 'kept' })), before = await readFile(file, 'utf8');
+  await s.stop();
+  await assert.rejects(s.peers.call('a/1', 'later', { when: { event: 'x' }, message: 'too late' }), /could not be kept, so it is not set \(the host is closing\)/);
+  await assert.rejects(s.peers.call('a/1', 'later', { cancel: id }), /the host is closing/);
+  assert.equal(await readFile(file, 'utf8'), before);
 });
 
 test('what could not be written down does not go off, and costs nothing', async t => {

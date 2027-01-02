@@ -66,7 +66,7 @@ async function host(t, agents, { dataRoot, cwd = '/work' } = {}) {
   return {
     node, peers, rooms, others, sessions, dataRoot, open, close,
     /** The person writes to a session: its turn starts. */
-    person(key, text) { const session = sessions.get(key); session.busy = true; session.log.push({ id: `m${session.log.length}`, who: 'asked', text, own: true }); peers.started(key); },
+    person(key, text) { const session = sessions.get(key); session.busy = true; const id = `m${session.log.length}`; session.log.push({ id, who: 'asked', text, own: true }); peers.started(key); peers.took(key, id); },
     end(key, text, outcome) { const session = sessions.get(key); session.busy = false; session.log.push({ id: `s${session.log.length}`, who: 'said', text }); peers.said(key, text); peers.ended(key, outcome); },
     send: (key, args, signal) => peers.call(key, 'send', args, signal),
     read: (key, args) => peers.call(key, 'read', args),
@@ -404,6 +404,25 @@ test('who may only look cannot have a room do more: what it says there wakes nob
   s.end(a, 'seen');
   s.person(a, 'now fix it');
   assert.match(await s.peers.call(a, 'work', { add: [{ title: 'fix', for: 'b' }] }), /is on the list/);
+});
+
+test('a turn nobody asked for goes no further than the one before it, until the person speaks', async t => {
+  const s = await host(t, ['a', 'b']), a = s.open('a'), b = s.open('b');
+  s.person(a, 'go');
+  await s.send(a, { to: b, message: 'have a look', allow: 'look' });
+  await until(() => s.sessions.get(b).heard.length);
+  s.end(b, 'looked');
+  for (let n = 0; n < 2; n++) {
+    // As after a background command: a turn begins, and no input with it.
+    s.peers.started(b);
+    await assert.rejects(s.send(b, { to: 'a', message: 'ship it', allow: 'publish' }), /as far as "look"/);
+    s.peers.ended(b);
+  }
+  s.peers.started(b); s.peers.took(b, 'agent-ask-1');
+  await assert.rejects(s.send(b, { to: 'a', message: 'ship it', allow: 'publish' }), /as far as "look"/);
+  s.peers.ended(b);
+  s.peers.started(b); s.peers.took(b, 'typed');
+  assert.match(await s.send(b, { to: 'a', message: 'ship it', allow: 'publish' }), /is with A/);
 });
 
 test('DSH: only what the person wrote in this run is theirs, and a shared chat is read back from where it was shared', async () => {

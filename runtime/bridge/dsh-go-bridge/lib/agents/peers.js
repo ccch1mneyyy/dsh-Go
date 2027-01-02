@@ -310,7 +310,7 @@ export class Peers {
   took(key, id) {
     const party = this.#parties.get(key);
     // The person spoke: what was set for later, and how far that had come, is behind it.
-    if (party && !id?.startsWith?.('peer-')) party.chain = undefined;
+    if (party && !/^(?:peer-|agent-ask-)/.test(id)) party.chain = party.bound = undefined;
     if (party?.delivery?.id !== id) return;
     const { ctx, replies, wakes } = party.delivery;
     for (const wake of wakes) wake.took?.();
@@ -354,7 +354,8 @@ export class Peers {
     if (!party?.turn) return;
     const { turn } = party, root = turn.ctx?.root ?? turn.ctx;
     // A turn nobody asked for, as after a background command, goes on from the one before it.
-    if (root) party.chain = root.later ? root : undefined;
+    // It may go no further either.
+    if (root) Object.assign(party, { chain: root.later ? root : undefined, bound: allowOf(turn.ctx) });
     for (const wake of turn.wakes) wake.done?.(outcome, why);
     party.turn = undefined;
     this.#release(party, undefined);
@@ -417,7 +418,8 @@ export class Peers {
       party.checkedSeats = true;
     }
     party.turn ??= { ctx: party.next?.ctx, wakes: party.next?.wakes ?? [], text: '', held: [], heard: Date.now() };
-    party.turn.ctx ??= party.chain;
+    // The root is others' too: how far this session may go stays beside it.
+    party.turn.ctx ??= party.bound ? { spent: 0, with: { allow: party.bound }, ...(party.chain ? { root: party.chain } : {}) } : party.chain;
     switch (tool) {
       case 'peers': return this.#list(key);
       case 'send': return this.#send(party, args, signal);

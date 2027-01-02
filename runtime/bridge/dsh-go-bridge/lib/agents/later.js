@@ -46,7 +46,7 @@ export class Later {
   #file;
   #logger;
   #clock;
-  #things = new Map(); // id -> { task, unkept, busy, retryAt, missing, root, ask, chain }; only `task` is kept
+  #things = new Map(); // id -> { task, unkept, unsaved, busy, retryAt, missing, root, ask, chain }; only `task` is kept
   #writing = Promise.resolve();
   #timer;
   #looking = false;
@@ -79,7 +79,8 @@ export class Later {
     let tasks;
     try {
       ({ tasks } = JSON.parse(text));
-      if (!tasks.every(task => typeof task.id === 'string' && typeof task.by === 'string' && typeof task.text === 'string' && task.when && task.state)) throw new Error('an entry is not whole');
+      if (!tasks.every(task => ['id', 'by', 'to', 'text', 'state'].every(field => typeof task[field] === 'string') && ['limit', 'time', 'changed'].every(field => Number.isFinite(task[field]))
+        && ['at', 'after', 'event'].some(kind => typeof task.when?.[kind] === 'string'))) throw new Error('an entry is not whole');
     } catch (error) {
       const aside = `${this.#file}.bad-${this.#clock.now()}`;
       await rename(this.#file, aside);
@@ -93,22 +94,30 @@ export class Later {
       if (task.owed === 'gone') task.owed = 'send';
     }
     for (const task of before) {
-      // What it asked is not known; what it set is, and has its share already. Something has to be left to see to it.
-      const shared = tasks.reduce((sum, { parent, limit }) => sum + (parent === task.id ? limit : 0), 1);
-      Object.assign(task, { why: 'the host restarted while it was under way', owed: 'send', spent: Math.min(task.limit, Math.max(Math.floor(task.limit / 2), shared)) });
+      // What it asked is not known; something has to be left to see to it.
+      Object.assign(task, { why: 'the host restarted while it was under way', owed: 'send', spent: Math.floor(task.limit / 2) });
       this.#turn(task, 'interrupted');
+    }
+    for (const task of tasks) if (task.owed) {
+      // What it set has its share already, also when that was after it had answered.
+      const shared = tasks.reduce((sum, { parent, limit }) => sum + (parent === task.id ? limit : 0), 1);
+      task.spent = Math.min(task.limit, Math.max(task.spent ?? 0, shared));
     }
     if (before.length > 0) await this.#save();
     for (const task of tasks) this.#tell(task);
     this.look();
   }
 
-  #save() {
+  /** `own`: the one this writes down for the first time. Others still waiting for theirs are left out: theirs may fail. */
+  #save(own) {
+    // The file may be the next run's by now. An agent can still be at it while its host closes.
+    if (this.#disposed) return Promise.reject(new Error('the host is closing'));
     const writing = this.#writing.then(async () => {
       if (this.#broken) throw this.#broken;
-      const text = JSON.stringify({ v: 1, tasks: [...this.#things.values()].map(({ task }) => task) });
+      const text = JSON.stringify({ v: 1, tasks: [...this.#things.values()].filter(thing => !thing.unkept || thing === own).map(({ task }) => task) });
       await writeFile(`${this.#file}.new`, text, { mode: 0o600 });
       await rename(`${this.#file}.new`, this.#file);
+      if (own) own.unkept = false;
     });
     this.#writing = writing.catch(error => this.#logger?.warn?.(`later: not kept (${error.message})`));
     return writing;
@@ -151,7 +160,7 @@ export class Later {
     if (cancel !== undefined) {
       const thing = this.#things.get(cancel);
       if (thing?.task.by !== key) throw new PeerError(`you have set nothing called ${cancel}`);
-      if (!live(thing.task)) return `${cancel} is over already: ${thing.task.state}.`;
+      if (!live(thing.task) && !thing.unsaved) return `${cancel} is over already: ${thing.task.state}.`;
       if (thing.root && thing.root === (ctx.root ?? ctx)) throw new PeerError(`${cancel} is what you are doing now; end your turn instead`);
       await this.#cancel(thing);
       return `${cancel} is cancelled.`;
@@ -190,12 +199,11 @@ export class Later {
       byLabel: self?.label ?? key.split('/')[0], time, changed: time, gen, limit, cwd: self?.cwd, toCwd: target.cwd, ...(allow ? { allow } : {}), ...(root.task ? { parent: root.task } : {}) };
     const thing = { task, unkept: true };
     this.#things.set(id, thing);
-    try { await this.#save(); } catch (error) {
+    try { await this.#save(thing); } catch (error) {
       this.#things.delete(id);
       if (shares) root.spent -= limit;
       throw new PeerError(`it could not be kept, so it is not set (${error.message})`);
     }
-    thing.unkept = false;
     this.#tell(task);
     this.look();
     return `${id} is set: ${task.to === key ? 'you are' : `${task.toLabel} (${task.to}) is`} sent this ${this.#whenWords(at)}. ${task.to === key ? 'End your turn when you are done; you are woken then.' : 'Its answer comes back to you, also when this conversation is closed by then.'} Take it back with cancel: "${id}".`;
@@ -292,15 +300,20 @@ export class Later {
     await this.ready;
     const thing = this.#things.get(id);
     if (!thing) throw new AgentError('not-found', 'nothing is set for later under this id');
-    if (live(thing.task)) await this.#cancel(thing);
+    if (live(thing.task) || thing.unsaved) await this.#cancel(thing);
   }
 
   async #cancel(thing) {
     const { task, root, ask } = thing, sent = task.state === 'sent';
-    this.#turn(task, 'cancelled');
-    if (ask) this.#peers.recall(ask);
-    else if (sent && root) this.#peers.halt(task.by, root);
+    if (live(task)) {
+      this.#turn(task, 'cancelled');
+      if (ask) this.#peers.recall(ask);
+      else if (sent && root) this.#peers.halt(task.by, root);
+    }
+    // Asked again after this failed, it has to be written down still.
+    thing.unsaved = true;
     await this.#save();
+    thing.unsaved = false;
   }
 
   // ── when it goes off ───────────────────────────────────────────────────────
