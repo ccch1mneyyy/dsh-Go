@@ -438,6 +438,18 @@ test('of two set at once, one that could not be kept is not on disk by way of th
   assert.deepEqual((await s.tasks()).map(({ text }) => text), ['first']);
 });
 
+test('taken back while it is written down as sent, it does not go out', async t => {
+  const s = await host(t), { rename } = promises;
+  const id = idOf(await s.set('a/1', { when: { at: iso(START + HOUR) }, to: 'b', message: 'one' }));
+  s.load('b/1');
+  let cancelled;
+  promises.rename = async (...args) => { if (args[0].endsWith('later.json.new')) cancelled ??= s.later.cancel(id); return rename(...args); };
+  syncBuiltinESMExports();
+  try { await s.to(START + HOUR); await cancelled; await s.settle(); } finally { promises.rename = rename; syncBuiltinESMExports(); }
+  assert.deepEqual([...s.saved].filter(([key]) => key.startsWith('b/')).flatMap(([, { heard }]) => heard), []);
+  assert.deepEqual(await stateOf(s), ['cancelled']);
+});
+
 test('a cancellation that could not be written down is written down when asked again', async t => {
   // By the person, and by the one who set it.
   for (const cancel of [(s, id) => s.later.cancel(id), (s, id) => s.set('a/1', { cancel: id })]) {

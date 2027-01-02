@@ -401,6 +401,8 @@ export class Later {
       if (task.state !== 'waiting' || this.#disposed) throw new PeerError('it is not wanted any more');
       this.#turn(task, 'sent');
       await this.#save();
+      // Taken back while that was written: nothing has gone out yet.
+      if (task.state !== 'sent' || this.#disposed) throw new PeerError('it is not wanted any more');
     };
     const back = error => {
       if (this.#disposed || !live(task)) return;
