@@ -5,6 +5,7 @@ import 'package:dsh_app/state/connection_state.dart';
 import 'package:dsh_app/ui/remote/agent_live_card.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
 
 import '../chat/support/harness.dart';
@@ -46,6 +47,10 @@ class _Carrier extends DshCarrier {
 void main() {
   for (final old in [false, true]) {
     testWidgets('an idle conversation can be kept for good (older Host: $old)', (tester) async {
+      tester.view
+        ..devicePixelRatio = 1
+        ..physicalSize = const Size(280, 800);
+      addTearDown(tester.view.reset);
       final carrier = _Carrier(old: old), client = DshClient.withCarrier(carrier);
       const live = AgentLiveSession(key: 'codex/one', backendId: 'codex', sessionId: 'one', cwd: '/w', status: 'idle');
       await tester.pumpWidget(
@@ -68,7 +73,11 @@ void main() {
 
       await tester.tap(find.text(appL10n.agentLimitsIdle));
       await pumpFrames(tester, 24);
-      expect(find.text(appL10n.agentLimitsIdleNeverHint), findsOneWidget);
+      // The catch in 「永不」 is read whole on a narrow phone.
+      final hint = find.text(appL10n.agentLimitsIdleNeverHint);
+      await tester.ensureVisible(hint);
+      await pumpFrames(tester);
+      expect(tester.renderObject<RenderParagraph>(hint).didExceedMaxLines, isFalse);
       await tester.tap(find.text(appL10n.agentLimitsIdleNever));
       await pumpFrames(tester, 24);
 
