@@ -8123,6 +8123,48 @@ class L10nKo extends L10n {
   String get agentWakeForImages => '대화를 깨워 이미지 보기';
 
   @override
+  String get chatImagePrevious => '이전 이미지';
+
+  @override
+  String get chatImageNext => '다음 이미지';
+
+  @override
+  String get chatImageAsk => '이 이미지로 질문하기';
+
+  @override
+  String get chatImageMarkUp => '표시하기';
+
+  @override
+  String get chatImageMarkPen => '펜';
+
+  @override
+  String get chatImageMarkCircle => '원';
+
+  @override
+  String get chatImageMarkArrow => '화살표';
+
+  @override
+  String get chatImageMarkText => '텍스트';
+
+  @override
+  String get chatImageMarkColor => '색상';
+
+  @override
+  String get chatImageMarkUndo => '실행 취소';
+
+  @override
+  String get chatImageMarkRedo => '다시 실행';
+
+  @override
+  String get chatImageMarkDone => '입력창에 추가';
+
+  @override
+  String chatImageCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '이미지 $count장');
+    return '$_temp0';
+  }
+
+  @override
   String get commonCancel => '취소';
 
   @override

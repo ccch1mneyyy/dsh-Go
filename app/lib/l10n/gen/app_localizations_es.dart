@@ -8559,6 +8559,48 @@ class L10nEs extends L10n {
   String get agentWakeForImages => 'Reactivar el chat para ver las imágenes';
 
   @override
+  String get chatImagePrevious => 'Imagen anterior';
+
+  @override
+  String get chatImageNext => 'Imagen siguiente';
+
+  @override
+  String get chatImageAsk => 'Preguntar sobre esta imagen';
+
+  @override
+  String get chatImageMarkUp => 'Anotar';
+
+  @override
+  String get chatImageMarkPen => 'Lápiz';
+
+  @override
+  String get chatImageMarkCircle => 'Círculo';
+
+  @override
+  String get chatImageMarkArrow => 'Flecha';
+
+  @override
+  String get chatImageMarkText => 'Texto';
+
+  @override
+  String get chatImageMarkColor => 'Color';
+
+  @override
+  String get chatImageMarkUndo => 'Deshacer';
+
+  @override
+  String get chatImageMarkRedo => 'Rehacer';
+
+  @override
+  String get chatImageMarkDone => 'Añadir al mensaje';
+
+  @override
+  String chatImageCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count imágenes', one: '1 imagen');
+    return '$_temp0';
+  }
+
+  @override
   String get commonCancel => 'Cancelar';
 
   @override
