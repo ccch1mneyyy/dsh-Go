@@ -1975,7 +1975,7 @@ export class AgentHub {
       if (live.queue.length > 0 || live.session.status !== 'idle') {
         if (live.queue.length >= MAX_QUEUED) return refuse('too many messages are already waiting for this turn', staged);
         live.claiming = false;
-        live.queue.push({ input, staged, sent: false });
+        live.queue.push({ input, staged, sent: false, canSubmit });
         this.#publish(live, [this.#pending(live)]);
         return { accepted: true };
       }
@@ -2029,6 +2029,13 @@ export class AgentHub {
       live.queue.splice(index, 1);
       this.#publish(live, [this.#pending(live, change)]);
     };
+    if (!next.canSubmit()) {
+      // Taken back while it waited.
+      next.staged?.release().catch(() => {});
+      leave({ discarded: [id] });
+      this.#peers?.dropped(live.key, id, 'it was taken back');
+      return this.#drain(live);
+    }
     // Like the native queues: a refusal proves it never ran, so the client keeps
     // it (dropped); an unknown delivery is not held for sending again (discarded).
     this.#send(live, next.input, next.staged, 'turn').then(
