@@ -54,6 +54,7 @@ function engine(cwd, disk = new Map()) {
         asked.push(id);
         if (agents.has(id)) return { agent: agents.get(id) };
         if (!disk.has(id)) return { error: Object.assign(new Error(`session "${id}" not found`), { code: 'session/not-found' }) };
+        if (disk.get(id).presetGone) return { error: Object.assign(new Error('agent preset "mine" not found'), { code: 'agent-preset/not-found' }) };
         if (disk.get(id).origin === 'subagent') return { error: Object.assign(new Error('owned by subagent routing'), { code: 'session/agent-busy' }) };
         return { agent: load(id) };
       },
@@ -109,9 +110,10 @@ async function two(t) {
     apply(mac.page.ctx, { dataRoot });
     return until(() => mac.hive.driver.available(), 'WebDSH');
   };
+  // First: a start that fails must not keep this process alive.
+  t.after(async () => { mac.page?.exit(); await mac.stop(); await rm(dataRoot, { recursive: true, force: true }); });
   await mac.start();
   await mac.open();
-  t.after(async () => { mac.page.exit(); await mac.stop(); await rm(dataRoot, { recursive: true, force: true }); });
 
   const server = await stage(t, ['claude'], async () => 'ok', undefined, 'n-server');
   const phone = new Node('phone');
@@ -149,6 +151,19 @@ test('a room seat whose WebDSH conversation is closed is listed by other hosts, 
   assert.ok(s.listed().includes('dsh/session-old'), 'the seat is still listed');
   assert.match(await s.ask(s.at('dsh/session-old'), 'after it was closed'), /answer of session-old/);
   assert.equal(mac.page.prompts.at(-1).sessionId, 'session-old');
+});
+
+test('a conversation whose preset cannot be loaded is not taken for a deleted one: its seat waits for it', async t => {
+  const s = await two(t), { mac } = s;
+  mac.page.create('session-old');
+  await mac.hub.rooms.open({ title: 'review', members: [{ agent: 'dsh', session: 'dsh/session-old' }] });
+  mac.page.close('session-old');
+  await until(() => !mac.hub.peers.describe('dsh/session-old'));
+  mac.page.disk.get('session-old').presetGone = true;
+  assert.match(await s.ask(s.at('dsh/session-old')), /agent preset "mine" not found/);
+  assert.ok(mac.hub.rooms.hasLocalSeat('dsh/session-old'));
+  mac.page.disk.get('session-old').presetGone = false;
+  assert.match(await s.ask(s.at('dsh/session-old'), 'once more'), /answer of session-old/);
 });
 
 test('the list follows at once when a conversation closes or its WebDSH exits', async t => {

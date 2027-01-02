@@ -198,6 +198,10 @@ void main() {
     await tester.tap(find.text(long));
     await pumpFrames(tester);
     expect(tester.getSize(find.text(long)).height, greaterThan(folded * 2));
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await pumpFrames(tester);
+    expect(tester.getSize(find.text(long)).height, folded, reason: 'by the keyboard');
   });
 
   group('files', () {

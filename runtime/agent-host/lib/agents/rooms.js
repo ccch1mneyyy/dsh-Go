@@ -27,7 +27,7 @@ import { homedir, hostname } from 'node:os';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { before, RoomLog } from '../hive/room.js';
 import { AgentError } from './errors.js';
-import { missingPeerSession, PeerError, STILL } from './peers.js';
+import { missingPeerSession, PeerError, STILL, unbounded } from './peers.js';
 import { followRoom, RoomStreams } from './room-sync.js';
 import { renderBoard, taskReport } from './room-view.js';
 import { decodeAttachments, FILE_LIMITS, madeType, notHere, readMade, RoomFiles } from './room-files.js';
@@ -1758,13 +1758,15 @@ export class Rooms {
     return room && findSeat(room.seats, named)?.label;
   }
 
-  async post(key, to, text, { wake = true } = {}) {
+  /** `bound`: how far its author may go, which whoever is woken would not be told. */
+  async post(key, to, text, { wake = true, bound } = {}) {
     await this.#loaded;
     const room = this.#known(stripHost(to.split('/')[1]), key);
     const { result: mentioned } = await this.#transact(room, () => {
       const seat = this.#seatOf(room, key);
       if (!seat) throw new PeerError(`you are not in ${this.#address(room)}`);
       const list = wake ? mentionsOf(text, room.seats, seat.id) : [];
+      if (bound && list.length > 0) throw unbounded(bound);
       const tx = this.#stage(room.id, room);
       tx.say(seat.id, text, list);
       tx.effect(live => { const s = live.seats.get(seat.id); if (s) s.spoke = true; });

@@ -18,6 +18,7 @@ import '../../l10n/l10n.dart';
 import '../../state/hive_later.dart';
 import '../../state/hive_state.dart';
 import '../common/fluid_bits.dart';
+import '../common/keyboard_press.dart';
 import '../common/pressable.dart';
 import '../common/smooth_size.dart';
 import '../features/feature_format.dart' show formatWhen;
@@ -44,6 +45,8 @@ String hiveLaterWhen(L10n l10n, HiveLater later, int now) {
   return later.event ?? '';
 }
 
+const _ring = RoundedSuperellipseBorder(borderRadius: BorderRadius.all(Radius.circular(AppShape.sm)));
+
 class HiveLaterList extends StatefulWidget {
   const HiveLaterList({super.key, required this.items, required this.now, this.onCancel, this.shown = 4});
 
@@ -66,6 +69,11 @@ class _HiveLaterListState extends State<HiveLaterList> {
   Widget build(BuildContext context) {
     final l10n = context.l10n, theme = Theme.of(context), ink = DshColors.of(context).textTertiary;
     final more = widget.items.length - widget.shown;
+    void flip() {
+      Feel.tick();
+      setState(() => _all = !_all);
+    }
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
@@ -79,25 +87,26 @@ class _HiveLaterListState extends State<HiveLaterList> {
         if (more > 0)
           Semantics(
             button: true,
-            child: Pressable(
-              key: const ValueKey('hive-later-more'),
-              onTap: () {
-                Feel.tick();
-                setState(() => _all = !_all);
-              },
-              behavior: HitTestBehavior.opaque,
-              child: Padding(
-                // In line with the words above.
-                padding: const EdgeInsetsDirectional.only(start: _Row.mark + _Row.gap, top: 6, bottom: 10),
-                child: Row(
-                  spacing: 5,
-                  children: [
-                    Text(
-                      _all ? l10n.roomLess : l10n.hiveAsksMore(more),
-                      style: theme.textTheme.bodySmall?.copyWith(color: ink),
-                    ),
-                    Icon(_all ? AppIcons.collapse : AppIcons.expand, size: 11, color: ink),
-                  ],
+            child: KeyboardPress(
+              onPress: flip,
+              shape: _ring,
+              child: Pressable(
+                key: const ValueKey('hive-later-more'),
+                onTap: flip,
+                behavior: HitTestBehavior.opaque,
+                child: Padding(
+                  // In line with the words above.
+                  padding: const EdgeInsetsDirectional.only(start: _Row.mark + _Row.gap, top: 6, bottom: 10),
+                  child: Row(
+                    spacing: 5,
+                    children: [
+                      Text(
+                        _all ? l10n.roomLess : l10n.hiveAsksMore(more),
+                        style: theme.textTheme.bodySmall?.copyWith(color: ink),
+                      ),
+                      Icon(_all ? AppIcons.collapse : AppIcons.expand, size: 11, color: ink),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -164,68 +173,73 @@ class _RowState extends State<_Row> {
                 label: [headlineOf(later.text), who, time].join('，'),
                 excludeSemantics: true,
                 onTap: toggle,
-                child: Pressable(
-                  onTap: toggle,
-                  behavior: HitTestBehavior.opaque,
-                  child: AnimatedOpacity(
-                    opacity: done ? 0.55 : 1,
-                    duration: AppMotion.of(context, AppMotion.standard),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      spacing: _Row.gap,
-                      children: [
-                        // Beside the two lines, and there it stays when the first is laid out whole.
-                        SizedBox(
-                          height: max(_Row.mark, lines),
-                          child: Center(
-                            child: HiveComb(
-                              agent: item.agent,
-                              name: item.name,
-                              level: item.state == HiveLaterState.sent ? 0.1 : 0,
-                              size: _Row.mark,
+                child: KeyboardPress(
+                  onPress: toggle,
+                  shape: _ring,
+                  gap: 4,
+                  child: Pressable(
+                    onTap: toggle,
+                    behavior: HitTestBehavior.opaque,
+                    child: AnimatedOpacity(
+                      opacity: done ? 0.55 : 1,
+                      duration: AppMotion.of(context, AppMotion.standard),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        spacing: _Row.gap,
+                        children: [
+                          // Beside the two lines, and there it stays when the first is laid out whole.
+                          SizedBox(
+                            height: max(_Row.mark, lines),
+                            child: Center(
+                              child: HiveComb(
+                                agent: item.agent,
+                                name: item.name,
+                                level: item.state == HiveLaterState.sent ? 0.1 : 0,
+                                size: _Row.mark,
+                              ),
                             ),
                           ),
-                        ),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            spacing: 3,
-                            children: [
-                              Row(
-                                crossAxisAlignment: CrossAxisAlignment.baseline,
-                                textBaseline: TextBaseline.alphabetic,
-                                spacing: 12,
-                                children: [
-                                  Expanded(
-                                    child: Text(
-                                      _open ? later.text : headlineOf(later.text),
-                                      maxLines: _open ? 12 : 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: theme.textTheme.bodyMedium,
-                                    ),
-                                  ),
-                                  if (done)
-                                    Icon(AppIcons.done, size: 13, color: HiveTint.of(context).honeyInk)
-                                  else
-                                    ConstrainedBox(
-                                      constraints: BoxConstraints(maxWidth: box.maxWidth * 0.4),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              spacing: 3,
+                              children: [
+                                Row(
+                                  crossAxisAlignment: CrossAxisAlignment.baseline,
+                                  textBaseline: TextBaseline.alphabetic,
+                                  spacing: 12,
+                                  children: [
+                                    Expanded(
                                       child: Text(
-                                        time,
-                                        maxLines: 1,
+                                        _open ? later.text : headlineOf(later.text),
+                                        maxLines: _open ? 12 : 1,
                                         overflow: TextOverflow.ellipsis,
-                                        style: AppType.tabular(theme.textTheme.labelMedium!.copyWith(color: ink)),
+                                        style: theme.textTheme.bodyMedium,
                                       ),
                                     ),
-                                ],
-                              ),
-                              Text(who, maxLines: 1, overflow: TextOverflow.ellipsis, style: quiet),
-                              if (_open)
-                                if (later.why case final why? when item.broken)
-                                  Text(why, maxLines: 3, overflow: TextOverflow.ellipsis, style: quiet),
-                            ],
+                                    if (done)
+                                      Icon(AppIcons.done, size: 13, color: HiveTint.of(context).honeyInk)
+                                    else
+                                      ConstrainedBox(
+                                        constraints: BoxConstraints(maxWidth: box.maxWidth * 0.4),
+                                        child: Text(
+                                          time,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: AppType.tabular(theme.textTheme.labelMedium!.copyWith(color: ink)),
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                                Text(who, maxLines: 1, overflow: TextOverflow.ellipsis, style: quiet),
+                                if (_open)
+                                  if (later.why case final why? when item.broken)
+                                    Text(why, maxLines: 3, overflow: TextOverflow.ellipsis, style: quiet),
+                              ],
+                            ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                 ),

@@ -2,7 +2,8 @@
 // way home, and that a chain of such things comes to an end with nobody looking.
 import assert from 'node:assert/strict';
 import { promises } from 'node:fs';
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
+import { mkdir, mkdtemp, open, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -25,6 +26,7 @@ for (const name of ['appendFile', 'rename', 'writeFile']) {
 }
 syncBuiltinESMExports();
 
+const posix = { skip: process.platform === 'win32' };
 const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR;
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function until(check, what = check) {
@@ -383,6 +385,70 @@ test('what is set because of something set for later is paid for out of what tha
   assert.equal(first.limit, 20);
   assert.deepEqual(rest.map(({ limit }) => limit), [9, 5, 2, 1, 1, 1]);
   assert.match(refused[0], /no asks between agents left/);
+});
+
+test('the one who did it and the one who hears of it draw on one budget, also over a restart', async t => {
+  const reserve = async call => { for (let n = 0; n < 8; n++) await call('later', { when: { event: 'never' }, message: 'x' }).catch(() => {}); };
+  const total = async s => (await s.tasks()).slice(1).reduce((sum, { limit }) => sum + limit, 0);
+  let s = await host(t, { play: async ({ key, text, call }) => {
+    // Answers first, and goes on.
+    if (key === 'b/1') await call('send', { reply_to: /^(a\d+) from/.exec(text)[1], message: 'done' });
+    await reserve(call);
+    return 'ok';
+  } });
+  await s.set('a/1', { when: { at: iso(START + HOUR) }, to: 'b', message: 'start' });
+  await s.to(START + HOUR); await until(() => s.heard('a/1').length === 1); await s.settle();
+  assert.ok(await total(s) <= 20, `${await total(s)} of 20`);
+
+  const never = new Promise(() => {});
+  s = await host(t, { play: async ({ key, call }) => { await reserve(call); if (key === 'b/1') await never; return 'ok'; } });
+  await s.set('a/1', { when: { at: iso(START + HOUR) }, to: 'b', message: 'start' });
+  s.clock.to(START + HOUR); await until(async () => (await s.tasks()).length > 5);
+  s = await s.restart(); await until(() => s.heard('a/1').length === 1); await s.settle();
+  assert.ok(await total(s) <= 20, `${await total(s)} of 20 after a restart`);
+});
+
+test('what could not be written down does not go off, and costs nothing', async t => {
+  const s = await host(t, { play: async ({ text, call }) => {
+    if (!/^start/.test(text)) return 'ok';
+    const file = join(s.dataRoot, 'hive', 'later.json.new');
+    await mkdir(file);
+    for (let n = 0; n < 3; n++) {
+      const refused = assert.rejects(call('later', { when: { after: 'b/1' }, to: 'b', message: 'not kept' }), /could not be kept/);
+      for (let m = 0; m < 20; m++) { s.later.look(); await new Promise(resolve => { setImmediate(resolve); }); }
+      await refused;
+    }
+    await rm(file, { recursive: true });
+    await call('later', { when: { event: 'never' }, message: 'x' });
+    return 'ok';
+  } });
+  s.load('b/1');
+  await s.set('a/1', { when: { at: iso(START + HOUR) }, message: 'start' });
+  await s.to(START + HOUR); await until(async () => (await s.tasks()).length === 2);
+  assert.deepEqual(s.heard('b/1'), []);
+  assert.equal((await s.tasks())[1].limit, 9);
+});
+
+test('what is still being written down waits for that, and is gone when it fails', posix, async t => {
+  const s = await host(t), dir = join(s.dataRoot, 'hive'), file = join(dir, 'later.json.new');
+  s.load('b/1');
+  // The write stays open until somebody reads this pipe, and what stands in its place keeps it from being moved there.
+  execFileSync('mkfifo', [file]);
+  await mkdir(join(dir, 'later.json', 'x'), { recursive: true });
+  const refused = assert.rejects(s.set('a/1', { when: { after: 'b/1' }, to: 'b', message: 'not kept' }), /could not be kept/);
+  await pause(20);
+  s.later.look(); await pause(20);
+  const shown = s.shown();
+  const reader = await open(file, 'r+'); // both ends, so that no later write waits either
+  try {
+    await refused;
+    s.later.look(); await pause(40);
+    assert.deepEqual([shown, s.heard('b/1')], [[], []]);
+  } finally {
+    await rm(join(dir, 'later.json'), { recursive: true });
+    await rm(file);
+    await reader.close();
+  }
 });
 
 test('it goes no further than what it was set for', async t => {

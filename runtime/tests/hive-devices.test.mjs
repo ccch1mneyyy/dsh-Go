@@ -1,15 +1,19 @@
 // What a device tells the others about itself: what it finds on each system without running what
 // must not be run, that nothing private goes along, and what becomes of a card that cannot be trusted.
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { cardLine, cleanCard, DeviceCard, probeDevice } from '../agent-host/lib/agents/device-card.js';
 import { Node } from '../agent-host/lib/hive/node.js';
 import { stage } from './fixtures/room-stage.mjs';
 
+// An SDK in the home of whoever runs this must not show up below.
+process.env.HOME = mkdtempSync(join(tmpdir(), 'hive-home-'));
+after(() => rmSync(process.env.HOME, { recursive: true, force: true }));
 const posix = { skip: process.platform === 'win32' };
 
 /** A system where `files` exist and `answers` is what they print. */
@@ -81,7 +85,7 @@ test('a tool that hangs costs its own line and no more, also when its child keep
   const dir = await mkdtemp(join(tmpdir(), 'hive-tools-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const tool = (name, body) => writeFile(join(dir, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
-  await Promise.all([tool('python3', 'sleep 20 &\nsleep 20'), tool('git', 'echo git version 2.1.0'), tool('go', 'echo go version go1.25.1; exit 1')]);
+  await Promise.all([tool('python3', 'sleep 20 &\nsleep 20'), tool('python', 'exit 1'), tool('git', 'echo git version 2.1.0'), tool('go', 'echo go version go1.25.1; exit 1')]);
   const before = Date.now();
   const card = await probeDevice({ platform: 'linux', env: { PATH: `${dir}:/usr/bin:/bin` } });
   assert.ok(Date.now() - before < 8_000, `${Date.now() - before} ms`);

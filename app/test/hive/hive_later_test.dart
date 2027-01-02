@@ -1,10 +1,12 @@
 // What is settled on for later, and what a device is, on the hive page.
 import 'package:dsh_app/state/hive_later.dart';
 import 'package:dsh_app/state/hive_state.dart';
+import 'package:dsh_app/ui/hive/hive_comb.dart';
 import 'package:dsh_app/ui/hive/hive_later.dart';
 import 'package:dsh_app/ui/hive/hive_page.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -132,6 +134,7 @@ void main() {
       for (final item in HiveModel.of(
         sources([
           hiveLaterOf('seat', 'a', to: 'room/r9/codex', toLabel: 'x'),
+          hiveLaterOf('seat there', 'b', to: 'room/r9/dsh', toLabel: 'x'),
           hiveLaterOf('there', 'b', to: 'dsh/1@phone'),
           hiveLaterOf('gone', 'c', to: 'claude/1@nowhere'),
         ]),
@@ -139,6 +142,7 @@ void main() {
         item.later.id: (item.agent, item.name, item.elsewhere, item.place),
     };
     expect(items['seat'], ('codex', 'Codex', false, '书房电脑'));
+    expect(items['seat there'], ('dsh', 'DSH', true, '这台手机'));
     expect(items['there'], ('dsh', 'DSH', true, '这台手机'));
     expect(items['gone'], ('claude', 'Claude', true, null));
   });
@@ -171,6 +175,24 @@ void main() {
     ]);
     await pumpFrames(tester, 20);
     expect(find.text('跑一遍回归测试，有问题就修'), findsNothing);
+  });
+
+  testWidgets('the keyboard opens one, takes it back and shows the rest', (tester) async {
+    final watch = _Watch();
+    await open(tester, watch: watch);
+    Future<void> press(Finder inside) async {
+      Focus.of(tester.element(inside)).requestFocus();
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await pumpFrames(tester, 20);
+    }
+
+    await press(find.text('跑一遍回归测试，有问题就修'));
+    await press(find.text('取消'));
+    expect(watch.cancelled, hasLength(1));
+    final rows = tester.widgetList(find.byType(HiveComb)).length;
+    await press(find.descendant(of: find.byKey(const ValueKey('hive-later-more')), matching: find.byType(Text)));
+    expect(tester.widgetList(find.byType(HiveComb)).length, greaterThan(rows));
   });
 
   testWidgets('a refusal is told, and it can be tried again', (tester) async {

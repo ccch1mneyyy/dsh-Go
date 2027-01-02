@@ -187,6 +187,16 @@ void main() {
     expect(kept.where((each) => each.id.startsWith('no ')), isEmpty);
   });
 
+  test('however many are still to come, all of them stay', () async {
+    for (var i = 0; i < 230; i++) {
+      later(plain('wait$i', {}));
+    }
+    later(plain('over', {'state': 'done'}));
+    here();
+    await watch.start();
+    expect((await seen()).later.map((each) => each.id), [for (var i = 0; i < 230; i++) 'wait$i']);
+  });
+
   test('taken back under its own name: a request has an id already', () async {
     here();
     await watch.start();

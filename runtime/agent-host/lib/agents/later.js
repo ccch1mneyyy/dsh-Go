@@ -46,7 +46,7 @@ export class Later {
   #file;
   #logger;
   #clock;
-  #things = new Map(); // id -> { task, busy, retryAt, missing, root, ask }; only `task` is kept
+  #things = new Map(); // id -> { task, unkept, busy, retryAt, missing, root, ask, chain }; only `task` is kept
   #writing = Promise.resolve();
   #timer;
   #looking = false;
@@ -93,8 +93,9 @@ export class Later {
       if (task.owed === 'gone') task.owed = 'send';
     }
     for (const task of before) {
-      // What it led to is not known; something has to be left to see to it.
-      Object.assign(task, { why: 'the host restarted while it was under way', owed: 'send', spent: Math.floor(task.limit / 2) });
+      // What it asked is not known; what it set is, and has its share already. Something has to be left to see to it.
+      const shared = tasks.reduce((sum, { parent, limit }) => sum + (parent === task.id ? limit : 0), 1);
+      Object.assign(task, { why: 'the host restarted while it was under way', owed: 'send', spent: Math.min(task.limit, Math.max(Math.floor(task.limit / 2), shared)) });
       this.#turn(task, 'interrupted');
     }
     if (before.length > 0) await this.#save();
@@ -175,7 +176,8 @@ export class Later {
     }
     // Only what the person's own turn sets has a budget of its own.
     let limit = BUDGET;
-    if (ctx !== root || root.room || root.later) {
+    const shares = ctx !== root || root.room || root.later;
+    if (shares) {
       const left = (root.limit ?? BUDGET) - root.spent - (root.lent ?? 0);
       if (left < 1) throw new PeerError('this request has no asks between agents left, so nothing can be set for later. Stop here, and tell the person what is left');
       limit = Math.min(root.room ? ROOM_SHARE : BUDGET, Math.max(1, Math.floor(left / 2)));
@@ -185,12 +187,15 @@ export class Later {
     do id = `l${randomBytes(4).readUInt32BE().toString(36)}`; while (this.#things.has(id));
     const time = this.#clock.now(), allow = allowOf(ctx);
     const task = { id, when: at, to: target.to, toLabel: target.label ?? target.to.split('/')[0], text: message.trim(), state: 'waiting', by: key,
-      byLabel: self?.label ?? key.split('/')[0], time, changed: time, gen, limit, cwd: self?.cwd, toCwd: target.cwd, ...(allow ? { allow } : {}) };
-    this.#things.set(id, { task });
+      byLabel: self?.label ?? key.split('/')[0], time, changed: time, gen, limit, cwd: self?.cwd, toCwd: target.cwd, ...(allow ? { allow } : {}), ...(root.task ? { parent: root.task } : {}) };
+    const thing = { task, unkept: true };
+    this.#things.set(id, thing);
     try { await this.#save(); } catch (error) {
       this.#things.delete(id);
+      if (shares) root.spent -= limit;
       throw new PeerError(`it could not be kept, so it is not set (${error.message})`);
     }
+    thing.unkept = false;
     this.#tell(task);
     this.look();
     return `${id} is set: ${task.to === key ? 'you are' : `${task.toLabel} (${task.to}) is`} sent this ${this.#whenWords(at)}. ${task.to === key ? 'End your turn when you are done; you are woken then.' : 'Its answer comes back to you, also when this conversation is closed by then.'} Take it back with cancel: "${id}".`;
@@ -312,6 +317,7 @@ export class Later {
     let changed = false, next = Infinity;
     for (const thing of [...this.#things.values()]) {
       const { task } = thing;
+      if (thing.unkept) continue;
       if (task.state === 'waiting' && !task.due) changed = this.#dueNow(thing, now) || changed;
       if (task.state === 'waiting') {
         next = now + LOOK;
@@ -423,7 +429,8 @@ export class Later {
     await new Promise(resolve => { setImmediate(resolve); });
     const { task, root } = thing;
     if (this.#disposed || task.state !== 'sent') return;
-    Object.assign(thing, { ask: undefined, root: undefined, wait: undefined, retryAt: undefined });
+    // Whoever did it may still be going on: what comes of the result draws on the same budget.
+    Object.assign(thing, { chain: root, ask: undefined, root: undefined, wait: undefined, retryAt: undefined });
     Object.assign(task, { spent: root.spent, ...(result === undefined ? {} : { result, owed: 'send' }) });
     if (state !== 'answered') task.why = why || (state === 'unanswered' ? 'it ended its turn without answering' : state);
     this.#turn(task, state === 'answered' ? 'done' : 'failed');
@@ -436,8 +443,8 @@ export class Later {
     this.#turn(task, 'failed');
   }
 
-  #root({ limit, gen, allow }, spent) {
-    return { spent, limit, later: gen, ...(allow ? { with: { allow } } : {}) };
+  #root({ id, limit, gen, allow }, spent) {
+    return { spent, limit, later: gen, task: id, ...(allow ? { with: { allow } } : {}) };
   }
 
   /** Bring it home: to the session that set it, opened again if need be. */
@@ -458,7 +465,7 @@ export class Later {
     };
     try {
       await this.#peers.rouse(task.by, task.cwd, {
-        ctx: this.#root(task, task.spent ?? task.limit), text: () => this.#reportWords(task), stale: () => !task.owed,
+        ctx: thing.chain ?? this.#root(task, task.spent ?? task.limit), text: () => this.#reportWords(task), stale: () => !task.owed,
         took: () => { thing.busy = false; task.owed = undefined; this.#keep(); },
         // It may have been read: once more would be another turn for the same thing.
         lost: (why, unknown) => { if (unknown) { thing.busy = false; task.owed = 'unsure'; this.#keep(); } else again(new Error(why)); },

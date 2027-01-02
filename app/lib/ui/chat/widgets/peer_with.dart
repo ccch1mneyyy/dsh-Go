@@ -10,6 +10,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../l10n/l10n.dart';
 import '../../../state/artifacts.dart' show artifactKindOf;
 import '../../../state/handed_files.dart';
+import '../../common/keyboard_press.dart';
 import '../../common/pressable.dart';
 import '../../session/workspace_files.dart' show formatBytes;
 import '../../theme/app_icons.dart';
@@ -27,6 +28,8 @@ String peerAllowLabel(L10n l10n, PeerAllow allow) => switch (allow) {
 
 /// The marks of what comes with the words and its text stand in two columns, here and in [PeerFiles].
 const _mark = 16.0, _gap = 8.0;
+
+const _ring = RoundedSuperellipseBorder(borderRadius: BorderRadius.all(Radius.circular(AppShape.xs)));
 
 /// What the person said, by their own mark. The first lines of it; a tap shows the rest.
 class PeerOwnWords extends StatefulWidget {
@@ -83,15 +86,17 @@ class _PeerOwnWordsState extends State<PeerOwnWords> {
             ],
           ],
         );
+        void toggle() => setState(() => _open = !_open);
         return Semantics(
           label: context.l10n.peersOwnWords,
           button: long,
           expanded: long ? _open : null,
           child: long
-              ? GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: () => setState(() => _open = !_open),
-                  child: row,
+              ? KeyboardPress(
+                  onPress: toggle,
+                  shape: _ring,
+                  gap: 4,
+                  child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: toggle, child: row),
                 )
               : row,
         );
@@ -165,7 +170,14 @@ class _PeerFileRow extends ConsumerWidget {
         ],
       ),
     );
-    return open == null ? row : Pressable(onTap: open, semanticLabel: file.name, child: row);
+    return open == null
+        ? row
+        : KeyboardPress(
+            onPress: open,
+            shape: _ring,
+            gap: 4,
+            child: Pressable(onTap: open, semanticLabel: file.name, child: row),
+          );
   }
 }
 

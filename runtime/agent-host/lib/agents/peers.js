@@ -18,7 +18,7 @@
 // ask like any other with an `origin`, and takes part of the asker's budget with it.
 import { cardLine } from './device-card.js';
 import { shareError } from './peer-shares.js';
-import { checkedQuote, extraOf, narrowed, plain, shareOf, withBlock } from './peer-with.js';
+import { allowOf, checkedQuote, extraOf, narrowed, plain, shareOf, withBlock } from './peer-with.js';
 
 export const BUDGET = 20;
 const WAIT_MS = 150_000;
@@ -40,6 +40,10 @@ export class PeerError extends Error {}
 
 const sessionIdOf = key => key.slice(key.indexOf('/') + 1);
 const hostOf = address => address.slice(address.lastIndexOf('@') + 1);
+
+/** How far an agent was told to go, when that is short of everything: a room has no way to pass it on. */
+const boundOf = ctx => { const allow = allowOf(ctx); return allow === 'publish' ? undefined : allow; };
+export const unbounded = bound => new PeerError(`you were asked to go as far as "${bound}", and a room does not pass that on. Send to one member (room/…/<seat>) instead`);
 
 // Authentication and transport failures leave the saved conversation intact.
 export function missingPeerSession(key, error) {
@@ -419,7 +423,12 @@ export class Peers {
       case 'send': return this.#send(party, args, signal);
       case 'wait': return this.#wait(party, args, signal);
       case 'read': return this.#read(key, args, signal);
-      case 'work': if (this.rooms) return plain(await this.rooms.work(key, args)); break;
+      case 'work': {
+        if (!this.rooms) break;
+        const bound = boundOf(party.turn.held.findLast(open) ?? party.turn.ctx);
+        if (bound && (args.add !== undefined || args.invite !== undefined || args.title !== undefined)) throw unbounded(bound);
+        return plain(await this.rooms.work(key, args));
+      }
       case 'later': if (this.later) return this.later.call(key, args, party.turn.held.findLast(open) ?? (party.turn.ctx ??= { spent: 0 }));
     }
     throw new PeerError(`unknown tool ${tool}`);
@@ -492,7 +501,7 @@ export class Peers {
       checkSender(member);
       if (member === undefined) {
         if (Object.keys(extra).length > 0) throw new PeerError('quote, allow, share and files go to one member, not to a whole room; send to room/…/<seat>');
-        return this.rooms.post(party.key, to, message, { wake: expectReply });
+        return this.rooms.post(party.key, to, message, { wake: expectReply, bound: boundOf(ctx) });
       }
       if (this.#away(member)) as = this.rooms.nameIn(to, party.key);
       to = member;
@@ -539,6 +548,7 @@ export class Peers {
       // Given up before they are there: without its files the note is not left either.
       const arrived = arrival && await this.#arrived(arrival, signal).catch(error => {
         this.others.drop(files);
+        if (share) this.#unshare(share);
         throw signal?.aborted ? error : new PeerError(`nothing was left for ${this.#name(key)}: ${error.message}`);
       });
       if (arrived === false) return `Left for ${this.#name(key)}; its host has not confirmed the files yet.${readable}`;

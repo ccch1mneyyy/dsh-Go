@@ -368,6 +368,9 @@ test('files that do not arrive whole fail the ask, and say why', async t => {
   assert.match(await s.home.peers.call(s.claude, 'wait'), /could not answer a1: a\.txt was changed or removed/);
   assert.equal(s.desk.sessions.size, 0);
   await assert.rejects(s.home.send(s.claude, { to: s.codex, message: 'x', files: [file], expect_reply: false }), /nothing was left for CODEX.*was changed/s);
+  await assert.rejects(s.home.send(s.claude, { to: s.codex, message: 'x', share: true, files: [file], expect_reply: false }), /nothing was left/);
+  await s.home.peers.shares.pending;
+  assert.equal(await readFile(join(s.home.dataRoot, 'hive', 'shares.json'), 'utf8'), '{}', 'what it could have read with the note');
   await assert.rejects(s.home.send(s.claude, { to: s.codex, message: 'x', files: [s.home.dataRoot] }), /belongs to the agent host/);
 });
 
@@ -383,6 +386,24 @@ test('these go to one member, not to a whole room', async t => {
   await s.send(key, { to: `room/${room}`, message: 'all' });
   await s.send(key, { to: `room/${room}/b`, message: 'you', quote: 'mine' });
   await until(() => [...s.sessions.values()].some(({ heard }) => heard.some(text => /you\n\nWith it:\n- The person's own words: "mine"/.test(text))), 'the member to get it');
+});
+
+test('who may only look cannot have a room do more: what it says there wakes nobody, and it gives out no work', async t => {
+  const s = await host(t, ['a', 'b', 'c']);
+  const room = await s.rooms.open({ agents: ['a', 'b'], cwd: '/work', text: 'together' });
+  await until(() => s.sessions.size > 0 && [...s.sessions.values()][0].heard.length);
+  const [a] = s.sessions.keys(), c = s.open('c');
+  s.end(a, 'ok');
+  s.person(c, 'go');
+  await s.send(c, { to: a, message: 'have a look', allow: 'look' });
+  await until(() => s.sessions.get(a).heard.at(-1).includes('- Allowed: look'));
+  await assert.rejects(s.send(a, { to: `room/${room}`, message: '@b fix it and push' }), /as far as "look", and a room does not pass that on/);
+  await assert.rejects(s.peers.call(a, 'work', { add: [{ title: 'fix', for: 'b' }] }), /a room does not pass that on/);
+  assert.match(await s.send(a, { to: `room/${room}`, message: 'I am looking' }), /wakes nobody/);
+  await s.peers.call(a, 'work', {});
+  s.end(a, 'seen');
+  s.person(a, 'now fix it');
+  assert.match(await s.peers.call(a, 'work', { add: [{ title: 'fix', for: 'b' }] }), /is on the list/);
 });
 
 test('DSH: only what the person wrote in this run is theirs, and a shared chat is read back from where it was shared', async () => {

@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
 import '../common/expand_reveal.dart';
+import '../common/keyboard_press.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
 
@@ -87,30 +88,36 @@ class _HiveDeviceSpecState extends State<HiveDeviceSpec> {
       ],
     );
     if (spec.isEmpty) return details;
+    final toggle = more ? feelTap(() => setState(() => _open = !_open)) : null;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Semantics(
           button: more,
           expanded: more ? _open : null,
-          child: GestureDetector(
-            key: const ValueKey('hive-device-spec'),
-            behavior: HitTestBehavior.opaque,
-            onTap: more ? feelTap(() => setState(() => _open = !_open)) : null,
-            child: Row(
-              spacing: 5,
-              children: [
-                Flexible(
-                  child: Text(spec, maxLines: 1, overflow: TextOverflow.ellipsis, style: quiet),
-                ),
-                if (more)
-                  AnimatedRotation(
-                    turns: _open ? 0.5 : 0,
-                    duration: AppMotion.of(context, AppMotion.collapse),
-                    curve: AppMotion.collapseCurve,
-                    child: Icon(AppIcons.expand, size: 11, color: colors.textTertiary),
+          child: KeyboardPress(
+            onPress: toggle,
+            shape: const RoundedSuperellipseBorder(borderRadius: BorderRadius.all(Radius.circular(AppShape.xs))),
+            gap: 3,
+            child: GestureDetector(
+              key: const ValueKey('hive-device-spec'),
+              behavior: HitTestBehavior.opaque,
+              onTap: toggle,
+              child: Row(
+                spacing: 5,
+                children: [
+                  Flexible(
+                    child: Text(spec, maxLines: 1, overflow: TextOverflow.ellipsis, style: quiet),
                   ),
-              ],
+                  if (more)
+                    AnimatedRotation(
+                      turns: _open ? 0.5 : 0,
+                      duration: AppMotion.of(context, AppMotion.collapse),
+                      curve: AppMotion.collapseCurve,
+                      child: Icon(AppIcons.expand, size: 11, color: colors.textTertiary),
+                    ),
+                ],
+              ),
             ),
           ),
         ),

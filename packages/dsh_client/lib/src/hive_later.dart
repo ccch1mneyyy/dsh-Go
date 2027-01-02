@@ -118,6 +118,7 @@ void _hearLater(Map<String, HiveLater> kept, Object? json) {
   kept[id] = later;
   if (kept.length > _mostLater) {
     bool over(HiveLater each) => each.state != HiveLaterState.waiting && each.state != HiveLaterState.sent;
-    kept.remove((kept.values.where(over).firstOrNull ?? kept.values.first).id);
+    // One still to come stays: it runs all the same, and here is where it can be taken back.
+    kept.remove(kept.values.where(over).firstOrNull?.id);
   }
 }

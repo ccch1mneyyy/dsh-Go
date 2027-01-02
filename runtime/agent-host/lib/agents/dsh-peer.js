@@ -40,7 +40,9 @@ export function mountDshPeer(ctx, { getPeers, wanted, skips = () => false, peerD
   // Conversations that were peers in this run and are closed now: only these may be opened again by
   // address. Any other on disk is the person's own, which no agent may open by naming it.
   const left = new Set();
-  const missing = found => !found?.agent && !found?.session && (!found?.error || /not[-_ ]?found/i.test(String(found.error.code ?? found.error.message ?? '')));
+  // Its preset may be what is not found: the conversation is still there then.
+  const missing = found => !found?.agent && !found?.session && (!found?.error
+    || (found.error.code === undefined ? /not[-_ ]?found/i.test(String(found.error.message ?? '')) : /^(?:session\/)?not[-_]found$/i.test(found.error.code)));
 
   const ensureAgent = async key => {
     const existing = liveAgent(key);

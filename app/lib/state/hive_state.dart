@@ -1134,10 +1134,15 @@ class HiveModel {
       if (state == null) return null;
       final [key, ...rest] = later.to.split('@');
       final parts = key.split('/');
-      final home = rest.isEmpty ? device : deviceOf(rest.last);
       final seat = parts.length == 3 && parts.first == 'room'
           ? rooms.where((room) => room.id == parts[1]).firstOrNull?.view.seats[parts[2]]
           : null;
+      // A member's address does not say where it is; its seat does.
+      final home = seat != null
+          ? deviceOf(seat.node)
+          : rest.isEmpty
+          ? device
+          : deviceOf(rest.last);
       final agent = seat?.agent ?? (parts.first == 'room' ? '' : parts.first);
       return HiveLaterItem(
         id: '${device.at}/${later.id}',
