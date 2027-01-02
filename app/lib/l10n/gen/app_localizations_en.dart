@@ -4049,6 +4049,16 @@ class L10nEn extends L10n {
   String get agentLimitsIdleNow => 'At once';
 
   @override
+  String get agentLimitsIdleNever => 'Never';
+
+  @override
+  String get agentLimitsIdleNeverHint => 'When too many are running, the longest idle one still ends first';
+
+  @override
+  String get agentLimitsIdleNeverUnsupported =>
+      'This host doesn\'t support “Never” yet. Update DSH Go there and try again';
+
+  @override
   String agentLimitsIdleMinutes(int minutes) {
     String _temp0 = intl.Intl.pluralLogic(minutes, locale: localeName, other: '$minutes minutes', one: '1 minute');
     return '$_temp0';

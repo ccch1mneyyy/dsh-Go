@@ -3941,6 +3941,15 @@ class L10nKo extends L10n {
   String get agentLimitsIdleNow => '즉시';
 
   @override
+  String get agentLimitsIdleNever => '종료 안 함';
+
+  @override
+  String get agentLimitsIdleNeverHint => '동시 실행 수가 가득 차면 가장 오래 쓰지 않은 대화부터 종료돼요';
+
+  @override
+  String get agentLimitsIdleNeverUnsupported => '이 호스트는 아직 ‘종료 안 함’을 지원하지 않아요. 호스트의 DSH Go를 업데이트한 뒤 다시 시도해 주세요';
+
+  @override
   String agentLimitsIdleMinutes(int minutes) {
     String _temp0 = intl.Intl.pluralLogic(minutes, locale: localeName, other: '$minutes분');
     return '$_temp0';

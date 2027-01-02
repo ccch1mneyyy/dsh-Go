@@ -4101,6 +4101,15 @@ class L10nEs extends L10n {
   String get agentLimitsIdleNow => 'De inmediato';
 
   @override
+  String get agentLimitsIdleNever => 'Nunca';
+
+  @override
+  String get agentLimitsIdleNeverHint => 'Al llegar al límite, se cierra primero el chat que lleva más tiempo inactivo';
+
+  @override
+  String get agentLimitsIdleNeverUnsupported => 'Este host aún no admite «Nunca». Actualiza DSH Go allí y reintenta';
+
+  @override
   String agentLimitsIdleMinutes(int minutes) {
     String _temp0 = intl.Intl.pluralLogic(minutes, locale: localeName, other: '$minutes minutos', one: '1 minuto');
     return '$_temp0';

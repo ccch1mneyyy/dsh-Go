@@ -37,8 +37,10 @@ class AgentImageStrip extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final (session, asleep, opening, connected) = ref.watch(
-      agentChatProvider.select((v) => (v.session?.key, v.asleep && v.error == null, v.opening, v.connected)),
+    final (session, asleep, opening, connected, unanswered) = ref.watch(
+      agentChatProvider.select(
+        (v) => (v.session?.key, v.asleep && v.error == null, v.opening, v.connected, v.unanswered),
+      ),
     );
     if (!connected) return Text(context.l10n.chatReconnecting);
     if (session == null) {
@@ -47,13 +49,13 @@ class AgentImageStrip extends ConsumerWidget {
       // explicit action, just like the wake button above the composer.
       return Align(
         alignment: AlignmentDirectional.centerStart,
-        child: asleep && ref.watch(agentBackendsConnectionProvider) != null
+        child: asleep && !unanswered && ref.watch(agentBackendsConnectionProvider) != null
             ? TextButton.icon(
                 icon: const Icon(AppIcons.image),
                 label: Text(context.l10n.agentWakeForImages),
                 onPressed: () => unawaited(ref.read(agentChatProvider.notifier).wake()),
               )
-            : Text(context.l10n.agentAsleep),
+            : Text(unanswered ? context.l10n.commonNotConnected : context.l10n.agentAsleep),
       );
     }
     return SizedBox(

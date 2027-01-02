@@ -3937,6 +3937,15 @@ class L10nJa extends L10n {
   String get agentLimitsIdleNow => '即時';
 
   @override
+  String get agentLimitsIdleNever => '終了しない';
+
+  @override
+  String get agentLimitsIdleNeverHint => '同時実行数の上限に達すると、最も長く使っていないものから終了します';
+
+  @override
+  String get agentLimitsIdleNeverUnsupported => 'このホストは「終了しない」にまだ対応していません。ホスト上の DSH Go を更新してからお試しください';
+
+  @override
   String agentLimitsIdleMinutes(int minutes) {
     String _temp0 = intl.Intl.pluralLogic(minutes, locale: localeName, other: '$minutes分');
     return '$_temp0';
