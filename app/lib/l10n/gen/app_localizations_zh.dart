@@ -3935,6 +3935,15 @@ class L10nZh extends L10n {
   String get agentLimitsIdleNow => '立即';
 
   @override
+  String get agentLimitsIdleNever => '永不';
+
+  @override
+  String get agentLimitsIdleNeverHint => '同时运行的对话满了，仍会先结束最久没用的';
+
+  @override
+  String get agentLimitsIdleNeverUnsupported => '这台主机还不支持「永不」，更新主机上的 DSH Go 后再试';
+
+  @override
   String agentLimitsIdleMinutes(int minutes) {
     String _temp0 = intl.Intl.pluralLogic(minutes, locale: localeName, other: '$minutes 分钟');
     return '$_temp0';

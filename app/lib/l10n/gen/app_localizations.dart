@@ -7261,6 +7261,24 @@ abstract class L10n {
   /// **'立即'**
   String get agentLimitsIdleNow;
 
+  /// No description provided for @agentLimitsIdleNever.
+  ///
+  /// In zh, this message translates to:
+  /// **'永不'**
+  String get agentLimitsIdleNever;
+
+  /// No description provided for @agentLimitsIdleNeverHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'同时运行的对话满了，仍会先结束最久没用的'**
+  String get agentLimitsIdleNeverHint;
+
+  /// No description provided for @agentLimitsIdleNeverUnsupported.
+  ///
+  /// In zh, this message translates to:
+  /// **'这台主机还不支持「永不」，更新主机上的 DSH Go 后再试'**
+  String get agentLimitsIdleNeverUnsupported;
+
   /// No description provided for @agentLimitsIdleMinutes.
   ///
   /// In zh, this message translates to:

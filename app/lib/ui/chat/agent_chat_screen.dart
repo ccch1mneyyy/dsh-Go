@@ -1045,21 +1045,21 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
         ? questionText(question)
         : _spoken;
     // What is starting: an asleep conversation's agent again, a new chat's, or
-    // a conversation of which nothing is here yet. Asking the Host whether a
-    // conversation runs there, with its rows already on screen, says nothing.
+    // a conversation still asked for. Its rows may be here already, but until
+    // the Host answers it is not asleep, and the composer waits.
     final starting = !view.opening
         ? null
         : view.waking
         ? l10n.agentWaking
         : view.saved == null
         ? l10n.chatStarting
-        : view.loading
-        ? l10n.agentOpeningSession
-        : null;
+        : l10n.agentOpeningSession;
     final status = !view.connected
         ? HeaderStatus(StatusTone.warn, l10n.chatReconnecting)
         : starting != null
         ? HeaderStatus(StatusTone.busy, starting)
+        : view.unanswered
+        ? HeaderStatus(StatusTone.warn, l10n.commonNotConnected)
         // No process on the Host: the next message starts its agent again.
         : view.session == null && view.saved != null
         ? HeaderStatus(StatusTone.idle, l10n.agentAsleep)
@@ -1299,8 +1299,9 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
                                 if (showMode) AgentModeCapsule(view: modes),
                                 if (canWake)
                                   TextButton(
-                                    onPressed: () => unawaited(controller.wake()),
-                                    child: Text(l10n.agentWake),
+                                    onPressed: () =>
+                                        unawaited(view.unanswered ? controller.retry() : controller.wake()),
+                                    child: Text(view.unanswered ? l10n.commonRetry : l10n.agentWake),
                                   ),
                               ],
                             ),
