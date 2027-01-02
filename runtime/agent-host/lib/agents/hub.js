@@ -47,10 +47,14 @@ import { Asks, permissionOf } from './asks.js';
 import { AgentError } from './errors.js';
 import { createHandoff } from './handoff.js';
 import { decodeImages, dimensions, imageLimits, StagedImages } from './image-input.js';
+import { Later } from './later.js';
 import { AgentLogin } from './login.js';
+import { DeviceCard } from './device-card.js';
 import { Neighbours } from './neighbours.js';
+import { PeerFiles } from './peer-files.js';
 import { PeerServer } from './peer-server.js';
 import { PeerDefaults } from './peer-defaults.js';
+import { PeerShares } from './peer-shares.js';
 import { deleteOpenCodeSession, dshScratch, effortOf, ModelDiscovery, sessionMenu } from './model-discovery.js';
 import { choices, ModelMenus } from './model-menus.js';
 import { Peers } from './peers.js';
@@ -113,9 +117,15 @@ const notesOf = event => {
 };
 const textOf = event => (event.blocks ?? []).filter(block => block.type === 'text').map(block => block.text).join('');
 /** User/assistant messages extracted from a live log or saved preview, for peer `read`. */
-const peerMessagesOf = events => events.flatMap(event => {
+// `own`: the person wrote it, as far as this run can tell. Only what came in by `submit` counts: history an agent
+// tells again does not say who wrote it. `aside`: neither the person nor an agent said it.
+const peerMessagesOf = (events, submissions) => events.flatMap(event => {
   if (event.parentCallId !== undefined) return [];
-  if (event.type === 'user.message') return [{ id: event.id, who: 'asked', text: event.text }];
+  if (event.type === 'user.message') {
+    const aside = event.source !== undefined && event.source !== 'user';
+    const own = !aside && submissions?.has(event.id) && !event.id.startsWith('peer-');
+    return [{ id: event.id, who: 'asked', text: event.text, ...(own ? { own } : {}), ...(aside ? { aside } : {}) }];
+  }
   const text = event.type === 'assistant.message' ? textOf(event) : '';
   return text ? [{ id: event.anchor ?? event.attemptId, who: 'said', text }] : [];
 });
@@ -327,8 +337,14 @@ export class AgentHub {
       this.#webDsh = nativeDsh?.available;
       this.#dshAgent = !nativeDsh || !!this.#webDsh;
       this.#peerServer = new PeerServer(this.#peers, dataRoot);
-      this.#peers.rooms = new Rooms({ node: this.node, peers: this.#peers, dataRoot, logger, phone: this.#phone });
+      this.#peers.rooms = new Rooms({ node: this.node, peers: this.#peers, dataRoot, logger, phone: this.#phone,
+        card: new DeviceCard({ phone: this.#phone, env: () => (this.#cliEnv.lastResolvedAt ? this.#cliEnv.cachedEnv() : undefined) }) });
       this.#peers.folder = path => this.#folder(path);
+      this.#peers.shares = new PeerShares(dataRoot);
+      // Before Neighbours: what it hears may already bring files.
+      this.#peers.files = new PeerFiles({ node: this.node, dataRoot, logger });
+      void this.#peers.files.clean().catch(error => logger?.warn?.(`handoff: ${error.message}`));
+      this.#peers.later = new Later({ peers: this.#peers, node: this.node, dataRoot, logger });
       this.#neighbours = new Neighbours({ node: this.node, peers: this.#peers, rooms: this.#peers.rooms, logger, menu: (agent, options) => this.discoverMenu(agent, options) });
     }
     this.#reaper = setInterval(() => this.#reap(), 60_000);
@@ -2435,7 +2451,10 @@ export class AgentHub {
     this.#latestDetection.clear();
     this.#catalogs.clear();
     clearInterval(this.#reaper);
+    // Before its sessions are closed: what runs now was interrupted, it did not fail.
+    const laterStopped = this.#peers?.later.dispose();
     this.#neighbours?.dispose();
+    this.#peers?.rooms.card.dispose();
     this.#stopInstall.abort();
     const probes = [...this.#detecting, ...this.#querying, ...this.#discovery.pending];
     let probeTimer;
@@ -2449,6 +2468,9 @@ export class AgentHub {
     await Promise.all(this.#closing);
     await this.#gateway?.close().catch(() => {});
     await this.#peerServer?.close();
+    await this.#peers?.files.dispose();
+    await this.#peers?.shares.pending;
+    await laterStopped;
     await this.#peers?.rooms.dispose();
     for (const uploads of this.#uncleanedUploads) this.#disposeUploads(uploads);
     await Promise.all([...this.#uncleaned].map(staged => staged.dispose()));
@@ -2889,7 +2911,7 @@ export class AgentHub {
       refusedModel: key => live(key)?.refusedModel,
       sessions: () => [...this.#live.values()].map(describe),
       read: async key => {
-        if (live(key)) return peerMessagesOf(logOf(live(key)));
+        if (live(key)) return peerMessagesOf(logOf(live(key)), live(key).submissions);
         if (this.#closedLogs.has(key)) return this.#closedLogs.get(key).messages;
         const slash = key.indexOf('/');
         if (slash <= 0 || slash === key.length - 1) return undefined;
@@ -2975,7 +2997,8 @@ export class AgentHub {
     for (const event of batch) {
       if (event.parentCallId !== undefined) continue;
       if (event.type === 'turn.start') this.#peers.started(key);
-      else if (event.type === 'user.message') this.#peers.took(key, event.id);
+      // A summary, a hook or a command's output also comes as one, and nobody said it.
+      else if (event.type === 'user.message') { if ((event.source ?? 'user') === 'user') this.#peers.took(key, event.id); }
       else if (event.type === 'assistant.message') this.#peers.said(key, textOf(event));
       else if (event.type === 'tool.call') this.#peers.doing(key, event.name, event.argsJson, event.presentation?.title);
       else if (event.type === 'todo.write') this.#peers.planned(key, event.items);
