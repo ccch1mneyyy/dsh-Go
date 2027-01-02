@@ -52,6 +52,7 @@ class ImageShelfState extends State<ImageShelf> {
   bool _hovered = false;
   ShelfRoom? _room;
   late bool _near = !widget.compact;
+  final _tiles = <int, GlobalKey>{};
 
   @override
   void initState() {
@@ -73,7 +74,7 @@ class ImageShelfState extends State<ImageShelf> {
   });
 
   Widget _item(BuildContext context, int index, ShelfRoom room) => KeyedSubtree(
-    key: GlobalObjectKey((this, index)),
+    key: _tiles.putIfAbsent(index, GlobalKey.new),
     child: _near
         ? widget.itemBuilder(context, index, room)
         : ImageTile(name: context.l10n.chatImage, image: null, room: room, natural: widget.sizeOf(index)),
@@ -116,7 +117,7 @@ class ImageShelfState extends State<ImageShelf> {
     position.jumpTo(middle.clamp(position.minScrollExtent, position.maxScrollExtent));
     // Exactly, once it is laid out: the sizes before it may have been guesses.
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      final tile = GlobalObjectKey((this, index)).currentContext?.findRenderObject();
+      final tile = _tiles[index]?.currentContext?.findRenderObject();
       if (mounted && tile != null) position.ensureVisible(tile, alignment: 0.5);
     });
   }
