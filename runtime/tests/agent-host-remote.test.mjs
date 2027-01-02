@@ -32,7 +32,7 @@ import {
 import {
   computePairingProof, computePairingProofKey, normalizeServerUrl, RemoteServerApi,
 } from '../agent-host/lib/remote/server-api.js';
-import { fitWindow } from '../agent-host/lib/remote/transfers.js';
+import { fitWindow, Transfers } from '../agent-host/lib/remote/transfers.js';
 import { startAgentHost } from '../agent-host/lib/server.js';
 import { acceptUpgrade } from '../agent-host/lib/ws.js';
 
@@ -2380,7 +2380,23 @@ test('fitWindow keeps the newest messages that fit, cut where DSH would cut', ()
   // A message is never parted from the events it was built from, nor left out because of its own size.
   const grouped = [message(20, 400), record(21, 'tool/result', 10), message(22, 400, { sourceEventSeqs: [21] }), message(23, 400)];
   assert.deepEqual(seqs(fitWindow({ records: grouped }, 1200)), [21, 22, 23]);
+  const complete = { records: [record(10, 'tool/result', 400), message(11, 400), message(12, 400, { sourceEventSeqs: [10] })], hasMore: false };
+  assert.equal(fitWindow(complete, 1000), complete);
   assert.deepEqual(seqs(fitWindow({ records: [message(30, 10), message(31, 5000), record(32, 'turn/end', 10)] }, 1000)), [31, 32]);
+});
+
+test('Transfers checks each chunk and drops a reply its client stopped waiting for', () => {
+  const transfers = new Transfers();
+  const request = Buffer.from('{"a":1}');
+  const data = request.toString('base64');
+  transfers.open({ transferId: 'a', totalBytes: request.length });
+  assert.throws(() => transfers.chunk({ transferId: 'a', index: 0, data: Buffer.alloc(1024).toString('base64') }), { code: 'INVALID_MESSAGE' });
+  transfers.chunk({ transferId: 'a', index: 0, data });
+  assert.equal(transfers.awaited('a'), true);
+  assert.deepEqual(transfers.take('a'), { a: 1 });
+  assert.equal(transfers.awaited('a'), true);
+  transfers.close({ transferId: 'a' });
+  assert.equal(transfers.awaited('a'), false);
 });
 
 test('a large chat opens on its newest messages and pages back; oversized replies fail alone', TIMEOUT, async t => {

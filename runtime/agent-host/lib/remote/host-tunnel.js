@@ -1132,7 +1132,7 @@ export class HostTunnel extends EventEmitter {
       const response = await this.#dispatchUnary(conn, request.endpoint, request.payload?.args ?? {});
       const bytes = Buffer.from(JSON.stringify(response), 'utf8');
       if (bytes.length <= INLINE_BYTES) return respond({ kind: 'inline', response });
-      if (conn.closed) return;
+      if (!conn.transfers.awaited(transferId)) return;
       const descriptor = conn.transfers.hold(bytes, { transferId });
       return descriptor ? respond(descriptor) : reject(TOO_LARGE.code, TOO_LARGE.message);
     }

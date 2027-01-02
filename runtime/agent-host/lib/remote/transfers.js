@@ -21,7 +21,9 @@ export function fitWindow(window, limit = WINDOW_BYTES) {
   let cut = records.length;
   for (let index = records.length - 1; index >= 0; index--) {
     bytes += Buffer.byteLength(JSON.stringify(records[index])) + 1;
-    if (bytes > limit && cut < records.length) return { ...window, records: records.slice(cut), hasMore: true };
+    if (bytes > limit && cut < records.length) {
+      return cut === 0 ? window : { ...window, records: records.slice(cut), hasMore: true };
+    }
     const { type, surfaceOp, seq, sourceEventSeqs = [] } = records[index].event;
     if (!MESSAGE_TYPES.has(type) || surfaceOp !== 'append') continue;
     const start = index - (seq - Math.min(seq, ...sourceEventSeqs));
@@ -31,7 +33,8 @@ export function fitWindow(window, limit = WINDOW_BYTES) {
 }
 
 export class Transfers {
-  #held = new Map(); // transferId -> { bytes, streamId } to read, or { parts, totalBytes } being sent
+  // transferId -> { bytes, streamId } to read, { parts, totalBytes } being sent, or {} while its request runs
+  #held = new Map();
 
   /** Descriptor of `bytes`, or null above what the client accepts. */
   hold(bytes, { transferId = uuidV7(), streamId } = {}) {
@@ -61,18 +64,25 @@ export class Transfers {
     const held = this.#held.get(transferId);
     if (!held?.parts || index !== held.parts.length || typeof data !== 'string'
       || index * CHUNK_BYTES >= held.totalBytes) throw new ProtocolError('Unknown transfer or chunk.');
-    held.parts.push(Buffer.from(data, 'base64'));
+    const part = Buffer.from(data, 'base64');
+    if (part.length !== Math.min(CHUNK_BYTES, held.totalBytes - index * CHUNK_BYTES)) throw new ProtocolError('Invalid chunk length.');
+    held.parts.push(part);
     return { accepted: true, transferId, index };
   }
 
-  /** The complete request a client sent in chunks. */
+  /** The complete request a client sent in chunks. Its id stays reserved for the reply until closed. */
   take(transferId) {
     const held = this.#held.get(transferId);
     this.#held.delete(transferId);
     const bytes = Buffer.concat(held?.parts ?? []);
     if (!held?.parts || bytes.length !== held.totalBytes) throw new ProtocolError('Incomplete transfer.');
-    return JSON.parse(bytes.toString('utf8'));
+    const request = JSON.parse(bytes.toString('utf8'));
+    this.#held.set(transferId, {});
+    return request;
   }
+
+  /** False once the client gave up on the reply: nobody would read or close it. */
+  awaited(transferId) { return this.#held.has(transferId); }
 
   close({ transferId }) {
     this.#held.delete(transferId);
