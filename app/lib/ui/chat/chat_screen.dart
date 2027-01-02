@@ -152,6 +152,7 @@ import 'widgets/activity_strip.dart';
 import 'widgets/attachments.dart';
 import 'widgets/chat_sync_banner.dart';
 import 'widgets/draft_crop.dart';
+import 'widgets/image_ask.dart' show ImageAskScope;
 import 'widgets/notice_row.dart';
 import 'widgets/permission_pill.dart';
 import 'widgets/plus_panel.dart';
@@ -1654,6 +1655,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     if (said != null) showBriefNotice(context, said);
   }
 
+  /// 看图页的「提问」「圈画」:图片放进这个对话的输入框,等人写一句再发。
+  void _askAbout(String sessionId, DraftAttachment picture) {
+    if (!mounted || ref.read(currentSessionProvider) != sessionId) return;
+    _addDrafts([picture]);
+    _focus.requestFocus();
+  }
+
   Future<void> _cropDraft(BuildContext gallery, DraftAttachment original) async {
     if (!mounted || !_drafts.contains(original)) return;
     final owner = ref.read(chatDraftOwnerProvider);
@@ -2629,22 +2637,25 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                                   if (n.depth == 0) _edges.reportBottom(n.metrics);
                                   return false;
                                 },
-                                child: ChatList(
-                                  key: ValueKey(sessionId),
-                                  sessionId: sessionId,
-                                  toTop: _toTop,
-                                  topInset: headerHeight,
-                                  bottomInset: ChatLayout.overlap,
-                                  scrolledUnder: _edges.scrolledUnder,
-                                  onWithdraw: _withdraw,
-                                  onSendNow: _sendNow,
-                                  onEditPrompt: _compose,
-                                  onResend: _resend,
-                                  onQuote: readOnly ? null : (passage) => _quote(sessionId, passage),
-                                  onToast: _composerToast,
-                                  onSwitchModel: readOnly ? null : _switchModel,
-                                  translationHost: translateOnExpand && !readOnly ? host : null,
-                                  offerReplyTranslation: !readOnly,
+                                child: ImageAskScope(
+                                  ask: readOnly ? null : (picture) => _askAbout(sessionId, picture),
+                                  child: ChatList(
+                                    key: ValueKey(sessionId),
+                                    sessionId: sessionId,
+                                    toTop: _toTop,
+                                    topInset: headerHeight,
+                                    bottomInset: ChatLayout.overlap,
+                                    scrolledUnder: _edges.scrolledUnder,
+                                    onWithdraw: _withdraw,
+                                    onSendNow: _sendNow,
+                                    onEditPrompt: _compose,
+                                    onResend: _resend,
+                                    onQuote: readOnly ? null : (passage) => _quote(sessionId, passage),
+                                    onToast: _composerToast,
+                                    onSwitchModel: readOnly ? null : _switchModel,
+                                    translationHost: translateOnExpand && !readOnly ? host : null,
+                                    offerReplyTranslation: !readOnly,
+                                  ),
                                 ),
                               ),
                             ),

@@ -92,6 +92,7 @@ import 'voice/chat_voice.dart';
 import 'voice/voice_controller.dart';
 import 'widgets/activity_strip.dart';
 import 'widgets/attachments.dart';
+import 'widgets/image_ask.dart' show ImageAskScope;
 import 'widgets/notice_row.dart' show ErrorBanner;
 import 'widgets/plus_panel.dart'
     show AttachChoice, ContextChoice, NativeToolChoice, offersImagePaste, pickChatAttachments, showPlusPanel;
@@ -775,6 +776,14 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
     if (said != null) _toast(said);
   }
 
+  /// As the DSH chat's: a picture from the viewer, waiting in this conversation's composer.
+  /// Another one opened beside the viewer takes nothing.
+  ValueChanged<DraftAttachment> _askIn(int conversation) => (picture) {
+    if (!mounted || conversation != _conversation) return;
+    _addDrafts([picture]);
+    _focus.requestFocus();
+  };
+
   void _removeDraft(DraftAttachment a) {
     setState(() {
       _drafts = [
@@ -1160,34 +1169,37 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
                         onNotification: (n) => _onListScroll(n.depth, n.metrics),
                         child: NotificationListener<ScrollNotification>(
                           onNotification: (n) => _onListScroll(n.depth, n.metrics),
-                          child: AgentChatList(
-                            workspace: ref.watch(activeAgentWorkspaceProvider),
-                            items: view.items,
-                            turns: view.turns,
-                            running: view.running,
-                            transcript: view.transcript,
-                            approvals: view.approvals,
-                            questions: view.questions,
-                            pending: view.pending,
-                            onLoadEarlier: view.hasEarlier && view.connected ? controller.loadEarlier : null,
-                            loadingEarlier: view.loadingEarlier,
-                            sessionId: extSessionId,
-                            backend: view.backendId,
-                            onRespond: controller.respond,
-                            onAllowAlways: controller.allowAlways,
-                            onAllowForSession: controller.allowForSession,
-                            onAnswer: controller.answer,
-                            onDismissQuestion: controller.dismissQuestion,
-                            onOpenSubagent: _openLane,
-                            onQuote: _quote,
-                            onSecondLook: ref.watch(secondLookProvider(view.backendId)).isEmpty
-                                ? null
-                                : () => unawaited(_secondLook(view.backendId)),
-                            onOpenTurn: _openProgress,
-                            toTop: _toTop,
-                            // Under the header and the composer, as DSH's list.
-                            topPadding: headerHeight,
-                            bottomPadding: ChatLayout.overlap,
+                          child: ImageAskScope(
+                            ask: _askIn(_conversation),
+                            child: AgentChatList(
+                              workspace: ref.watch(activeAgentWorkspaceProvider),
+                              items: view.items,
+                              turns: view.turns,
+                              running: view.running,
+                              transcript: view.transcript,
+                              approvals: view.approvals,
+                              questions: view.questions,
+                              pending: view.pending,
+                              onLoadEarlier: view.hasEarlier && view.connected ? controller.loadEarlier : null,
+                              loadingEarlier: view.loadingEarlier,
+                              sessionId: extSessionId,
+                              backend: view.backendId,
+                              onRespond: controller.respond,
+                              onAllowAlways: controller.allowAlways,
+                              onAllowForSession: controller.allowForSession,
+                              onAnswer: controller.answer,
+                              onDismissQuestion: controller.dismissQuestion,
+                              onOpenSubagent: _openLane,
+                              onQuote: _quote,
+                              onSecondLook: ref.watch(secondLookProvider(view.backendId)).isEmpty
+                                  ? null
+                                  : () => unawaited(_secondLook(view.backendId)),
+                              onOpenTurn: _openProgress,
+                              toTop: _toTop,
+                              // Under the header and the composer, as DSH's list.
+                              topPadding: headerHeight,
+                              bottomPadding: ChatLayout.overlap,
+                            ),
                           ),
                         ),
                       ),
