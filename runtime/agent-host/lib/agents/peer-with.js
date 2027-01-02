@@ -24,7 +24,7 @@ export function withBlock({ quote, allow, share, files = [] } = {}) {
   const lines = [
     ...(quote ? [`- The person's own words: ${quoted(quote)}`] : []),
     ...(allow ? [`- Allowed: ${ALLOWED[allow]}`] : []),
-    ...(share ? [`- Conversation: read(from: "${share}") shows what was said before this`] : []),
+    ...(share ? [`- Conversation: read(from: "${share}") shows what is said there`] : []),
     ...files.map(({ name, mediaType, size, sha256, path }) => `- File: ${name} (${mediaType}, ${size} bytes, sha256 ${sha256}): ${quoted(path)}`),
   ];
   return lines.length > 0 ? `\n\nWith it:\n${lines.join('\n')}` : '';

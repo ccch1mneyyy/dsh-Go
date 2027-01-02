@@ -381,7 +381,7 @@ const _withAllowed = {
   '- Allowed: change (may change files; do not commit, merge or publish)': PeerAllow.change,
   '- Allowed: publish (may also commit, merge or publish)': PeerAllow.publish,
 };
-final _withShareRe = RegExp(r'^- Conversation: read\(from: "(share/[^"\s]+)"\) shows what was said before this$');
+final _withShareRe = RegExp(r'^- Conversation: read\(from: "(share/[^"\s]+)"\) shows what is said there$');
 final _withFileRe = RegExp(r'^- File: (.+) \(([^,()]+), (\d+) bytes, sha256 ([0-9a-f]{64})\): (".*")$');
 final _handoffRefRe = RegExp(r'[/\\]handoff[/\\]([^/\\]+)[/\\][^/\\]+$');
 

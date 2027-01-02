@@ -73,7 +73,7 @@ function engine(cwd, disk = new Map()) {
   };
   let dispose = () => {};
   return {
-    disk, prompts, asked, create,
+    disk, prompts, asked, create, services, agents,
     ctx: {
       emit() {}, get: key => services[key],
       on: (event, callback) => { callbacks[event] = callback; },
@@ -218,6 +218,27 @@ test('a seat is gone on with after the host and WebDSH restarted; a deleted one 
   assert.match(await s.ask(s.at('dsh/deleted')), /there is no dsh\/deleted any more; to start a new conversation, send to "dsh@/);
   await until(() => !s.listed().includes('dsh/deleted'), 'the deleted one to leave');
   assert.match(await s.ask(s.at('dsh')), /answer of new-/);
+});
+
+test('an ask taken back on its way into WebDSH is stopped there as soon as its turn begins', async t => {
+  const { mac } = await two(t), stopped = [];
+  mac.page.create('one'); mac.page.create('two');
+  for (const id of ['one', 'two']) await mac.hub.peers.join(`dsh/${id}`);
+  const { sessionController } = mac.page.services, held = Promise.withResolvers(), agent = mac.page.agents.get('two');
+  // DSH has the input, its turn has still to begin, and then takes a while.
+  sessionController.prompt = async ({ requestId, content }) => {
+    agent.status = 'running';
+    void held.promise.then(() => { agent.emit('turn/start'); agent.emit('user/message', { source: { kind: 'user', rpcId: requestId }, content }); });
+  };
+  sessionController.cancel = ({ sessionId }) => { stopped.push(sessionId); };
+  mac.hub.peers.started('dsh/one');
+  await mac.hub.peers.call('dsh/one', 'send', { to: 'dsh/two', message: 'delete it' });
+  await until(() => agent.status === 'running', 'the input to be there');
+  await mac.hub.peers.call('dsh/one', 'send', { cancel: 'a1' });
+  await until(() => stopped.length, 'the first stop, for nothing');
+  stopped.length = 0;
+  held.resolve();
+  await until(() => stopped.includes('two'), 'the turn to be stopped');
 });
 
 test('WebDSH gives nothing of a shared conversation without the position it was shared from', async t => {

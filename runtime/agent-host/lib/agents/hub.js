@@ -1923,7 +1923,8 @@ export class AgentHub {
     return { ...settings, phone: this.#phone };
   }
 
-  async submit(key, input, placement = 'turn') {
+  /** `canSubmit` is asked once more right before the backend gets it. */
+  async submit(key, input, placement = 'turn', canSubmit = () => true) {
     const live = this.#require(key);
     live.lastActive = Date.now();
     const fingerprint = createHash('sha256').update(JSON.stringify([placement, input.text, input.images])).digest('hex');
@@ -1941,7 +1942,7 @@ export class AgentHub {
     };
     // Reserve the id before staging or invoking the backend, including synchronous callbacks.
     // Keep it for this live session even after the replay log is trimmed.
-    entry.promise = Promise.resolve().then(() => this.#deliver(live, input, images, placement)).then(result => {
+    entry.promise = Promise.resolve().then(() => this.#deliver(live, input, images, placement, canSubmit)).then(result => {
       record(result.accepted ? 'accepted' : 'refused', { result });
       return result;
     }, error => {
@@ -1955,7 +1956,7 @@ export class AgentHub {
   }
 
   /** Stage the images, then hand the input to the backend unless the session closed or a cancel fences it. */
-  async #deliver(live, input, images, placement) {
+  async #deliver(live, input, images, placement, canSubmit) {
     const refuse = async (reason, staged) => {
       await staged?.release();
       if (live.claiming) { live.claiming = false; this.#notifySlot(); }
@@ -1969,6 +1970,7 @@ export class AgentHub {
     }
     if (this.#live.get(live.key) !== live) return refuse('this session is no longer running on the host', staged);
     if (live.cancellation) return refuse('a cancellation is still unsettled for this session', staged);
+    if (!canSubmit()) return refuse('it was taken back', staged);
     if (kindOf(live.backendId) === 'acp' && (placement === 'followup' || placement === 'steer')) {
       if (live.queue.length > 0 || live.session.status !== 'idle') {
         if (live.queue.length >= MAX_QUEUED) return refuse('too many messages are already waiting for this turn', staged);
@@ -2901,9 +2903,9 @@ export class AgentHub {
       setMode: (key, mode) => this.#preservingPrefs(key, () => this.setMode(key, mode)),
       setModel: (key, model) => this.#preservingPrefs(key, () => this.setModel(key, model)),
       setEffort: (key, effort) => this.#preservingPrefs(key, () => this.setEffort(key, effort)),
-      deliver: (key, clientMessageId, text, pictures = []) => {
+      deliver: (key, clientMessageId, text, pictures = [], canSubmit) => {
         const images = this.#seen(live(key), pictures);
-        return this.submit(key, { text, clientMessageId, ...(images.length > 0 ? { images } : {}) }, 'followup');
+        return this.submit(key, { text, clientMessageId, ...(images.length > 0 ? { images } : {}) }, 'followup', canSubmit);
       },
       stop: key => live(key)?.activeTurn && this.cancel(key, 'user', { instanceId: live(key).instanceId, turnToken: live(key).activeTurn.turnToken }),
       idle: key => live(key) !== undefined && resting(live(key)),

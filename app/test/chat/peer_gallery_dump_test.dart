@@ -57,7 +57,7 @@ String _with({String? own, String? allow, bool share = false, List<String> files
   'With it:',
   if (own != null) "- The person's own words: ${jsonEncode(own)}",
   if (allow != null) '- Allowed: $allow',
-  if (share) '- Conversation: read(from: "share/x1@k3f9a") shows what was said before this',
+  if (share) '- Conversation: read(from: "share/x1@k3f9a") shows what is said there',
   ...files,
 ].join('\n');
 

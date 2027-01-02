@@ -168,7 +168,7 @@ test('everything along, there and back: real files, checked; the conversation re
   const heard = await heardBy(s.desk, 'codex/1'), share = shareIn(heard);
   const path = JSON.parse(/sha256 [0-9a-f]{64}\): (".*")$/m.exec(heard)[1]);
   assert.ok(heard.includes(`\n\ndo it\n\nWith it:\n- The person's own words: "icon blue"\n- Allowed: look (read only; change nothing)\n`
-    + `- Conversation: read(from: "${share}") shows what was said before this\n- File: brief v1.txt (text/plain, ${brief.length} bytes, sha256 ${sha(brief)}): ${JSON.stringify(path)}\n\nWhat you say last`), heard);
+    + `- Conversation: read(from: "${share}") shows what is said there\n- File: brief v1.txt (text/plain, ${brief.length} bytes, sha256 ${sha(brief)}): ${JSON.stringify(path)}\n\nWhat you say last`), heard);
   assert.ok(path.startsWith(join(s.desk.dataRoot, 'handoff')));
   assert.deepEqual(await readFile(path), brief);
 
@@ -397,8 +397,9 @@ test('who may only look cannot have a room do more: what it says there wakes nob
   s.person(c, 'go');
   await s.send(c, { to: a, message: 'have a look', allow: 'look' });
   await until(() => s.sessions.get(a).heard.at(-1).includes('- Allowed: look'));
-  await assert.rejects(s.send(a, { to: `room/${room}`, message: '@b fix it and push' }), /as far as "look", and a room does not pass that on/);
-  await assert.rejects(s.peers.call(a, 'work', { add: [{ title: 'fix', for: 'b' }] }), /a room does not pass that on/);
+  await assert.rejects(s.send(a, { to: `room/${room}`, message: '@b fix it and push' }), /as far as "look", and a room does not keep to that/);
+  await assert.rejects(s.peers.call(a, 'work', { add: [{ title: 'fix', for: 'b' }] }), /a room does not keep to that/);
+  await assert.rejects(s.peers.call(a, 'work', { take: 't1' }), /a room does not keep to that/);
   assert.match(await s.send(a, { to: `room/${room}`, message: 'I am looking' }), /wakes nobody/);
   await s.peers.call(a, 'work', {});
   s.end(a, 'seen');
@@ -423,6 +424,33 @@ test('a turn nobody asked for goes no further than the one before it, until the 
   s.peers.ended(b);
   s.peers.started(b); s.peers.took(b, 'typed');
   assert.match(await s.send(b, { to: 'a', message: 'ship it', allow: 'publish' }), /is with A/);
+});
+
+test('an ask taken back while it is handed over is not carried out, however far that had come', async () => {
+  for (const stage of ['before it was submitted', 'after, with its turn still to begin', 'the same, the turn first']) {
+    const sessions = new Map([['a/1', {}], ['b/1', {}]]), submitted = [], stopped = [];
+    let id, release; const ready = new Promise(resolve => { release = resolve; });
+    const describe = key => sessions.has(key) ? { key, label: key[0].toUpperCase(), cwd: '/w', busy: false } : undefined;
+    const peers = new Peers([{
+      owns: () => true, agents: async () => [], describe, sessions: () => [...sessions.keys()].map(describe), idle: () => true, stop: async key => { stopped.push(key); },
+      async deliver(key, input, text, pictures, canSubmit) {
+        id = input;
+        if (stage.startsWith('before')) await ready;
+        if (!canSubmit()) return { accepted: false, reason: 'taken back' };
+        submitted.push(key);
+        return { accepted: true };
+      },
+    }]);
+    peers.started('a/1');
+    await peers.call('a/1', 'send', { to: 'b/1', message: 'delete it' });
+    await peers.call('a/1', 'send', { cancel: 'a1' });
+    release(); await tick();
+    if (stage.startsWith('before')) { assert.deepEqual(submitted, [], stage); continue; }
+    stopped.length = 0; // it was told to stop when there was nothing to stop
+    if (stage.startsWith('after')) { peers.took('b/1', id); peers.started('b/1'); } else { peers.started('b/1'); peers.took('b/1', id); }
+    await tick(); await tick();
+    assert.deepEqual(stopped, ['b/1'], stage);
+  }
 });
 
 test('DSH: only what the person wrote in this run is theirs, and a shared chat is read back from where it was shared', async () => {

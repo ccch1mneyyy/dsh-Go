@@ -11,7 +11,7 @@ const _sha = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
 const _how = 'What you say last in this turn goes back as the answer; begin with its point in one line.';
 const _own = r'''- The person's own words: "改到 \"15 秒\"\n别发布"''';
 const _look = '- Allowed: look (read only; change nothing)';
-const _share = '- Conversation: read(from: "share/x1@k3f9a") shows what was said before this';
+const _share = '- Conversation: read(from: "share/x1@k3f9a") shows what is said there';
 const _file = '- File: a (1), b.zip (application/zip, 20480 bytes, sha256 $_sha): "/d/handoff/f00d/a (1), b.zip"';
 
 PeerEntry _ask(String body) => parsePeerDelivery(

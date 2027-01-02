@@ -392,7 +392,7 @@ export class Neighbours {
     }
   }
 
-  /** `host` is who the link says it is: nothing in the message can claim another. */
+  /** `host` is the one behind this link, whatever the message says. All devices linked here are the same person's. */
   async #tellShared({ host, node }, { read, share, count, before }) {
     let reply;
     try {

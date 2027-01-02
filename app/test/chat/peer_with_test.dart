@@ -30,7 +30,7 @@ final _block = [
   'With it:',
   "- The person's own words: ${jsonEncode(_said)}",
   '- Allowed: change (may change files; do not commit, merge or publish)',
-  '- Conversation: read(from: "share/x1@k3f9a") shows what was said before this',
+  '- Conversation: read(from: "share/x1@k3f9a") shows what is said there',
   '- File: notes.txt (text/plain, 16 bytes, sha256 ${'0a' * 32}): "/d/handoff/f00d/notes.txt"',
 ].join('\n');
 

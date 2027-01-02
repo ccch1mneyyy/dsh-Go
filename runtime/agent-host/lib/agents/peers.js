@@ -43,7 +43,7 @@ const hostOf = address => address.slice(address.lastIndexOf('@') + 1);
 
 /** How far an agent was told to go, when that is short of everything: a room has no way to pass it on. */
 const boundOf = ctx => { const allow = allowOf(ctx); return allow === 'publish' ? undefined : allow; };
-export const unbounded = bound => new PeerError(`you were asked to go as far as "${bound}", and a room does not pass that on. Send to one member (room/…/<seat>) instead`);
+export const unbounded = bound => new PeerError(`you were asked to go as far as "${bound}", and a room does not keep to that. Send to one member (room/…/<seat>) instead of giving out or taking work there`);
 
 // Authentication and transport failures leave the saved conversation intact.
 export function missingPeerSession(key, error) {
@@ -283,9 +283,18 @@ export class Peers {
 
   started(key) {
     const party = this.#party(key);
-    party.turn = { ctx: party.next?.ctx, wakes: party.next?.wakes ?? [], text: '', held: [], heard: Date.now() };
+    const { next } = party;
+    party.turn = { ctx: next?.ctx, wakes: next?.wakes ?? [], text: '', held: [], heard: Date.now() };
     party.next = undefined;
+    if (next?.halted) this.#stopHalted(party);
     this.rooms?.look();
+  }
+
+  /** What was taken back after its input had gone to the agent, and before its turn began, could not be stopped then. */
+  #stopHalted(party) {
+    const { key, turn } = party;
+    // Not while the driver is still telling of its start.
+    setImmediate(() => { if (party.turn === turn) void Promise.resolve(this.#driver(key).stop(key)).catch(error => this.#logger?.warn?.(error.message)); });
   }
 
   /** Anything at all came from a session. */
@@ -312,12 +321,13 @@ export class Peers {
     // The person spoke: what was set for later, and how far that had come, is behind it.
     if (party && !/^(?:peer-|agent-ask-)/.test(id)) party.chain = party.bound = undefined;
     if (party?.delivery?.id !== id) return;
-    const { ctx, replies, wakes } = party.delivery;
+    const { ctx, replies, wakes, halted } = party.delivery;
     for (const wake of wakes) wake.took?.();
     for (const item of replies) if (item.kind === 'reply') this.#consume(item.ask);
     if (ctx?.origin && open(ctx)) this.others.accepted(ctx.origin);
     if (party.turn) Object.assign(party.turn, { ctx, wakes: party.delivery.wakes }); else party.next = party.delivery;
     party.delivery = undefined;
+    if (halted && party.turn) this.#stopHalted(party);
   }
 
   /** A queued delivery the driver dropped before it ran (e.g. ACP queue discarded on interrupt). */
@@ -428,7 +438,7 @@ export class Peers {
       case 'work': {
         if (!this.rooms) break;
         const bound = boundOf(party.turn.held.findLast(open) ?? party.turn.ctx);
-        if (bound && (args.add !== undefined || args.invite !== undefined || args.title !== undefined)) throw unbounded(bound);
+        if (bound && ['add', 'invite', 'title', 'take'].some(field => args[field] !== undefined)) throw unbounded(bound);
         return plain(await this.rooms.work(key, args));
       }
       case 'later': if (this.later) return this.later.call(key, args, party.turn.held.findLast(open) ?? (party.turn.ctx ??= { spent: 0 }));
@@ -983,6 +993,9 @@ export class Peers {
         if (party.turn?.held.includes(ask)) status = 'delivered';
         else if (party.turn?.ctx === ask || party.delivery?.ctx === ask || party.next?.ctx === ask) {
           status = 'stopping';
+          // Nothing runs yet while it is only being handed over: see canSubmit and #stopHalted.
+          if (party.delivery?.ctx === ask) party.delivery.halted = true;
+          if (party.next?.ctx === ask) party.next.halted = true;
           void Promise.resolve(this.#driver(ask.to).stop(ask.to)).catch(error => this.#logger?.warn?.(error.message));
         }
       }
